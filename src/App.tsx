@@ -410,6 +410,9 @@ export default function App() {
             </>
           ) : null}
         </p>
+        <p className="mt-2 text-center text-[11px] font-medium tracking-wide text-neutral-500">
+          Created by AxthrowA
+        </p>
       </div>
 
       <SettingsModal
