@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";

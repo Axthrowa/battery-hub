@@ -132,7 +132,10 @@ pub fn scan() -> Vec<DeviceCandidate> {
         });
 
         // One entry per physical device: merge the collections behind it.
-        match candidates.iter_mut().find(|existing| existing.id == probe.id) {
+        match candidates
+            .iter_mut()
+            .find(|existing| existing.id == probe.id)
+        {
             Some(existing) => {
                 existing.automatic |= probe.automatic;
                 existing.added |= added;
@@ -140,10 +143,9 @@ pub fn scan() -> Vec<DeviceCandidate> {
                     if existing.values.len() >= MAX_VALUES_PER_DEVICE {
                         break;
                     }
-                    let duplicate = existing
-                        .values
-                        .iter()
-                        .any(|kept| kept.percent == value.percent && kept.usage_page == value.usage_page);
+                    let duplicate = existing.values.iter().any(|kept| {
+                        kept.percent == value.percent && kept.usage_page == value.usage_page
+                    });
                     if !duplicate {
                         existing.values.push(value);
                     }

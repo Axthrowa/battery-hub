@@ -61,7 +61,11 @@ fn parse_reply(data: &[u8], expected_cmd: u8) -> Option<u8> {
 }
 
 fn device_score(info: &DeviceInfo) -> i32 {
-    let mut score = if info.product_id() == RAZER_PID_DONGLE { 1 } else { 0 };
+    let mut score = if info.product_id() == RAZER_PID_DONGLE {
+        1
+    } else {
+        0
+    };
     match info.usage_page() {
         PREFERRED_USAGE_PAGE => score += 100,
         page if page >= VENDOR_USAGE_PAGE_MIN => score += 40,
@@ -162,74 +166,190 @@ fn try_open(dev: &HidDevice, product_id: u16) -> Option<DeviceReading> {
             charging,
         )
         .ranked(crate::devices::RANK_VENDOR)
+        .measured_on(RAZER_VID, product_id)
         .of_kind(crate::devices::DeviceKind::Headset),
     )
 }
 
-/// Cheap presence probe: enumerates our VID/PIDs without talking to the headset.
-pub fn dongle_present() -> bool {
-    hid::with_api(|api| {
-        api.device_list()
-            .any(|d| d.vendor_id() == RAZER_VID && matches!(d.product_id(), RAZER_PID_DONGLE | RAZER_PID_WIRED))
-    })
-    .unwrap_or(false)
+fn build_razer_frame(cmd_class: u8, cmd_id: u8, data_len: u8) -> [u8; 91] {
+    let mut buf = [0u8; 91];
+    buf[0] = 0x00; // Report ID
+    buf[1] = 0x00; // Status
+    buf[2] = 0x1F; // Transaction ID
+    buf[3] = 0x00;
+    buf[4] = 0x00;
+    buf[5] = 0x00;
+    buf[6] = data_len;
+    buf[7] = cmd_class;
+    buf[8] = cmd_id;
+    let mut crc = 0u8;
+    for b in &buf[3..=88] {
+        crc ^= b;
+    }
+    buf[89] = crc;
+    buf[90] = 0x00;
+    buf
 }
 
-pub fn read() -> DeviceReading {
-    let ranked = match hid::with_api(|api| {
-        let mut ranked: Vec<(i32, CString, u16)> = api
+fn query_openrazer_battery(dev: &HidDevice) -> Option<(u8, bool)> {
+    let req = build_razer_frame(0x07, 0x80, 0x02);
+    if dev.send_feature_report(&req).is_err() && dev.write(&req).is_err() {
+        return None;
+    }
+    let mut buf = [0u8; 91];
+    buf[0] = 0x00;
+    if let Ok(n) = dev.get_feature_report(&mut buf) {
+        if n >= 11 && buf[7] == 0x07 && buf[8] == 0x80 {
+            let raw = buf[10];
+            let pct = if raw <= 100 {
+                raw
+            } else {
+                ((raw as u32 * 100) / 255) as u8
+            };
+            if (1..=100).contains(&pct) {
+                let chg_req = build_razer_frame(0x07, 0x84, 0x02);
+                let mut chg_buf = [0u8; 91];
+                let charging = if (dev.send_feature_report(&chg_req).is_ok()
+                    || dev.write(&chg_req).is_ok())
+                    && dev.get_feature_report(&mut chg_buf).is_ok()
+                {
+                    chg_buf[10] > 0
+                } else {
+                    false
+                };
+                return Some((pct, charging));
+            }
+        }
+    }
+    None
+}
+
+/// Cheap presence probe: enumerates our VID/PIDs without talking to the headset.
+pub fn dongle_present() -> bool {
+    hid::with_api(|api| api.device_list().any(|d| d.vendor_id() == RAZER_VID)).unwrap_or(false)
+}
+
+pub fn read_all() -> Vec<DeviceReading> {
+    let devices: Vec<(CString, u16, String, String)> = match hid::with_api(|api| {
+        let mut list: Vec<(i32, CString, u16, String, String)> = api
             .device_list()
-            .filter(|d| {
-                d.vendor_id() == RAZER_VID
-                    && matches!(d.product_id(), RAZER_PID_DONGLE | RAZER_PID_WIRED)
+            .filter(|d| d.vendor_id() == RAZER_VID)
+            .map(|d| {
+                let prod = d
+                    .product_string()
+                    .unwrap_or("Razer Device")
+                    .trim()
+                    .to_string();
+                let transport = hid::transport_label(d).to_string();
+                (
+                    device_score(d),
+                    d.path().to_owned(),
+                    d.product_id(),
+                    prod,
+                    transport,
+                )
             })
-            .map(|d| (device_score(d), d.path().to_owned(), d.product_id()))
             .collect();
-        ranked.sort_by_key(|(score, _, _)| Reverse(*score));
-        ranked
+        list.sort_by_key(|(score, _, _, _, _)| Reverse(*score));
+        list.into_iter()
+            .map(|(_, path, pid, prod, transport)| (path, pid, prod, transport))
+            .collect()
     }) {
         Ok(v) => v,
-        Err(e) => return DeviceReading::failed(Brand::razer(), PRODUCT_NAME, "", e, false),
+        Err(e) => {
+            return vec![DeviceReading::failed(
+                Brand::razer(),
+                "Razer Device",
+                "",
+                e,
+                false,
+            )]
+        }
     };
 
-    if ranked.is_empty() {
-        return DeviceReading::failed(
+    if devices.is_empty() {
+        return vec![DeviceReading::failed(
             Brand::razer(),
-            PRODUCT_NAME,
+            "Razer Device",
             "",
-            "Headset not found. Check 2.4 GHz dongle or Bluetooth.",
+            "No Razer wireless devices found.",
             false,
-        );
+        )];
     }
 
-    let present = true;
-    let opened = hid::with_api(|api| {
-        for (_, path, product_id) in &ranked {
-            if let Ok(dev) = api.open_path(path) {
-                if let Some(ok) = try_open(&dev, *product_id) {
-                    return Some(ok);
+    let mut out = Vec::new();
+    let _ = hid::with_api(|api| {
+        for (path, pid, product, transport) in &devices {
+            let Ok(dev) = api.open_path(path) else {
+                continue;
+            };
+
+            // 1. Try headset / BlackShark protocol if PID matches or product mentions BlackShark
+            if *pid == RAZER_PID_DONGLE
+                || *pid == RAZER_PID_WIRED
+                || product.to_ascii_lowercase().contains("blackshark")
+            {
+                if let Some(ok) = try_open(&dev, *pid) {
+                    if !out.iter().any(|d: &DeviceReading| d.product == ok.product) {
+                        out.push(ok);
+                        continue;
+                    }
+                }
+            }
+
+            // 2. Try OpenRazer generic battery protocol
+            if let Some((percent, charging)) = query_openrazer_battery(&dev) {
+                let name = if product.is_empty() || product == "Razer Device" {
+                    "Razer Wireless Device".to_string()
+                } else {
+                    product.clone()
+                };
+                if !out.iter().any(|d: &DeviceReading| d.product == name) {
+                    let kind = crate::devices::DeviceKind::from_name(&name);
+                    out.push(
+                        DeviceReading::ok(
+                            Brand::classify("Razer", &name),
+                            name,
+                            transport.clone(),
+                            percent,
+                            charging,
+                        )
+                        .ranked(crate::devices::RANK_VENDOR)
+                        .measured_on(RAZER_VID, *pid)
+                        .of_kind(kind),
+                    );
                 }
             }
         }
-        None
     });
 
-    SILENT_POLLS.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |seen| {
-        Some(if matches!(opened, Ok(Some(_))) { 0 } else { seen.saturating_add(1) })
-    })
-    .ok();
-
-    match opened {
-        Ok(Some(ok)) => ok,
-        Ok(None) => DeviceReading::failed(
+    if out.is_empty() {
+        vec![DeviceReading::failed(
             Brand::razer(),
-            PRODUCT_NAME,
+            devices
+                .first()
+                .map(|(_, _, p, _)| p.as_str())
+                .unwrap_or("Razer Device"),
             "2.4 GHz",
-            "Dongle found but headset did not respond.",
-            present,
-        ),
-        Err(e) => DeviceReading::failed(Brand::razer(), PRODUCT_NAME, "", e, present),
+            "Dongle found but device did not respond.",
+            true,
+        )]
+    } else {
+        out
     }
+}
+
+#[allow(dead_code)]
+pub fn read() -> DeviceReading {
+    read_all().into_iter().find(|d| d.ok).unwrap_or_else(|| {
+        DeviceReading::failed(
+            Brand::razer(),
+            "Razer Device",
+            "2.4 GHz",
+            "No response",
+            false,
+        )
+    })
 }
 
 #[cfg(test)]
@@ -267,13 +387,22 @@ mod tests {
 
     #[test]
     fn parses_acked_reply() {
-        assert_eq!(parse_reply(&reply(CMD_BATTERY, 0x01, 73), CMD_BATTERY), Some(73));
+        assert_eq!(
+            parse_reply(&reply(CMD_BATTERY, 0x01, 73), CMD_BATTERY),
+            Some(73)
+        );
     }
 
     #[test]
     fn rejects_wrong_command_missing_ack_and_short_frames() {
-        assert_eq!(parse_reply(&reply(CMD_CHARGING, 0x01, 73), CMD_BATTERY), None);
-        assert_eq!(parse_reply(&reply(CMD_BATTERY, 0x00, 73), CMD_BATTERY), None);
+        assert_eq!(
+            parse_reply(&reply(CMD_CHARGING, 0x01, 73), CMD_BATTERY),
+            None
+        );
+        assert_eq!(
+            parse_reply(&reply(CMD_BATTERY, 0x00, 73), CMD_BATTERY),
+            None
+        );
         assert_eq!(parse_reply(&[], CMD_BATTERY), None);
         assert_eq!(parse_reply(&[REPORT_ID, 0, 0], CMD_BATTERY), None);
     }

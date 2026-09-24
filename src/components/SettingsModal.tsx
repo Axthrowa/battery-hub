@@ -1,11 +1,11 @@
 import type { CSSProperties, ReactNode } from "react";
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ACCENTS, BACKGROUNDS, POLL_OPTIONS } from "../i18n/resources";
 import type { Background, Locale } from "../i18n/resources";
 import { useSettings } from "../context/SettingsContext";
-import { setNotificationSoundFile, testNotificationSound } from "../lib/bridge";
-import type { SoundKind } from "../lib/bridge";
+import { getNotificationStatus, setNotificationSoundFile, testNotificationSound } from "../lib/bridge";
+import type { NotificationStatus, SoundKind } from "../lib/bridge";
 
 import type { Theme } from "../context/SettingsContext";
 
@@ -80,7 +80,6 @@ function PickRow({
   onChoose,
   onClear,
   onTest,
-  testDisabled,
   chooseLabel,
   clearLabel,
   testLabel,
@@ -93,7 +92,6 @@ function PickRow({
   onChoose: () => void;
   onClear: () => void;
   onTest?: () => void;
-  testDisabled?: boolean;
   chooseLabel: string;
   clearLabel: string;
   testLabel: string;
@@ -125,8 +123,7 @@ function PickRow({
           <button
             type="button"
             onClick={onTest}
-            disabled={testDisabled}
-            className="flex-1 rounded-lg border border-accent/40 py-1.5 text-xs text-accent transition hover:border-accent/70 disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex-1 rounded-lg border border-accent/40 py-1.5 text-xs text-accent transition hover:border-accent/70"
           >
             {testLabel}
           </button>
@@ -173,6 +170,24 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
   const soundInput = useRef<HTMLInputElement>(null);
   const pendingKind = useRef<SoundKind>("full");
   const [soundError, setSoundError] = useState<Partial<Record<SoundKind, string>>>({});
+  const [notificationStatus, setNotificationStatus] = useState<NotificationStatus | null>(null);
+  const statusRequest = useRef(0);
+
+  const refreshNotificationStatus = useCallback(() => {
+    const request = ++statusRequest.current;
+    setNotificationStatus(null);
+    void getNotificationStatus().then((status) => {
+      if (request === statusRequest.current) setNotificationStatus(status ?? "unknown");
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    refreshNotificationStatus();
+    return () => {
+      statusRequest.current++;
+    };
+  }, [open, refreshNotificationStatus]);
 
   const chooseSound = (kind: SoundKind) => {
     pendingKind.current = kind;
@@ -341,6 +356,33 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
           </Section>
 
           <Section title={t("notifications")}>
+            <div
+              role="status"
+              className={`mb-2 rounded-xl border p-3 text-xs ${
+                notificationStatus === "disabled"
+                  ? "border-amber-400/40 bg-amber-400/10 text-amber-200"
+                  : "border-white/10 bg-ink-800 text-neutral-400"
+              }`}
+            >
+              <p>
+                {t(
+                  notificationStatus === "disabled"
+                    ? "notificationStatusDisabled"
+                    : notificationStatus === "enabled"
+                      ? "notificationStatusEnabled"
+                      : notificationStatus === "unknown"
+                        ? "notificationStatusUnknown"
+                        : "notificationStatusChecking",
+                )}
+              </p>
+              <button
+                type="button"
+                onClick={refreshNotificationStatus}
+                className="mt-2 rounded-lg border border-current/30 px-2.5 py-1 text-xs transition hover:border-current/60"
+              >
+                {t("notificationStatusRefresh")}
+              </button>
+            </div>
             <Toggle
               label={t("notificationSound")}
               hint={t("notificationSoundHint")}
@@ -357,7 +399,6 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
               onChoose={() => chooseSound("full")}
               onClear={() => void clearSound("full")}
               onTest={() => void testNotificationSound("full")}
-              testDisabled={!settings.notificationSound}
               chooseLabel={t("choose")}
               clearLabel={t("remove")}
               testLabel={t("test")}
@@ -370,7 +411,6 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
               onChoose={() => chooseSound("low")}
               onClear={() => void clearSound("low")}
               onTest={() => void testNotificationSound("low")}
-              testDisabled={!settings.notificationSound}
               chooseLabel={t("choose")}
               clearLabel={t("remove")}
               testLabel={t("test")}

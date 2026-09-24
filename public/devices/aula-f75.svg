@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240" fill="none">
+  <title>Aula F75 için stilize klavye çizimi</title>
+  <metadata>Original Battery Hub illustration. A stylized device depiction, not a manufacturer product photograph or logo.</metadata>
+  <defs>
+    <linearGradient id="case" x1="30" y1="51" x2="291" y2="196" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#E5E1D9"/><stop offset="1" stop-color="#8F958F"/>
+    </linearGradient>
+    <pattern id="key" width="20" height="27" patternUnits="userSpaceOnUse" x="0" y="0">
+      <rect x="2" y="2" width="16" height="22" rx="3" fill="#F4F1EB" stroke="#A9ADA6" stroke-width="1.4"/>
+    </pattern>
+  </defs>
+  <path d="M29 55h262c10 0 18 8 18 18v110c0 10-8 18-18 18H29c-10 0-18-8-18-18V73c0-10 8-18 18-18Z" fill="url(#case)" stroke="#515D59" stroke-width="5"/>
+  <path d="M27 66h266c4 0 7 3 7 7v106c0 4-3 7-7 7H27c-4 0-7-3-7-7V73c0-4 3-7 7-7Z" fill="#303A3A"/>
+  <rect x="29" y="74" width="260" height="25" fill="url(#key)"/>
+  <rect x="29" y="101" width="260" height="25" fill="url(#key)"/>
+  <rect x="29" y="128" width="260" height="25" fill="url(#key)"/>
+  <rect x="29" y="155" width="260" height="25" fill="url(#key)"/>
+  <rect x="151" y="157" width="78" height="20" rx="3" fill="#CDD9D1" stroke="#88968E" stroke-width="1.5"/>
+  <rect x="31" y="76" width="16" height="20" rx="3" fill="#B8D4BF"/>
+  <rect x="251" y="76" width="36" height="20" rx="3" fill="#D2DABF"/>
+  <rect x="271" y="103" width="16" height="20" rx="3" fill="#B8D4BF"/>
+  <rect x="31" y="130" width="36" height="20" rx="3" fill="#D2DABF"/>
+  <rect x="271" y="157" width="16" height="20" rx="3" fill="#B8D4BF"/>
+  <circle cx="280" cy="47" r="10" fill="#586663" stroke="#BBC8C0" stroke-width="3"/>
+  <circle cx="280" cy="47" r="3" fill="#B8D4BF"/>
+</svg>

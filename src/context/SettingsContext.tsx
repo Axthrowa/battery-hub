@@ -14,6 +14,7 @@ import type { Background, Locale } from "../i18n/resources";
 import {
   applyLocalization,
   isTauri,
+  openAppStore,
   setNotificationSound,
   setPollSeconds,
 } from "../lib/bridge";
@@ -169,8 +170,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
       if (isTauri) {
         try {
-          const { load } = await import("@tauri-apps/plugin-store");
-          const store = (await load(STORE_FILE, { autoSave: true })) as unknown as StoreHandle;
+          const store: StoreHandle = openAppStore(STORE_FILE);
           storeRef.current = store;
           const stored = await store.get<Settings>(STORE_KEY);
           if (stored) loaded = sanitize(stored);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isTauri } from "./bridge";
+import { isTauri, openAppStore } from "./bridge";
+import type { AppStoreFile } from "./bridge";
 
 /**
  * Pictures kept against device names.
@@ -41,7 +42,7 @@ function writeLocal(storeKey: string, map: ImageMap) {
   }
 }
 
-export function useImageMap(storeFile: string, storeKey: string) {
+export function useImageMap(storeFile: AppStoreFile, storeKey: string) {
   const [map, setMap] = useState<ImageMap>({});
   const storeRef = useRef<StoreHandle | null>(null);
 
@@ -52,8 +53,7 @@ export function useImageMap(storeFile: string, storeKey: string) {
       let loaded = readLocal(storeKey);
       if (isTauri) {
         try {
-          const { load } = await import("@tauri-apps/plugin-store");
-          const store = (await load(storeFile, { autoSave: true })) as unknown as StoreHandle;
+          const store: StoreHandle = openAppStore(storeFile);
           storeRef.current = store;
           const stored = await store.get<ImageMap>(storeKey);
           if (stored) loaded = stored;

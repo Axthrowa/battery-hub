@@ -10,6 +10,7 @@ lerna-debug.log*
 node_modules
 dist
 dist-win
+releases/
 
 # Local signing configuration (machine-specific certificate)
 src-tauri/tauri.local.conf.json

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import { AddDeviceModal } from "./components/AddDeviceModal";
 import { DeviceCard } from "./components/DeviceCard";
@@ -25,10 +26,12 @@ import {
   lastDevices,
   lastReading,
   onEvent,
-  requestRefresh,
 } from "./lib/bridge";
 
-const REFRESH_TIMEOUT_MS = 9000;
+// Bluetooth discovery is backgrounded; a foreground HID refresh should not
+// leave the button disabled indefinitely if a receiver fails to answer.
+const REFRESH_TIMEOUT_MS = 30000;
+const AUTO_REFRESH_THROTTLE_MS = 3000;
 
 function GearIcon() {
   return (
@@ -42,11 +45,15 @@ function GearIcon() {
   );
 }
 
-// Only devices that answered this poll get a card, matching the tray menu.
-// A receiver left plugged in with the device switched off is not a device the
-// panel should keep showing.
+// A connected device still deserves a card when Windows can identify it but
+// its battery protocol does not answer. `online` intentionally remains a
+// smaller, battery-reading-oriented view used by the tray/backend.
 function visibleDevices(snapshot: DeviceSnapshot | null): DeviceReading[] {
-  return snapshot?.online ?? [];
+  return snapshot?.devices.filter((device) => device.ok || device.present) ?? [];
+}
+
+function artworkKey(device: DeviceReading): string {
+  return device.deviceId || device.product.trim() || device.model.trim();
 }
 
 export default function App() {
@@ -56,7 +63,8 @@ export default function App() {
   const { cardImageFor, setCardImage, clearCardImage, moveCardImage } = useCardImages();
   const [reading, setReading] = useState<BatteryReading | null>(null);
   const [devices, setDevices] = useState<DeviceSnapshot | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
+  const [refreshing, setRefreshing] = useState(isTauri);
+  const [searching, setSearching] = useState(isTauri);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [cropping, setCropping] = useState<{
@@ -65,70 +73,148 @@ export default function App() {
     resolve: (uri: string | null) => void;
   } | null>(null);
   const timeoutRef = useRef<number | null>(null);
+  const refreshPendingRef = useRef<{
+    id: number;
+    startedAtMs: number;
+    previousDevicesAtMs: number;
+  } | null>(null);
+  const refreshIdRef = useRef(0);
+  const lastAutoRefreshAtRef = useRef(0);
+  const listenersReadyRef = useRef(false);
+  const latestReadingAtRef = useRef(0);
+  const latestDevicesAtRef = useRef(0);
   const devicesFrame = useRef<HTMLElement>(null);
 
-  const applyReading = useCallback((value: BatteryReading | null) => {
-    if (!value) return;
-    setReading(value);
+  const finishRefresh = useCallback(() => {
+    refreshPendingRef.current = null;
     setRefreshing(false);
+    setSearching(false);
     if (timeoutRef.current) {
       window.clearTimeout(timeoutRef.current);
       timeoutRef.current = null;
     }
   }, []);
 
+  const applyReading = useCallback((value: BatteryReading | null) => {
+    if (!value || value.updatedAtMs < latestReadingAtRef.current) return;
+    latestReadingAtRef.current = value.updatedAtMs;
+    setReading(value);
+    // A battery event can belong to a scan already in flight when Refresh was
+    // clicked. Only the corresponding devices snapshot completes a refresh.
+  }, []);
+
   const applyDevices = useCallback(
-    (value: DeviceSnapshot | null) => {
-      if (!value) return;
+    (value: DeviceSnapshot | null, live = true) => {
+      if (!value || value.updatedAtMs < latestDevicesAtRef.current) return;
+      latestDevicesAtRef.current = value.updatedAtMs;
       setDevices(value);
       applyReading(value.primary);
+      if (live) {
+        const pending = refreshPendingRef.current;
+        if (
+          !pending ||
+          (value.updatedAtMs >= pending.startedAtMs &&
+            value.updatedAtMs > pending.previousDevicesAtMs)
+        ) {
+          finishRefresh();
+        }
+      }
     },
-    [applyReading],
+    [applyReading, finishRefresh],
   );
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (automatic = false) => {
+    if (!isTauri || refreshPendingRef.current) return;
+    const now = Date.now();
+    if (automatic) {
+      if (now - lastAutoRefreshAtRef.current < AUTO_REFRESH_THROTTLE_MS) return;
+      lastAutoRefreshAtRef.current = now;
+    }
+    const id = ++refreshIdRef.current;
+    refreshPendingRef.current = {
+      id,
+      startedAtMs: now,
+      previousDevicesAtMs: latestDevicesAtRef.current,
+    };
     setRefreshing(true);
+    setSearching(true);
     if (timeoutRef.current) window.clearTimeout(timeoutRef.current);
-    timeoutRef.current = window.setTimeout(() => setRefreshing(false), REFRESH_TIMEOUT_MS);
-    await requestRefresh();
-  }, []);
+    timeoutRef.current = window.setTimeout(() => {
+      if (refreshPendingRef.current?.id === id) finishRefresh();
+    }, REFRESH_TIMEOUT_MS);
+    try {
+      // Use a rejecting invoke here: the bridge's safeInvoke deliberately
+      // swallows command errors, which would leave this button spinning.
+      await invoke<void>("refresh_now");
+    } catch (error) {
+      console.error("invoke refresh_now failed", error);
+      if (refreshPendingRef.current?.id === id) finishRefresh();
+    }
+  }, [finishRefresh]);
 
   useEffect(() => {
     const unlisteners: Array<() => void> = [];
     let cancelled = false;
 
-    (async () => {
-      const [cached, cachedDevices] = await Promise.all([lastReading(), lastDevices()]);
-      if (!cancelled) {
-        if (cachedDevices) applyDevices(cachedDevices);
-        else applyReading(cached ?? null);
+    const subscribe = async <T,>(name: string, handler: (value: T) => void) => {
+      try {
+        const unlisten = await onEvent<T>(name, handler);
+        // StrictMode can tear down this effect before listen() resolves.
+        if (cancelled) unlisten();
+        else unlisteners.push(unlisten);
+      } catch (error) {
+        console.error(`listen ${name} failed`, error);
       }
+    };
 
-      unlisteners.push(await onEvent<BatteryReading>(EVENT_BATTERY, applyReading));
-      unlisteners.push(await onEvent<DeviceSnapshot>(EVENT_DEVICES, applyDevices));
-      unlisteners.push(await onEvent<void>(EVENT_OPEN_SETTINGS, () => setSettingsOpen(true)));
+    (async () => {
+      // Listen first: the initial poll may finish while cached data is loading.
+      await Promise.all([
+        subscribe<BatteryReading>(EVENT_BATTERY, applyReading),
+        subscribe<DeviceSnapshot>(EVENT_DEVICES, applyDevices),
+        subscribe<void>(EVENT_OPEN_SETTINGS, () => setSettingsOpen(true)),
+      ]);
+      if (cancelled) return;
+      listenersReadyRef.current = true;
 
-      if (!cancelled && !cached && !cachedDevices) void refresh();
+      const [cached, cachedDevices] = await Promise.all([lastReading(), lastDevices()]);
+      if (cancelled) return;
+      // Timestamps keep a slow cached response from replacing a newer event.
+      if (cachedDevices) applyDevices(cachedDevices, false);
+      else applyReading(cached ?? null);
+      if (isTauri) void refresh(true);
     })();
 
     return () => {
       cancelled = true;
+      listenersReadyRef.current = false;
       unlisteners.forEach((fn) => fn());
       if (timeoutRef.current) window.clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+      refreshPendingRef.current = null;
+      lastAutoRefreshAtRef.current = 0;
     };
   }, [applyDevices, applyReading, refresh]);
 
   useEffect(() => {
     const onFocus = () => {
-      void lastDevices().then((snap) => {
-        if (snap) applyDevices(snap);
-        else void lastReading().then(applyReading);
-      });
+      if (!listenersReadyRef.current || !isTauri) return;
+      void (async () => {
+        const snap = await lastDevices();
+        if (!listenersReadyRef.current) return;
+        if (snap) applyDevices(snap, false);
+        else {
+          const cached = await lastReading();
+          if (!listenersReadyRef.current) return;
+          applyReading(cached);
+        }
+        if (listenersReadyRef.current) void refresh(true);
+      })();
     };
 
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [applyDevices, applyReading]);
+  }, [applyDevices, applyReading, refresh]);
 
   const pickLogo = useCallback(
     async (name: string) => {
@@ -231,35 +317,56 @@ export default function App() {
         </div>
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          {cards.map((device, index) => (
-            <DeviceCard
-              key={`${device.brand}-${device.product}-${index}`}
-              device={device}
-              index={index}
-              chargingLabel={t("charging")}
-              fullLabel={t("fullyCharged")}
-              offlineLabel={t("offline")}
-              locale={settings.locale}
-              logo={logoFor(device.product)}
-              onPickLogo={() => void pickLogo(device.product)}
-              onClearLogo={() => void clearLogo(device.product)}
-              pickLogoLabel={t("pickLogo")}
-              clearLogoLabel={t("removeLogo")}
-              unverifiedLabel={t("unverified")}
-              unverifiedHint={t("unverifiedHint")}
-              image={cardImageFor(device.product)}
-              onPickImage={(frame) => void pickCardImage(device.product, frame)}
-              onClearImage={() => void clearCardImage(device.product)}
-              pickImageLabel={t("cardImage")}
-              clearImageLabel={t("removeCardImage")}
-            />
-          ))}
+          {cards.map((device, index) => {
+            const artwork = artworkKey(device);
+            const legacyArtwork = device.product.trim();
+            const legacyFallback = legacyArtwork && legacyArtwork !== artwork ? legacyArtwork : null;
+            const stableLogo = logoFor(artwork);
+            const stableCardImage = cardImageFor(artwork);
+            const logo = stableLogo ?? (legacyFallback ? logoFor(legacyFallback) : undefined);
+            const cardImage = stableCardImage ??
+              (legacyFallback ? cardImageFor(legacyFallback) : undefined);
+            return (
+              <DeviceCard
+                key={device.deviceId || `${device.brand}-${device.product}-${index}`}
+                device={device}
+                index={index}
+                chargingLabel={t("charging")}
+                fullLabel={t("fullyCharged")}
+                offlineLabel={t("offline")}
+                  detectedLabel={t("detected")}
+                  identifiedByHardwareLabel={t("identifiedByHardware")}
+                  identifiedByNameLabel={t("identifiedByName")}
+                locale={settings.locale}
+                logo={logo}
+                onPickLogo={() => void pickLogo(artwork)}
+                onClearLogo={() =>
+                  void clearLogo(stableLogo || !legacyFallback ? artwork : legacyFallback)
+                }
+                pickLogoLabel={t("pickLogo")}
+                clearLogoLabel={t("removeLogo")}
+                unverifiedLabel={t("unverified")}
+                unverifiedHint={t("unverifiedHint")}
+                image={cardImage}
+                onPickImage={(frame) => void pickCardImage(artwork, frame)}
+                onClearImage={() =>
+                  void clearCardImage(
+                    stableCardImage || !legacyFallback ? artwork : legacyFallback,
+                  )
+                }
+                pickImageLabel={t("cardImage")}
+                clearImageLabel={t("removeCardImage")}
+              />
+            );
+          })}
         </div>
 
         {onlineCount === 0 ? (
           <p className="mt-4 rounded-xl border border-white/8 bg-ink-850/50 px-3 py-3 text-center text-xs text-neutral-500">
-            {t("noDevices")}
-            <span className="mt-1 block text-neutral-600">{t("noDevicesHint")}</span>
+            {searching ? t("refreshing") : t("noDevices")}
+            {!searching ? (
+              <span className="mt-1 block text-neutral-600">{t("noDevicesHint")}</span>
+            ) : null}
           </p>
         ) : null}
 

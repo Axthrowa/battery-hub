@@ -20,6 +20,7 @@ mod win {
 
     const SPDRP_FRIENDLYNAME: u32 = 0x0000_000C;
     const SPDRP_DEVICEDESC: u32 = 0x0000_0000;
+    const SPDRP_MFG: u32 = 0x0000_000B;
     const SPDRP_ENUMERATOR_NAME: u32 = 0x0000_0016;
 
     const DEVPROP_TYPE_BYTE: u32 = 0x0000_0003;
@@ -34,13 +35,6 @@ mod win {
         data3: u16,
         data4: [u8; 8],
     }
-
-    const GUID_DEVCLASS_BLUETOOTH: Guid = Guid {
-        data1: 0xE0CBF06C,
-        data2: 0xCD8B,
-        data3: 0x4647,
-        data4: [0xBB, 0x8A, 0x26, 0x3B, 0x43, 0xF0, 0xF9, 0x74],
-    };
 
     #[repr(C)]
     struct SpDevinfoData {
@@ -76,6 +70,18 @@ mod win {
         pid: 2,
     };
 
+    /// Documented Windows property: System.Devices.BatteryLife /
+    /// PKEY_Devices_BatteryLife (a percentage byte).
+    const DEVPKEY_DEVICES_BATTERY_LIFE: Devpropkey = Devpropkey {
+        fmtid: Guid {
+            data1: 0x49CD_1F76,
+            data2: 0x5626,
+            data3: 0x4B17,
+            data4: [0xA4, 0xE8, 0x18, 0xB4, 0xAA, 0x1A, 0x22, 0x13],
+        },
+        pid: 10,
+    };
+
     #[link(name = "setupapi")]
     unsafe extern "system" {
         fn SetupDiGetClassDevsW(
@@ -91,6 +97,13 @@ mod win {
             property: u32,
             reg_type: *mut u32,
             buffer: *mut u8,
+            buffer_size: u32,
+            required: *mut u32,
+        ) -> i32;
+        fn SetupDiGetDeviceInstanceIdW(
+            set: DevInfo,
+            data: *const SpDevinfoData,
+            buffer: *mut u16,
             buffer_size: u32,
             required: *mut u32,
         ) -> i32;
@@ -156,9 +169,55 @@ mod win {
                 buf.as_ptr() as *const u16,
                 (buf.len() / 2).saturating_sub(1),
             );
-            let s = OsString::from_wide(wide).to_string_lossy().trim().to_string();
-            if s.is_empty() { None } else { Some(s) }
+            let s = OsString::from_wide(wide)
+                .to_string_lossy()
+                .trim()
+                .to_string();
+            if s.is_empty() {
+                None
+            } else {
+                Some(s)
+            }
         }
+    }
+
+    fn read_instance_id(set: DevInfo, data: &SpDevinfoData) -> Option<String> {
+        unsafe {
+            let mut needed = 0u32;
+            SetupDiGetDeviceInstanceIdW(set, data, ptr::null_mut(), 0, &mut needed);
+            if GetLastError() != ERROR_INSUFFICIENT_BUFFER || needed == 0 || needed > 4096 {
+                return None;
+            }
+            let mut wide = vec![0u16; needed as usize];
+            if SetupDiGetDeviceInstanceIdW(set, data, wide.as_mut_ptr(), needed, &mut needed) == 0 {
+                return None;
+            }
+            let end = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
+            Some(
+                OsString::from_wide(&wide[..end])
+                    .to_string_lossy()
+                    .into_owned(),
+            )
+        }
+    }
+
+    pub(super) fn usb_ids(instance_id: &str) -> Option<(u16, u16)> {
+        let lower = instance_id.to_ascii_lowercase();
+        let vid = lower.split("vid_").nth(1)?.get(..4)?;
+        let pid = lower.split("pid_").nth(1)?.get(..4)?;
+        Some((
+            u16::from_str_radix(vid, 16).ok()?,
+            u16::from_str_radix(pid, 16).ok()?,
+        ))
+    }
+
+    fn system_battery(name: &str, enumerator: &str) -> bool {
+        let name = name.to_ascii_lowercase();
+        matches!(enumerator, "acpi" | "root" | "pci")
+            || name.contains("acpi")
+            || name.contains("primary battery")
+            || name.contains("system battery")
+            || name.contains("ups battery")
     }
 
     fn read_battery_prop(set: DevInfo, data: &SpDevinfoData, key: &Devpropkey) -> Option<u8> {
@@ -194,14 +253,14 @@ mod win {
             }
             let kind = prop_type & DEVPROP_TYPE_BYTE_MASK;
             let value = if kind == DEVPROP_TYPE_BYTE {
-                buf.first().copied()
+                buf.first().copied().map(u32::from)
             } else if kind == DEVPROP_TYPE_UINT32 && buf.len() >= 4 {
-                Some(u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]) as u8)
+                Some(u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]))
             } else {
-                buf.first().copied()
+                buf.first().copied().map(u32::from)
             }?;
             if value <= 100 {
-                Some(value)
+                Some(value as u8)
             } else {
                 None
             }
@@ -225,22 +284,16 @@ mod win {
     pub fn read_all() -> Vec<DeviceReading> {
         let mut out = Vec::new();
         unsafe {
+            // The battery property is often attached to an AEP/System child
+            // rather than to the Bluetooth-class node itself.  Restricting
+            // this set to GUID_DEVCLASS_BLUETOOTH therefore misses devices
+            // that Windows Settings can show correctly.
             let set = SetupDiGetClassDevsW(
-                &GUID_DEVCLASS_BLUETOOTH,
+                ptr::null(),
                 ptr::null(),
                 ptr::null_mut(),
-                DIGCF_PRESENT,
+                DIGCF_PRESENT | DIGCF_ALLCLASSES,
             );
-            let set = if set.is_null() || set as isize == INVALID_HANDLE_VALUE {
-                SetupDiGetClassDevsW(
-                    ptr::null(),
-                    ptr::null(),
-                    ptr::null_mut(),
-                    DIGCF_PRESENT | DIGCF_ALLCLASSES,
-                )
-            } else {
-                set
-            };
             if set.is_null() || set as isize == INVALID_HANDLE_VALUE {
                 return out;
             }
@@ -263,28 +316,46 @@ mod win {
                 let enumerator = read_reg_string(set.0, &data, SPDRP_ENUMERATOR_NAME)
                     .unwrap_or_default()
                     .to_ascii_lowercase();
-                // Prefer BT / AEP nodes; still accept others with a battery prop.
+                let instance_id = read_instance_id(set.0, &data).unwrap_or_default();
+                if system_battery(&name, &enumerator) {
+                    continue;
+                }
+                let bluetooth_id =
+                    crate::devices::wireless_inventory::bluetooth_id_in_path(&instance_id);
                 let btish = enumerator.contains("bth")
                     || enumerator.contains("bluetooth")
-                    || enumerator.contains("aep");
+                    || enumerator.contains("aep")
+                    || instance_id.to_ascii_lowercase().starts_with("bth")
+                    || bluetooth_id.is_some();
+                let usbish = enumerator == "usb"
+                    || enumerator == "hid"
+                    || instance_id.to_ascii_lowercase().contains("vid_");
+                if !btish && !usbish {
+                    continue;
+                }
 
-                let pct = read_battery_prop(set.0, &data, &DEVPKEY_BLUETOOTH_BATTERY)
+                let pct = read_battery_prop(set.0, &data, &DEVPKEY_DEVICES_BATTERY_LIFE)
+                    .or_else(|| read_battery_prop(set.0, &data, &DEVPKEY_BLUETOOTH_BATTERY))
                     .or_else(|| read_battery_prop(set.0, &data, &DEVPKEY_AEP_BATTERY));
                 let Some(percent) = pct else {
                     continue;
                 };
-                if !btish && percent == 0 {
-                    continue;
-                }
-
-                let brand = Brand::classify("", &name);
-                out.push(DeviceReading::ok(
-                    brand,
-                    name,
-                    "Bluetooth",
-                    percent,
-                    false,
-                ));
+                let manufacturer = read_reg_string(set.0, &data, SPDRP_MFG).unwrap_or_default();
+                let (vid, pid) = usb_ids(&instance_id).unwrap_or((0, 0));
+                let brand = Brand::identify(vid, &manufacturer, &name);
+                let kind = crate::devices::DeviceKind::from_name(&name);
+                out.push(
+                    DeviceReading::ok(
+                        brand,
+                        name.clone(),
+                        if btish { "Bluetooth" } else { "USB HID" },
+                        percent,
+                        false,
+                    )
+                    .identified_as(bluetooth_id.unwrap_or_default(), manufacturer, name.clone())
+                    .measured_on(vid, pid)
+                    .of_kind(kind),
+                );
             }
         }
         out
@@ -299,4 +370,17 @@ pub fn read_all() -> Vec<DeviceReading> {
 #[cfg(not(windows))]
 pub fn read_all() -> Vec<DeviceReading> {
     Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn usb_hardware_ids_are_extracted_from_windows_instance_ids() {
+        assert_eq!(
+            super::win::usb_ids(r"HID\VID_3151&PID_5007&MI_01\123"),
+            Some((0x3151, 0x5007))
+        );
+        assert_eq!(super::win::usb_ids("BTHENUM\\DEV_001122334455"), None);
+    }
 }

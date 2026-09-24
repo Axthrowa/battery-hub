@@ -38,7 +38,10 @@ fn model_label(info: &DeviceInfo) -> String {
 
 fn name_looks_ajazz(info: &DeviceInfo) -> bool {
     let product = info.product_string().unwrap_or("").to_ascii_lowercase();
-    let manufacturer = info.manufacturer_string().unwrap_or("").to_ascii_lowercase();
+    let manufacturer = info
+        .manufacturer_string()
+        .unwrap_or("")
+        .to_ascii_lowercase();
     let vid = info.vendor_id();
     let pid = info.product_id();
     product.contains("ajazz")
@@ -142,11 +145,11 @@ pub fn receiver_present() -> bool {
     hid::with_api(|api| api.device_list().any(name_looks_ajazz)).unwrap_or(false)
 }
 
-pub fn read() -> DeviceReading {
+pub fn read_all() -> Vec<DeviceReading> {
     // Enumerate + open + probe inside ONE with_api lock so reset_devices
     // cannot invalidate paths between list and open.
     match hid::with_api(|api| {
-        let mut ranked: Vec<(i32, CString, String)> = api
+        let mut ranked: Vec<(i32, CString, String, u16, u16)> = api
             .device_list()
             .filter(|d| name_looks_ajazz(d))
             .map(|d| {
@@ -154,63 +157,98 @@ pub fn read() -> DeviceReading {
                     device_score(d),
                     d.path().to_owned(),
                     model_label(d),
+                    d.vendor_id(),
+                    d.product_id(),
                 )
             })
             .collect();
-        ranked.sort_by_key(|(score, _, _)| Reverse(*score));
+        ranked.sort_by_key(|(score, _, _, _, _)| Reverse(*score));
 
         if ranked.is_empty() {
-            return DeviceReading::failed(
+            return vec![DeviceReading::failed(
                 Brand::ajazz(),
                 PRODUCT_FALLBACK,
                 "",
                 "No Ajazz 2.4 GHz receiver found.",
                 false,
-            );
+            )];
         }
 
-        for (_, path, product) in &ranked {
+        let mut out = Vec::new();
+        for (_, path, product, vid, pid) in &ranked {
             if let Ok(dev) = api.open_path(path) {
                 if let Some((percent, on_air)) = read_aj_series_battery(&dev) {
-                    let brand = Brand::classify("", product);
+                    let brand = Brand::identify(*vid, "Ajazz", product);
                     if !on_air {
-                        // The receiver answered, but for a mouse that is not
-                        // there: switched off, asleep, or on a cable, which
-                        // takes it off the radio too. The level it is still
-                        // serving belongs to whenever the mouse last spoke, so
-                        // there is nothing to show — a card standing there with
-                        // an hours-old number is worse than no card.
-                        return DeviceReading::failed(
-                            brand,
-                            product,
-                            "2.4 GHz",
-                            "Receiver found, but the mouse is not on the 2.4 GHz link.",
-                            true,
-                        )
-                        .of_kind(crate::devices::DeviceKind::Mouse);
+                        if !out.iter().any(|d: &DeviceReading| d.product == *product) {
+                            out.push(
+                                DeviceReading::failed(
+                                    brand,
+                                    product,
+                                    "2.4 GHz",
+                                    "Receiver found, but the mouse is not on the 2.4 GHz link.",
+                                    true,
+                                )
+                                .measured_on(*vid, *pid)
+                                .of_kind(crate::devices::DeviceKind::Mouse),
+                            );
+                        }
+                    } else if !out.iter().any(|d: &DeviceReading| d.product == *product) {
+                        out.push(
+                            DeviceReading::ok(brand, product, "2.4 GHz", percent, false)
+                                .ranked(crate::devices::RANK_VENDOR)
+                                .measured_on(*vid, *pid)
+                                .of_kind(crate::devices::DeviceKind::Mouse),
+                        );
                     }
-                    return DeviceReading::ok(brand, product, "2.4 GHz", percent, false)
-                        .ranked(crate::devices::RANK_VENDOR)
-                        .of_kind(crate::devices::DeviceKind::Mouse);
                 }
             }
         }
 
-        let label = ranked
-            .first()
-            .map(|(_, _, product)| product.clone())
-            .unwrap_or_else(|| PRODUCT_FALLBACK.to_string());
-        DeviceReading::failed(
-            Brand::ajazz(),
-            label,
-            "2.4 GHz",
-            "Receiver found (0x3151:0x5007) but 0xF7/0x05 battery poll failed (is the mouse on?).",
-            true,
-        )
+        if out.is_empty() {
+            let label = ranked
+                .first()
+                .map(|(_, _, product, _, _)| product.clone())
+                .unwrap_or_else(|| PRODUCT_FALLBACK.to_string());
+            let (vid, pid) = ranked
+                .first()
+                .map(|(_, _, _, v, p)| (*v, *p))
+                .unwrap_or((0x3151, 0x5007));
+            vec![DeviceReading::failed(
+                Brand::identify(vid, "Ajazz", &label),
+                label,
+                "2.4 GHz",
+                "Receiver found but 0xF7/0x05 battery poll failed (is the mouse on?).",
+                true,
+            )
+            .measured_on(vid, pid)
+            .of_kind(crate::devices::DeviceKind::Mouse)]
+        } else {
+            out
+        }
     }) {
         Ok(r) => r,
-        Err(e) => DeviceReading::failed(Brand::ajazz(), PRODUCT_FALLBACK, "", e, false),
+        Err(e) => vec![DeviceReading::failed(
+            Brand::ajazz(),
+            PRODUCT_FALLBACK,
+            "",
+            e,
+            false,
+        )],
     }
+}
+
+#[allow(dead_code)]
+pub fn read() -> DeviceReading {
+    read_all().into_iter().find(|d| d.ok).unwrap_or_else(|| {
+        DeviceReading::failed(
+            Brand::ajazz(),
+            PRODUCT_FALLBACK,
+            "2.4 GHz",
+            "No response",
+            false,
+        )
+    })
 }
 
 #[cfg(test)]
@@ -242,8 +280,16 @@ mod tests {
     #[test]
     fn nonsense_and_short_frames_are_refused() {
         assert_eq!(parse_report05(&[0x00, 0x00, 0x5C, 0x01]), None, "too short");
-        assert_eq!(parse_report05(&[0x00, 0x01, 0x5C, 0x01, 0x00]), None, "bad prefix");
+        assert_eq!(
+            parse_report05(&[0x00, 0x01, 0x5C, 0x01, 0x00]),
+            None,
+            "bad prefix"
+        );
         assert_eq!(parse_report05(&[0x00, 0x00, 0x00, 0x01, 0x00]), None, "0%");
-        assert_eq!(parse_report05(&[0x00, 0x00, 0x65, 0x01, 0x00]), None, "101%");
+        assert_eq!(
+            parse_report05(&[0x00, 0x00, 0x65, 0x01, 0x00]),
+            None,
+            "101%"
+        );
     }
 }

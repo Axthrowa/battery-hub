@@ -2,8 +2,9 @@
 
 mod ajazz;
 mod aula;
-mod brand;
 pub mod ble_gatt;
+mod brand;
+mod catalog;
 pub mod diagnostics;
 pub mod discover;
 pub mod hid;
@@ -14,7 +15,9 @@ pub mod learned;
 mod logitech;
 mod razer;
 pub mod soundcore;
+mod steelseries;
 mod windows_battery;
+mod wireless_inventory;
 
 pub use brand::Brand;
 pub use kind::DeviceKind;
@@ -40,6 +43,28 @@ pub const RANK_VENDOR: u8 = 40;
 pub struct DeviceReading {
     pub brand: Brand,
     pub brand_label: String,
+    /// Stable Windows endpoint / receiver identity where the platform exposes
+    /// one.  Empty on legacy vendor readers that cannot distinguish two
+    /// identical peripherals behind the same receiver yet.
+    pub device_id: String,
+    /// Reported vendor and model are kept apart from the display name so the
+    /// UI does not have to guess where the brand ends and the model begins.
+    pub manufacturer: String,
+    pub model: String,
+    /// Windows device metadata thumbnail, encoded as a data URI.  `None`
+    /// falls back to the bundled kind illustration in the UI.
+    pub image: Option<String>,
+    /// Curated identity and offline artwork, when a specific model matches.
+    pub catalog_id: Option<String>,
+    /// `hardware` for a model-specific VID/PID, `name` for an exact name alias.
+    pub identity_confidence: Option<String>,
+    pub catalog_logo: Option<String>,
+    pub catalog_image: Option<String>,
+    /// Internal marker for a USB receiver placeholder. It is intentionally
+    /// not part of the frontend contract; it only narrows VID/PID merging so
+    /// two real peripherals behind the same receiver are never collapsed.
+    #[serde(skip)]
+    pub receiver_only: bool,
     pub ok: bool,
     pub percent: Option<u8>,
     pub charging: bool,
@@ -79,15 +104,25 @@ impl DeviceReading {
         charging: bool,
     ) -> Self {
         let brand_label = brand.label();
+        let product = product.into();
         Self {
             brand,
+            manufacturer: brand_label.clone(),
+            model: product.clone(),
             brand_label,
+            device_id: String::new(),
+            image: None,
+            catalog_id: None,
+            identity_confidence: None,
+            catalog_logo: None,
+            catalog_image: None,
+            receiver_only: false,
             ok: true,
             percent: Some(percent.min(100)),
             charging,
             full: charging && percent >= 100,
             transport: transport.into(),
-            product: product.into(),
+            product,
             error: None,
             present: true,
             taught: false,
@@ -111,6 +146,35 @@ impl DeviceReading {
     pub fn measured_on(mut self, vendor_id: u16, product_id: u16) -> Self {
         self.vendor_id = vendor_id;
         self.product_id = product_id;
+        self
+    }
+
+    /// Attach platform identity and the uncombined manufacturer/model labels.
+    pub fn identified_as(
+        mut self,
+        device_id: impl Into<String>,
+        manufacturer: impl Into<String>,
+        model: impl Into<String>,
+    ) -> Self {
+        self.device_id = device_id.into();
+        let manufacturer = manufacturer.into();
+        let model = model.into();
+        if !manufacturer.trim().is_empty() {
+            self.manufacturer = manufacturer;
+        }
+        if !model.trim().is_empty() {
+            self.model = model;
+        }
+        self
+    }
+
+    pub fn with_image(mut self, image: Option<String>) -> Self {
+        self.image = image;
+        self
+    }
+
+    pub fn with_receiver_presence(mut self) -> Self {
+        self.receiver_only = true;
         self
     }
 
@@ -152,15 +216,25 @@ impl DeviceReading {
         present: bool,
     ) -> Self {
         let brand_label = brand.label();
+        let product = product.into();
         Self {
             brand,
+            manufacturer: brand_label.clone(),
+            model: product.clone(),
             brand_label,
+            device_id: String::new(),
+            image: None,
+            catalog_id: None,
+            identity_confidence: None,
+            catalog_logo: None,
+            catalog_image: None,
+            receiver_only: false,
             ok: false,
             percent: None,
             charging: false,
             full: false,
             transport: transport.into(),
-            product: product.into(),
+            product,
             error: Some(error.into()),
             present,
             taught: false,
@@ -173,18 +247,28 @@ impl DeviceReading {
         }
     }
 
-    /// Tray / tooltip line, e.g. `Razer: %80`.
-    pub fn tray_line(&self) -> String {
-        let label = if self.product.trim().is_empty() {
+    /// Canonical label for user-facing notifications and tray lines. Keep
+    /// `product` unchanged because it also keys saved user artwork and charge
+    /// state across versions.
+    pub fn display_name(&self) -> String {
+        if self.catalog_id.is_some() {
+            return format!("{} {}", self.brand_label, self.model);
+        }
+        if self.product.trim().is_empty() {
             self.brand_label.clone()
         } else {
-            // Short product for tray: first 18 chars
-            let p = self.product.trim();
-            if p.chars().count() > 18 {
-                format!("{}…", p.chars().take(16).collect::<String>())
-            } else {
-                p.to_string()
-            }
+            self.product.clone()
+        }
+    }
+
+    /// Tray / tooltip line, e.g. `Razer: %80`.
+    pub fn tray_line(&self) -> String {
+        let display = self.display_name();
+        let p = display.trim();
+        let label = if p.chars().count() > 18 {
+            format!("{}…", p.chars().take(16).collect::<String>())
+        } else {
+            p.to_string()
         };
         match (self.ok, self.percent) {
             (true, Some(p)) => format!("{label}: %{p}"),
@@ -201,13 +285,137 @@ fn normalize_name(s: &str) -> String {
         .collect()
 }
 
-fn names_overlap(a: &str, b: &str) -> bool {
-    let na = normalize_name(a);
-    let nb = normalize_name(b);
-    if na.is_empty() || nb.is_empty() {
+fn comparable_names(device: &DeviceReading) -> Vec<String> {
+    let brand = normalize_name(&device.brand_label);
+    let mut names = Vec::new();
+    for value in [&device.product, &device.model] {
+        if generic_model(value) {
+            continue;
+        }
+        let normalized = normalize_name(value);
+        if normalized.len() < 6 {
+            continue;
+        }
+        names.push(normalized.clone());
+        if brand != "device" {
+            if let Some(without_brand) = normalized.strip_prefix(&brand) {
+                if without_brand.len() >= 6 {
+                    names.push(without_brand.to_string());
+                }
+            }
+        }
+    }
+    names
+}
+
+fn same_device(existing: &DeviceReading, incoming: &DeviceReading) -> bool {
+    if !existing.device_id.is_empty() && !incoming.device_id.is_empty() {
+        // Two endpoints that merely report the same model are still two
+        // physical devices. Name matching is only a legacy fallback when one
+        // of the readers has no stable platform identity.
+        if existing.device_id != incoming.device_id {
+            return false;
+        }
+        // A USB receiver identifies the dongle, not necessarily the
+        // peripheral. It may carry independent mouse and keyboard battery
+        // reports, or two differently named devices. Do not turn those into
+        // a single battery card just because their receiver ID is shared.
+        if existing.device_id.starts_with("receiver:") && existing.ok && incoming.ok {
+            if existing.kind != DeviceKind::Device
+                && incoming.kind != DeviceKind::Device
+                && existing.kind != incoming.kind
+            {
+                return false;
+            }
+            let existing_names = comparable_names(existing);
+            let incoming_names = comparable_names(incoming);
+            if !existing_names.is_empty()
+                && !incoming_names.is_empty()
+                && !existing_names
+                    .iter()
+                    .any(|name| incoming_names.contains(name))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+    if existing.vendor_id != 0
+        && incoming.vendor_id != 0
+        && (existing.vendor_id, existing.product_id) != (incoming.vendor_id, incoming.product_id)
+    {
         return false;
     }
-    na == nb || (na.len() >= 6 && nb.contains(&na)) || (nb.len() >= 6 && na.contains(&nb))
+
+    // A USB receiver generally reports a generic name while the vendor
+    // protocol reports the peripheral's real model.  Collapse only the
+    // presence-only half by VID/PID; two successful peripherals behind one
+    // receiver must remain two cards.
+    if existing.vendor_id != 0
+        && existing.vendor_id == incoming.vendor_id
+        && existing.product_id == incoming.product_id
+        && (existing.receiver_only || incoming.receiver_only)
+    {
+        return true;
+    }
+
+    if existing.brand_label != "Device"
+        && incoming.brand_label != "Device"
+        && !existing
+            .brand_label
+            .eq_ignore_ascii_case(&incoming.brand_label)
+    {
+        return false;
+    }
+    let incoming_names = comparable_names(incoming);
+    comparable_names(existing)
+        .iter()
+        .any(|name| incoming_names.contains(name))
+}
+
+fn generic_model(model: &str) -> bool {
+    let model = model.trim().to_ascii_lowercase();
+    model.is_empty()
+        || model == "device"
+        || model == "bluetooth device"
+        || model == "wireless device"
+        || model == "wireless mouse"
+        || model == "wireless keyboard"
+        || model == "bluetooth mouse"
+        || model == "bluetooth keyboard"
+        || model == "hid battery device"
+        || model == "usb gaming mouse"
+        || model.contains("wireless receiver")
+        || model.contains("usb receiver")
+        || model.contains("2.4g receiver")
+}
+
+fn enrich_identity(target: &mut DeviceReading, source: &DeviceReading) {
+    if target.device_id.is_empty() && !source.device_id.is_empty() {
+        target.device_id = source.device_id.clone();
+    }
+    if (target.manufacturer.trim().is_empty() || target.manufacturer == "Device")
+        && !source.manufacturer.trim().is_empty()
+    {
+        target.manufacturer = source.manufacturer.clone();
+    }
+    if generic_model(&target.model) && !generic_model(&source.model) {
+        target.model = source.model.clone();
+    }
+    if target.image.is_none() {
+        target.image = source.image.clone();
+    }
+    if target.kind == DeviceKind::Device && source.kind != DeviceKind::Device {
+        target.kind = source.kind;
+    }
+    if target.vendor_id == 0 && source.vendor_id != 0 {
+        target.vendor_id = source.vendor_id;
+        target.product_id = source.product_id;
+    }
+    if target.brand_label == "Device" && source.brand_label != "Device" {
+        target.brand = source.brand.clone();
+        target.brand_label = source.brand_label.clone();
+    }
 }
 
 /// Backward-compatible single-device shape (primary = first online).
@@ -270,7 +478,7 @@ fn push_unique(out: &mut Vec<DeviceReading>, device: DeviceReading) {
     if !device.ok && !device.present {
         return;
     }
-    if let Some(existing) = out.iter_mut().find(|d| names_overlap(&d.product, &device.product)) {
+    if let Some(existing) = out.iter_mut().find(|d| same_device(d, &device)) {
         // Prefer a successful SOC reading over presence-only / weaker sources.
         let replace = match (existing.ok, device.ok) {
             (false, true) => true,
@@ -289,7 +497,11 @@ fn push_unique(out: &mut Vec<DeviceReading>, device: DeviceReading) {
             _ => false,
         };
         if replace {
-            *existing = device;
+            let mut replacement = device;
+            enrich_identity(&mut replacement, existing);
+            *existing = replacement;
+        } else {
+            enrich_identity(existing, &device);
         }
         return;
     }
@@ -299,18 +511,36 @@ fn push_unique(out: &mut Vec<DeviceReading>, device: DeviceReading) {
 /// A taught byte is a stand-in for a reader that did not exist yet. Once one
 /// does and it answers for the same hardware, drop the stand-in.
 ///
-/// Matching is on USB ids, not on names: the two sources rarely spell a device
-/// alike — a receiver calls itself "2.4G Wireless Receiver" while the person
-/// who taught it typed the model on the box — so name matching leaves both on
-/// screen and the percentage appears to flip between them from poll to poll.
+/// USB ids identify a receiver, which may carry multiple peripherals. A
+/// generic receiver placeholder can be dropped once a real reading answers,
+/// but a separately identified mouse must not erase a taught keyboard.
 fn drop_superseded_taught(readings: &mut Vec<DeviceReading>) {
-    let answered: Vec<(u16, u16)> = readings
+    let answered: Vec<DeviceReading> = readings
         .iter()
         .filter(|d| d.ok && !d.taught && d.vendor_id != 0)
-        .map(|d| (d.vendor_id, d.product_id))
+        .cloned()
         .collect();
     readings.retain(|d| {
-        !(d.taught && d.vendor_id != 0 && answered.contains(&(d.vendor_id, d.product_id)))
+        !(d.taught
+            && d.vendor_id != 0
+            && answered.iter().any(|measured| {
+                if (measured.vendor_id, measured.product_id) != (d.vendor_id, d.product_id) {
+                    return false;
+                }
+                if measured.kind != DeviceKind::Device
+                    && d.kind != DeviceKind::Device
+                    && measured.kind != d.kind
+                {
+                    return false;
+                }
+                let measured_names = comparable_names(measured);
+                let taught_names = comparable_names(d);
+                measured_names.is_empty()
+                    || taught_names.is_empty()
+                    || measured_names
+                        .iter()
+                        .any(|name| taught_names.contains(name))
+            }))
     });
 }
 
@@ -320,142 +550,83 @@ fn is_specialized_transport(t: &str) -> bool {
 }
 
 /// Poll specialized brands + generic Windows/BLE/HID discovery, then merge.
-pub fn read_all() -> DeviceSnapshot {
+/// USB/vendor readings can be shown while Windows Bluetooth metadata is still
+/// loading, which may otherwise leave a newly opened window empty for a minute.
+pub fn read_all_with_partial<F: FnMut(DeviceSnapshot)>(
+    emit_partials: bool,
+    mut on_partial: F,
+) -> DeviceSnapshot {
     let poll_started = Instant::now();
     let timings: Timings = Arc::new(Mutex::new(Vec::new()));
-    let (tx_r, rx_r) = std::sync::mpsc::channel();
-    let (tx_l, rx_l) = std::sync::mpsc::channel();
-    let (tx_a, rx_a) = std::sync::mpsc::channel();
-    let (tx_s, rx_s) = std::sync::mpsc::channel();
-    let (tx_w, rx_w) = std::sync::mpsc::channel();
-    let (tx_g, rx_g) = std::sync::mpsc::channel();
-    let (tx_h, rx_h) = std::sync::mpsc::channel();
-    let (tx_u, rx_u) = std::sync::mpsc::channel();
-    let (tx_n, rx_n) = std::sync::mpsc::channel();
+    const READER_COUNT: usize = 12;
+    let (tx, rx) = std::sync::mpsc::channel::<(usize, Vec<DeviceReading>)>();
+    let mut handles = Vec::with_capacity(READER_COUNT);
 
-    let timings_razer = timings.clone();
-    let h_r = thread::spawn(move || {
-        let started = Instant::now();
-        let value = razer::read();
-        record(&timings_razer, "razer", started);
-        let _ = tx_r.send(value);
-    });
-    let timings_logitech = timings.clone();
-    let h_l = thread::spawn(move || {
-        let started = Instant::now();
-        let value = logitech::read();
-        record(&timings_logitech, "logitech", started);
-        let _ = tx_l.send(value);
-    });
-    let timings_ajazz = timings.clone();
-    let h_a = thread::spawn(move || {
-        let started = Instant::now();
-        let value = ajazz::read();
-        record(&timings_ajazz, "ajazz", started);
-        let _ = tx_a.send(value);
-    });
-    let timings_soundcore = timings.clone();
-    let h_s = thread::spawn(move || {
-        let started = Instant::now();
-        let value = soundcore::read();
-        record(&timings_soundcore, "soundcore", started);
-        let _ = tx_s.send(value);
-    });
-    let timings_windows = timings.clone();
-    let h_w = thread::spawn(move || {
-        let started = Instant::now();
-        let value = windows_battery::read_all();
-        record(&timings_windows, "windows", started);
-        let _ = tx_w.send(value);
-    });
-    let timings_ble = timings.clone();
-    let h_g = thread::spawn(move || {
-        let started = Instant::now();
-        let value = ble_gatt::read_all_devices();
-        record(&timings_ble, "ble", started);
-        let _ = tx_g.send(value);
-    });
-    let timings_hid = timings.clone();
-    let h_h = thread::spawn(move || {
-        let started = Instant::now();
-        let value = hid_battery::read_all();
-        record(&timings_hid, "hid", started);
-        let _ = tx_h.send(value);
-    });
+    // One channel delivers whichever reader finishes first. Preserve the old
+    // reader precedence when merging so the final snapshot stays deterministic.
+    macro_rules! spawn_reader {
+        ($index:expr, $name:literal, $read:expr) => {{
+            let tx = tx.clone();
+            let timings = timings.clone();
+            handles.push(thread::spawn(move || {
+                let started = Instant::now();
+                let readings = $read;
+                record(&timings, $name, started);
+                let _ = tx.send(($index, readings));
+            }));
+        }};
+    }
 
-    let timings_aula = timings.clone();
-    let h_n = thread::spawn(move || {
-        let started = Instant::now();
-        let value = aula::read_all();
-        record(&timings_aula, "aula", started);
-        let _ = tx_n.send(value);
-    });
-    let timings_learned = timings.clone();
-    let h_u = thread::spawn(move || {
-        let started = Instant::now();
-        let value = learned::read_all();
-        record(&timings_learned, "learned", started);
-        let _ = tx_u.send(value);
-    });
+    spawn_reader!(0, "razer", razer::read_all());
+    spawn_reader!(1, "logitech", logitech::read_all());
+    spawn_reader!(2, "ajazz", ajazz::read_all());
+    spawn_reader!(3, "steelseries", steelseries::read_all());
+    spawn_reader!(4, "soundcore", vec![soundcore::read()]);
+    spawn_reader!(5, "windows", windows_battery::read_all());
+    spawn_reader!(6, "ble", ble_gatt::read_all_devices());
+    spawn_reader!(7, "hid", hid_battery::read_all());
+    spawn_reader!(8, "aula", aula::read_all());
+    spawn_reader!(9, "learned", learned::read_all());
+    spawn_reader!(
+        10,
+        "usb_inventory",
+        wireless_inventory::read_usb_receivers()
+    );
+    spawn_reader!(
+        11,
+        "bluetooth_inventory",
+        wireless_inventory::read_bluetooth()
+    );
+    drop(tx);
 
-    let mut merged = Vec::new();
-
-    if let Ok(d) = rx_r.recv() {
-        push_unique(&mut merged, d);
-    }
-    if let Ok(d) = rx_l.recv() {
-        push_unique(&mut merged, d);
-    }
-    if let Ok(d) = rx_a.recv() {
-        push_unique(&mut merged, d);
-    }
-    if let Ok(d) = rx_s.recv() {
-        push_unique(&mut merged, d);
-    }
-    if let Ok(list) = rx_w.recv() {
-        for d in list {
-            push_unique(&mut merged, d);
-        }
-    }
-    if let Ok(list) = rx_g.recv() {
-        for d in list {
-            push_unique(&mut merged, d);
-        }
-    }
-    if let Ok(list) = rx_h.recv() {
-        for d in list {
-            push_unique(&mut merged, d);
-        }
-    }
-    if let Ok(list) = rx_n.recv() {
-        for d in list {
-            push_unique(&mut merged, d);
-        }
-    }
-    if let Ok(list) = rx_u.recv() {
-        for d in list {
-            push_unique(&mut merged, d);
+    let mut batches: Vec<Option<Vec<DeviceReading>>> = vec![None; READER_COUNT];
+    let mut last_published = None;
+    for (index, readings) in rx {
+        // Bluetooth inventory is a cached presence list, not a new battery
+        // measurement. Do not let that old cache alone complete a manual
+        // refresh before any live reader has answered.
+        let useful = !readings.is_empty() && index != 11;
+        batches[index] = Some(readings);
+        if emit_partials && useful {
+            let snapshot = snapshot_from_readings(merge_batches(&batches));
+            if snapshot.devices.is_empty() {
+                continue;
+            }
+            // Duplicate receiver interfaces often contribute no new card or
+            // identity. Avoid re-emitting an unchanged partial snapshot.
+            let fingerprint = serde_json::to_vec(&snapshot.devices).unwrap_or_default();
+            if last_published.as_ref() != Some(&fingerprint) {
+                last_published = Some(fingerprint);
+                on_partial(snapshot);
+            }
         }
     }
 
-    let _ = h_r.join();
-    let _ = h_l.join();
-    let _ = h_a.join();
-    let _ = h_s.join();
-    let _ = h_w.join();
-    let _ = h_g.join();
-    let _ = h_h.join();
-    let _ = h_n.join();
-    let _ = h_u.join();
+    for handle in handles {
+        let _ = handle.join();
+    }
 
-    drop_superseded_taught(&mut merged);
-
-    // Stable-ish order: OK first, then by brand label.
-    merged.sort_by(|a, b| {
-        b.ok.cmp(&a.ok)
-            .then_with(|| a.brand_label.cmp(&b.brand_label))
-            .then_with(|| a.product.cmp(&b.product))
-    });
+    let merged = merge_batches(&batches);
 
     let elapsed = poll_started.elapsed().as_secs_f32();
     if elapsed > SLOW_POLL_SECONDS {
@@ -469,7 +640,44 @@ pub fn read_all() -> DeviceSnapshot {
         diagnostics::emit_line(&format!("[timing] slow poll {elapsed:.1}s — {detail}"));
     }
 
-    let online: Vec<DeviceReading> = merged.iter().filter(|d| d.ok).cloned().collect();
+    snapshot_from_readings(merged)
+}
+
+fn merge_batches(batches: &[Option<Vec<DeviceReading>>]) -> Vec<DeviceReading> {
+    let mut merged = Vec::new();
+    for batch in batches.iter().flatten() {
+        for reading in batch {
+            push_unique(&mut merged, reading.clone());
+        }
+    }
+    merged
+}
+
+fn snapshot_from_readings(mut merged: Vec<DeviceReading>) -> DeviceSnapshot {
+    drop_superseded_taught(&mut merged);
+
+    for reading in &mut merged {
+        catalog::enrich(reading);
+    }
+
+    // Stable-ish order: OK first, then by brand label.
+    merged.sort_by(|a, b| {
+        b.ok.cmp(&a.ok)
+            .then_with(|| a.brand_label.cmp(&b.brand_label))
+            .then_with(|| a.product.cmp(&b.product))
+    });
+
+    // `online` is retained for compatibility, but the UI now renders
+    // `devices`. Do not serialize every thumbnail twice in one snapshot.
+    let online: Vec<DeviceReading> = merged
+        .iter()
+        .filter(|d| d.ok)
+        .cloned()
+        .map(|mut device| {
+            device.image = None;
+            device
+        })
+        .collect();
     let primary = online
         .first()
         .or_else(|| merged.first())
@@ -493,6 +701,38 @@ pub fn read_all() -> DeviceSnapshot {
     }
 }
 
+/// Keep cards from the last complete poll visible while reader batches arrive.
+/// A failed interim probe must not erase a previously measured percentage;
+/// the final snapshot is published separately and may remove disconnected
+/// devices once all readers have answered.
+pub fn overlay_previous(
+    partial: DeviceSnapshot,
+    previous: Option<&DeviceSnapshot>,
+) -> DeviceSnapshot {
+    let Some(previous) = previous else {
+        return partial;
+    };
+    let mut readings = partial.devices;
+    for old in &previous.devices {
+        if let Some(fresh) = readings.iter_mut().find(|fresh| same_device(fresh, old)) {
+            if !fresh.ok && old.ok {
+                let mut retained = old.clone();
+                enrich_identity(&mut retained, fresh);
+                *fresh = retained;
+            } else {
+                enrich_identity(fresh, old);
+            }
+        } else {
+            readings.push(old.clone());
+        }
+    }
+    snapshot_from_readings(readings)
+}
+
+pub fn on_bluetooth_inventory_update(callback: impl Fn() + Send + Sync + 'static) {
+    wireless_inventory::set_bluetooth_update_notifier(Arc::new(callback));
+}
+
 pub fn any_radio_present() -> bool {
     razer::dongle_present()
         || logitech::receiver_present()
@@ -500,19 +740,12 @@ pub fn any_radio_present() -> bool {
         || aula::receiver_present()
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn taught_reading(percent: u8, verified: bool) -> DeviceReading {
-        DeviceReading::taught(
-            Brand::new("aula"),
-            "Aula F75",
-            "2.4 GHz",
-            percent,
-            verified,
-        )
+        DeviceReading::taught(Brand::new("aula"), "Aula F75", "2.4 GHz", percent, verified)
     }
 
     fn vendor_reading(percent: u8) -> DeviceReading {
@@ -522,6 +755,30 @@ mod tests {
 
     fn windows_reading(percent: u8) -> DeviceReading {
         DeviceReading::ok(Brand::new("aula"), "Aula F75", "Bluetooth", percent, false)
+    }
+
+    #[test]
+    fn completed_batches_keep_reader_precedence_regardless_of_arrival_order() {
+        let mut batches = vec![None, None];
+        batches[1] = Some(vec![DeviceReading::ok(
+            Brand::ajazz(),
+            "AJ159 Apex",
+            "2.4 GHz",
+            80,
+            false,
+        )]);
+        assert_eq!(merge_batches(&batches)[0].percent, Some(80));
+
+        batches[0] = Some(vec![DeviceReading::ok(
+            Brand::ajazz(),
+            "AJ159 Apex",
+            "2.4 GHz",
+            70,
+            false,
+        )]);
+        let merged = merge_batches(&batches);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].percent, Some(70));
     }
 
     /// The vendor frame is the hardware answering for itself; a taught byte is
@@ -600,6 +857,20 @@ mod tests {
     }
 
     #[test]
+    fn a_taught_keyboard_survives_a_mouse_answering_on_the_same_receiver() {
+        let mut readings = vec![
+            DeviceReading::ok(Brand::logitech(), "Wireless Mouse", "2.4 GHz", 70, false)
+                .measured_on(0x046D, 0xC54D)
+                .of_kind(DeviceKind::Mouse),
+            DeviceReading::taught(Brand::logitech(), "Wireless Keyboard", "2.4 GHz", 80, true)
+                .measured_on(0x046D, 0xC54D)
+                .of_kind(DeviceKind::Keyboard),
+        ];
+        drop_superseded_taught(&mut readings);
+        assert_eq!(readings.len(), 2);
+    }
+
+    #[test]
     fn a_reading_replaces_a_presence_only_entry() {
         let mut merged = Vec::new();
         push_unique(
@@ -609,5 +880,393 @@ mod tests {
         push_unique(&mut merged, vendor_reading(80));
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].percent, Some(80));
+    }
+
+    #[test]
+    fn named_vendor_reading_merges_a_generic_receiver_by_hardware() {
+        let mut merged = Vec::new();
+        push_unique(
+            &mut merged,
+            DeviceReading::failed(
+                Brand::razer(),
+                "2.4G Wireless Receiver",
+                "2.4 GHz",
+                "battery unavailable",
+                true,
+            )
+            .measured_on(0x1532, 0x0565)
+            .with_receiver_presence(),
+        );
+        push_unique(
+            &mut merged,
+            DeviceReading::ok(
+                Brand::razer(),
+                "Razer BlackShark V2 HyperSpeed",
+                "2.4 GHz",
+                79,
+                false,
+            )
+            .measured_on(0x1532, 0x0565),
+        );
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].percent, Some(79));
+    }
+
+    #[test]
+    fn failed_logitech_probe_merges_its_usb_receiver_presence() {
+        let mut merged = Vec::new();
+        push_unique(
+            &mut merged,
+            DeviceReading::failed(
+                Brand::logitech(),
+                "USB Receiver",
+                "2.4 GHz",
+                "HID++ battery unavailable",
+                true,
+            )
+            .measured_on(0x046D, 0xC54D),
+        );
+        push_unique(
+            &mut merged,
+            DeviceReading::failed(
+                Brand::logitech(),
+                "USB Receiver",
+                "Wireless USB",
+                "battery unavailable",
+                true,
+            )
+            .measured_on(0x046D, 0xC54D)
+            .identified_as("receiver:046d:c54d:container:one", "", "")
+            .with_receiver_presence(),
+        );
+        assert_eq!(merged.len(), 1);
+    }
+
+    #[test]
+    fn battery_reading_keeps_inventory_identity_and_artwork() {
+        let inventory = DeviceReading::failed(
+            Brand::new("logitech"),
+            "MX Master 3S",
+            "Bluetooth LE",
+            "battery unavailable",
+            true,
+        )
+        .identified_as("bluetooth:mx-master", "Logitech", "MX Master 3S")
+        .with_image(Some("data:image/png;base64,AA==".into()));
+
+        let mut merged = vec![inventory];
+        push_unique(
+            &mut merged,
+            DeviceReading::ok(
+                Brand::new("logitech"),
+                "MX Master 3S",
+                "Bluetooth LE",
+                64,
+                false,
+            ),
+        );
+
+        assert_eq!(merged.len(), 1);
+        assert!(merged[0].ok);
+        assert_eq!(merged[0].device_id, "bluetooth:mx-master");
+        assert_eq!(merged[0].manufacturer, "Logitech");
+        assert!(merged[0].image.is_some());
+    }
+
+    #[test]
+    fn model_prefixes_and_generic_names_do_not_merge_different_devices() {
+        let mut merged = Vec::new();
+        push_unique(
+            &mut merged,
+            DeviceReading::failed(
+                Brand::logitech(),
+                "MX Master 3",
+                "Bluetooth",
+                "battery unavailable",
+                true,
+            )
+            .identified_as("bluetooth:first", "Logitech", "MX Master 3"),
+        );
+        push_unique(
+            &mut merged,
+            DeviceReading::ok(Brand::logitech(), "MX Master 3S", "Bluetooth", 80, false),
+        );
+        assert_eq!(merged.len(), 2);
+
+        let mut generic = Vec::new();
+        push_unique(
+            &mut generic,
+            DeviceReading::failed(
+                Brand::generic(),
+                "Wireless Mouse",
+                "Bluetooth",
+                "battery unavailable",
+                true,
+            )
+            .identified_as("bluetooth:first", "", "Wireless Mouse"),
+        );
+        push_unique(
+            &mut generic,
+            DeviceReading::ok(Brand::generic(), "Wireless Mouse", "Bluetooth", 65, false),
+        );
+        assert_eq!(generic.len(), 2);
+    }
+
+    #[test]
+    fn brand_prefixed_and_unprefixed_exact_model_names_merge() {
+        let mut merged = Vec::new();
+        push_unique(
+            &mut merged,
+            DeviceReading::failed(
+                Brand::logitech(),
+                "Logitech PRO X2 SUPERSTRIKE",
+                "Bluetooth LE",
+                "battery unavailable",
+                true,
+            )
+            .identified_as(
+                "bluetooth:mouse",
+                "Logitech",
+                "Logitech PRO X2 SUPERSTRIKE",
+            ),
+        );
+        push_unique(
+            &mut merged,
+            DeviceReading::ok(
+                Brand::logitech(),
+                "PRO X2 SUPERSTRIKE",
+                "Bluetooth LE",
+                77,
+                false,
+            ),
+        );
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].percent, Some(77));
+    }
+
+    #[test]
+    fn two_successful_peripherals_are_not_collapsed_by_receiver_ids() {
+        let mut merged = Vec::new();
+        push_unique(
+            &mut merged,
+            DeviceReading::ok(Brand::logitech(), "Wireless Mouse", "2.4 GHz", 70, false)
+                .measured_on(0x046D, 0xC54D),
+        );
+        push_unique(
+            &mut merged,
+            DeviceReading::ok(Brand::logitech(), "Wireless Keyboard", "2.4 GHz", 80, false)
+                .measured_on(0x046D, 0xC54D),
+        );
+        assert_eq!(merged.len(), 2);
+    }
+
+    #[test]
+    fn receiver_platform_id_does_not_collapse_distinct_battery_readings() {
+        let mut merged = Vec::new();
+        push_unique(
+            &mut merged,
+            DeviceReading::ok(Brand::logitech(), "Wireless Mouse", "2.4 GHz", 70, false)
+                .identified_as("receiver:046d:c54d:abc", "Logitech", "Wireless Mouse")
+                .of_kind(DeviceKind::Mouse),
+        );
+        push_unique(
+            &mut merged,
+            DeviceReading::ok(Brand::logitech(), "Wireless Keyboard", "2.4 GHz", 80, false)
+                .identified_as("receiver:046d:c54d:abc", "Logitech", "Wireless Keyboard")
+                .of_kind(DeviceKind::Keyboard),
+        );
+        assert_eq!(merged.len(), 2);
+    }
+
+    #[test]
+    fn identical_models_with_distinct_platform_ids_stay_separate() {
+        let first = DeviceReading::failed(
+            Brand::logitech(),
+            "MX Master 3S",
+            "Bluetooth LE",
+            "battery unavailable",
+            true,
+        )
+        .identified_as("bluetooth:001122334455", "Logitech", "MX Master 3S");
+        let second = DeviceReading::failed(
+            Brand::logitech(),
+            "MX Master 3S",
+            "Bluetooth LE",
+            "battery unavailable",
+            true,
+        )
+        .identified_as("bluetooth:aabbccddeeff", "Logitech", "MX Master 3S");
+
+        let mut merged = Vec::new();
+        push_unique(&mut merged, first);
+        push_unique(&mut merged, second);
+        assert_eq!(merged.len(), 2);
+    }
+
+    #[test]
+    fn interim_poll_updates_answered_card_without_hiding_other_cards() {
+        let previous = snapshot_from_readings(vec![
+            DeviceReading::ok(Brand::razer(), "Razer Headset", "2.4 GHz", 79, false),
+            DeviceReading::ok(Brand::ajazz(), "Ajazz Mouse", "2.4 GHz", 85, false),
+        ]);
+        let partial = snapshot_from_readings(vec![DeviceReading::ok(
+            Brand::razer(),
+            "Razer Headset",
+            "2.4 GHz",
+            78,
+            false,
+        )]);
+        let displayed = overlay_previous(partial, Some(&previous));
+        assert_eq!(displayed.devices.len(), 2);
+        assert_eq!(
+            displayed
+                .devices
+                .iter()
+                .find(|device| device.product == "Razer Headset")
+                .and_then(|device| device.percent),
+            Some(78)
+        );
+        assert!(displayed
+            .devices
+            .iter()
+            .any(|device| device.product == "Ajazz Mouse"));
+    }
+
+    #[test]
+    fn failed_interim_probe_does_not_flicker_a_known_percentage() {
+        let previous = snapshot_from_readings(vec![DeviceReading::ok(
+            Brand::razer(),
+            "Razer Headset",
+            "2.4 GHz",
+            79,
+            false,
+        )]);
+        let partial = snapshot_from_readings(vec![DeviceReading::failed(
+            Brand::razer(),
+            "Razer Headset",
+            "2.4 GHz",
+            "no response",
+            true,
+        )]);
+        let displayed = overlay_previous(partial, Some(&previous));
+        assert_eq!(displayed.devices[0].percent, Some(79));
+    }
+
+    #[test]
+    fn aula_name_change_on_one_receiver_stays_one_interim_card() {
+        let previous = snapshot_from_readings(vec![DeviceReading::failed(
+            Brand::new("aula"),
+            "Aula F75",
+            "2.4 GHz",
+            "asleep",
+            true,
+        )
+        .measured_on(0x258A, 0x010C)
+        .identified_as("receiver:258a:010c:container:one", "", "")
+        .of_kind(DeviceKind::Keyboard)]);
+        let partial = snapshot_from_readings(vec![DeviceReading::failed(
+            Brand::new("aula"),
+            "Aula",
+            "2.4 GHz",
+            "asleep",
+            true,
+        )
+        .measured_on(0x258A, 0x010C)
+        .identified_as("receiver:258a:010c:container:one", "", "")
+        .of_kind(DeviceKind::Keyboard)]);
+        let displayed = overlay_previous(partial, Some(&previous));
+        assert_eq!(displayed.devices.len(), 1);
+        assert_eq!(displayed.devices[0].kind, DeviceKind::Keyboard);
+    }
+
+    #[test]
+    fn two_aula_receivers_with_the_same_model_keep_separate_cards() {
+        let mut merged = Vec::new();
+        for id in [
+            "receiver:258a:010c:container:one",
+            "receiver:258a:010c:container:two",
+        ] {
+            push_unique(
+                &mut merged,
+                DeviceReading::failed(Brand::new("aula"), "Aula", "2.4 GHz", "asleep", true)
+                    .measured_on(0x258A, 0x010C)
+                    .identified_as(id, "", "")
+                    .of_kind(DeviceKind::Keyboard),
+            );
+        }
+        assert_eq!(merged.len(), 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires the local AJ159 receiver and Aula keyboard"]
+    fn local_ajazz_and_aula_render_as_one_mouse_and_a_keyboard() {
+        let started = Instant::now();
+        let snapshot = read_all_with_partial(true, |partial| {
+            eprintln!(
+                "partial snapshot in {:.1}s ({} devices)",
+                started.elapsed().as_secs_f32(),
+                partial.devices.len()
+            );
+        });
+        eprintln!(
+            "complete snapshot in {:.1}s ({} devices)",
+            started.elapsed().as_secs_f32(),
+            snapshot.devices.len()
+        );
+        let ajazz: Vec<_> = snapshot
+            .devices
+            .iter()
+            .filter(|device| (device.vendor_id, device.product_id) == (0x3151, 0x5007))
+            .collect();
+        assert_eq!(ajazz.len(), 1, "AJ159 receiver produced duplicate cards");
+        assert_eq!(ajazz[0].kind, DeviceKind::Mouse);
+
+        let aula = snapshot
+            .devices
+            .iter()
+            .find(|device| (device.vendor_id, device.product_id) == (0x258A, 0x010C))
+            .expect("local Aula keyboard was not found");
+        assert_eq!(aula.kind, DeviceKind::Keyboard);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires the local wireless receivers"]
+    fn local_interim_snapshots_keep_one_card_per_receiver() {
+        let previous = read_all_with_partial(false, |_| {});
+        eprintln!("previous:");
+        for device in &previous.devices {
+            eprintln!(
+                "  {} {:04x}:{:04x} id={} ok={}",
+                device.product, device.vendor_id, device.product_id, device.device_id, device.ok
+            );
+        }
+        read_all_with_partial(true, |partial| {
+            let shown = overlay_previous(partial, Some(&previous));
+            eprintln!("partial with previous ({} cards):", shown.devices.len());
+            for device in &shown.devices {
+                eprintln!(
+                    "  {} {:04x}:{:04x} id={} ok={}",
+                    device.product,
+                    device.vendor_id,
+                    device.product_id,
+                    device.device_id,
+                    device.ok
+                );
+            }
+            let ajazz = shown
+                .devices
+                .iter()
+                .filter(|device| (device.vendor_id, device.product_id) == (0x3151, 0x5007))
+                .count();
+            assert_eq!(ajazz, 1, "AJ159 has duplicate interim cards");
+            let aula = shown
+                .devices
+                .iter()
+                .filter(|device| (device.vendor_id, device.product_id) == (0x258A, 0x010C))
+                .count();
+            assert_eq!(aula, 1, "Aula has duplicate interim cards");
+        });
     }
 }

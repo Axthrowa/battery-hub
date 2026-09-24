@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240" fill="none">
+  <title>AJ159 Apex için stilize fare çizimi</title>
+  <metadata>Original Battery Hub illustration. A stylized device depiction, not a manufacturer product photograph or logo.</metadata>
+  <defs>
+    <linearGradient id="body" x1="99" y1="20" x2="220" y2="224" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#35393F"/><stop offset=".6" stop-color="#171D21"/><stop offset="1" stop-color="#0B1114"/>
+    </linearGradient>
+    <linearGradient id="spine" x1="126" y1="41" x2="181" y2="186" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#494F53"/><stop offset="1" stop-color="#111719"/>
+    </linearGradient>
+  </defs>
+  <path d="M159 15c-30 0-56 18-67 47-9 24-11 62-8 100 4 40 30 63 75 63s71-23 75-63c3-38 1-76-8-100-11-29-37-47-67-47Z" fill="url(#body)" stroke="#475257" stroke-width="5"/>
+  <path d="M159 20c-34 0-57 24-65 59-4 18-4 33-4 42 5 22 31 34 69 34s64-12 69-34c0-9 0-24-4-42-8-35-31-59-65-59Z" fill="url(#spine)"/>
+  <path d="M159 22v87" stroke="#F18A47" stroke-width="3" stroke-opacity=".82"/>
+  <path d="M97 99h50m24 0h50" stroke="#687075" stroke-width="3"/>
+  <rect x="152" y="45" width="14" height="35" rx="7" fill="#12181B" stroke="#F18A47" stroke-width="2"/>
+  <path d="M101 147c11 17 31 28 58 28s47-11 58-28" stroke="#F18A47" stroke-width="3" stroke-opacity=".75" stroke-linecap="round"/>
+  <path d="M91 152c-1 20 4 38 14 49m122-49c1 20-4 38-14 49" stroke="#FA9A59" stroke-width="5" stroke-opacity=".58" stroke-linecap="round"/>
+  <path d="M91 105c-6 11-8 22-8 35m152-35c6 11 8 22 8 35" stroke="#11181C" stroke-width="8" stroke-linecap="round"/>
+</svg>

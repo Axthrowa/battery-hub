@@ -10,8 +10,8 @@ use super::hid::{self, LOGITECH_VID};
 use super::{Brand, DeviceReading};
 use hidapi::{DeviceInfo, HidDevice};
 use std::cmp::Reverse;
-use std::ffi::CString;
 use std::collections::{HashMap, HashSet};
+use std::ffi::CString;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -83,12 +83,7 @@ fn device_score(info: &DeviceInfo) -> i32 {
 fn pid_allowed(pid: u16) -> bool {
     match hid::LOGITECH_PID_OVERRIDE {
         Some(only) => pid == only,
-        None => {
-            hid::LOGITECH_PIDS.contains(&pid)
-                || pid == 0xC0A8
-                || (0xC000..=0xC0FF).contains(&pid)
-                || (0xC500..=0xC5FF).contains(&pid)
-        }
+        None => true, // any Logitech device on an HID++ interface
     }
 }
 
@@ -508,7 +503,13 @@ fn looks_like_a_name(name: &str) -> bool {
     name.len() >= 3 && rest.any(|c| c != first)
 }
 
-fn probe_device(dev: &HidDevice, product: &str) -> Option<DeviceReading> {
+fn probe_devices(
+    dev: &HidDevice,
+    product: &str,
+    vendor_id: u16,
+    product_id: u16,
+) -> Vec<DeviceReading> {
+    let mut out = Vec::new();
     // Direct peripherals answer on 0xFF; receiver-attached slots use 1..6.
     let indices: &[u8] = if is_receiver_name(product) {
         &[1, 2, 3, 4, 5, 6, 0xFF]
@@ -524,14 +525,17 @@ fn probe_device(dev: &HidDevice, product: &str) -> Option<DeviceReading> {
                         .inspect(|found| remember_name(index, found))
                 })
                 .unwrap_or_else(|| fallback_label(product));
-            return Some(
-                DeviceReading::ok(Brand::classify("Logitech", &name), &name, "2.4 GHz", percent, charging)
+            let brand = Brand::classify("Logitech", &name);
+            let kind = crate::devices::DeviceKind::from_name(&name);
+            out.push(
+                DeviceReading::ok(brand, &name, "2.4 GHz", percent, charging)
                     .ranked(crate::devices::RANK_VENDOR)
-                    .of_kind(crate::devices::DeviceKind::from_name(&name)),
+                    .measured_on(vendor_id, product_id)
+                    .of_kind(kind),
             );
         }
     }
-    None
+    out
 }
 
 pub fn receiver_present() -> bool {
@@ -545,9 +549,9 @@ pub fn receiver_present() -> bool {
     .unwrap_or(false)
 }
 
-pub fn read() -> DeviceReading {
-    let ranked: Vec<(i32, CString, String)> = match hid::with_api(|api| {
-        let mut ranked: Vec<(i32, CString, String)> = api
+pub fn read_all() -> Vec<DeviceReading> {
+    let ranked: Vec<(i32, CString, String, u16, u16)> = match hid::with_api(|api| {
+        let mut ranked: Vec<(i32, CString, String, u16, u16)> = api
             .device_list()
             .filter(|d| d.vendor_id() == LOGITECH_VID)
             .filter(|d| pid_allowed(d.product_id()))
@@ -557,52 +561,79 @@ pub fn read() -> DeviceReading {
                     device_score(d),
                     d.path().to_owned(),
                     product_label(d.product_string()),
+                    d.vendor_id(),
+                    d.product_id(),
                 )
             })
             .collect();
-        ranked.sort_by_key(|(score, _, _)| Reverse(*score));
+        ranked.sort_by_key(|(score, _, _, _, _)| Reverse(*score));
         ranked
     }) {
         Ok(v) => v,
-        Err(e) => return DeviceReading::failed(Brand::logitech(), "Logitech", "", e, false),
+        Err(e) => {
+            return vec![DeviceReading::failed(
+                Brand::logitech(),
+                "Logitech",
+                "",
+                e,
+                false,
+            )]
+        }
     };
 
     if ranked.is_empty() {
-        return DeviceReading::failed(
+        return vec![DeviceReading::failed(
             Brand::logitech(),
             "Logitech",
             "",
             "No Logitech HID++ device found.",
             false,
-        );
+        )];
     }
 
-    let present = true;
-    let result = hid::with_api(|api| {
-        for (_, path, product) in &ranked {
+    let mut out = Vec::new();
+    let _ = hid::with_api(|api| {
+        for (_, path, product, vid, pid) in &ranked {
             if let Ok(dev) = api.open_path(path) {
-                if let Some(ok) = probe_device(&dev, product) {
-                    return Some(ok);
+                let found = probe_devices(&dev, product, *vid, *pid);
+                for d in found {
+                    if !out
+                        .iter()
+                        .any(|existing: &DeviceReading| existing.product == d.product)
+                    {
+                        out.push(d);
+                    }
                 }
             }
         }
-        None
     });
 
-    match result {
-        Ok(Some(ok)) => ok,
-        Ok(None) => DeviceReading::failed(
+    if out.is_empty() {
+        let (_, _, product, vendor_id, product_id) = &ranked[0];
+        vec![DeviceReading::failed(
             Brand::logitech(),
-            ranked
-                .first()
-                .map(|(_, _, p)| p.as_str())
-                .unwrap_or("Logitech"),
+            product,
             "2.4 GHz",
             "HID++ device found but battery feature did not respond.",
-            present,
-        ),
-        Err(e) => DeviceReading::failed(Brand::logitech(), "Logitech", "2.4 GHz", e, present),
+            true,
+        )
+        .measured_on(*vendor_id, *product_id)]
+    } else {
+        out
     }
+}
+
+#[allow(dead_code)]
+pub fn read() -> DeviceReading {
+    read_all().into_iter().find(|d| d.ok).unwrap_or_else(|| {
+        DeviceReading::failed(
+            Brand::logitech(),
+            "Logitech",
+            "2.4 GHz",
+            "No response",
+            false,
+        )
+    })
 }
 
 #[cfg(test)]
@@ -627,6 +658,9 @@ mod tests {
     fn nothing_and_near_nothing_are_refused() {
         assert!(!looks_like_a_name(""));
         assert!(!looks_like_a_name("K"));
-        assert!(!looks_like_a_name("ab"), "two characters is not a product name");
+        assert!(
+            !looks_like_a_name("ab"),
+            "two characters is not a product name"
+        );
     }
 }

@@ -88,10 +88,7 @@ pub fn ensure_debug_console() {
         timestamp()
     ));
     if let Some(path) = log_path() {
-        emit(&format!(
-            "[Battery Hub] also writing to {}",
-            path.display()
-        ));
+        emit(&format!("[Battery Hub] also writing to {}", path.display()));
     }
 }
 
@@ -149,8 +146,12 @@ pub fn dump_bluetooth_devices() {
     emit("======== END BLUETOOTH SCAN DUMP ========");
 }
 
-/// Called at the top of every poll loop iteration.
+/// Full bus dumps are expensive and compete with the battery readers. Keep
+/// them opt-in; ordinary poll/timing lines still go to diagnostics.log.
 pub fn run_poll_diagnostics() {
+    if !debug_console_enabled() {
+        return;
+    }
     let n = SCAN_COUNT.fetch_add(1, Ordering::Relaxed);
     if n == 0 || n.is_multiple_of(10) {
         dump_all_hid_devices();

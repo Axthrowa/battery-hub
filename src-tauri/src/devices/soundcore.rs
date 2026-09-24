@@ -316,11 +316,14 @@ mod winbt {
                     continue;
                 }
                 index += 1;
-                let friendly = registry_string(set.0, &data, SPDRP_FRIENDLYNAME).unwrap_or_default();
+                let friendly =
+                    registry_string(set.0, &data, SPDRP_FRIENDLYNAME).unwrap_or_default();
                 let hwid = registry_string(set.0, &data, SPDRP_HARDWAREID).unwrap_or_default();
                 let blob = format!("{friendly} {hwid}").to_ascii_lowercase();
                 if !(blob.contains("f49d8a47d51e")
-                    || (blob.contains("05d6") && blob.contains("bthenum") && blob.contains("00001101")))
+                    || (blob.contains("05d6")
+                        && blob.contains("bthenum")
+                        && blob.contains("00001101")))
                 {
                     continue;
                 }
@@ -423,7 +426,9 @@ mod winbt {
             &[0x08, 0xEE, 0x00, 0x00, 0x00, 0x01, 0x01, 0x0A, 0x00, 0x09],
             &[0x08, 0xEE, 0x00, 0x00, 0x00, 0x01, 0x01, 0x0A, 0x00, 0x18],
             &[0x08, 0xEE, 0x00, 0x00, 0x00, 0x01, 0x01, 0x0A, 0x00, 0x05],
-            &[0x08, 0xEE, 0x00, 0x00, 0x00, 0x01, 0x01, 0x0B, 0x00, 0x01, 0x00],
+            &[
+                0x08, 0xEE, 0x00, 0x00, 0x00, 0x01, 0x01, 0x0B, 0x00, 0x01, 0x00,
+            ],
         ];
         let deadline = Instant::now() + SPP_BUDGET;
         for baud in [9600u32, 115_200, 57_600] {
@@ -620,13 +625,7 @@ mod winbt {
             if let Some(pct) = read_battery_prop(set.0, &data, &DEVPKEY_BLUETOOTH_BATTERY)
                 .or_else(|| read_battery_prop(set.0, &data, &DEVPKEY_AEP_BATTERY))
             {
-                return DeviceReading::ok(
-                    Brand::soundcore(),
-                    &last_name,
-                    "Bluetooth",
-                    pct,
-                    false,
-                );
+                return DeviceReading::ok(Brand::soundcore(), &last_name, "Bluetooth", pct, false);
             }
         }
 
@@ -727,7 +726,6 @@ mod winbt {
         }
         lines
     }
-
 }
 
 #[cfg(windows)]

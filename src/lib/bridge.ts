@@ -18,11 +18,25 @@ export interface BatteryReading {
 export type DeviceBrand = string;
 
 /** What a device is, when nobody has given it artwork. */
-export type DeviceKind = "keyboard" | "mouse" | "headset" | "device";
+export type DeviceKind = "keyboard" | "mouse" | "headset" | "speaker" | "gamepad" | "device";
 
 export interface DeviceReading {
+  /** Stable identity supplied by Windows/device protocol; used across polls and reconnects. */
+  deviceId: string;
+  /** Exact local catalog entry, when hardware IDs or a known model name identify it. */
+  catalogId?: string | null;
+  /** How the catalog identified this model (for example, hardware ID or exact name). */
+  identityConfidence?: "hardware" | "name" | null;
+  /** Local catalog assets. User-selected artwork still takes priority. */
+  catalogLogo?: string | null;
+  catalogImage?: string | null;
   brand: DeviceBrand;
   brandLabel: string;
+  /** Manufacturer and model as reported by the device/Windows metadata. */
+  manufacturer: string;
+  model: string;
+  /** Windows device thumbnail/glyph URL or data URI, when one is available. */
+  image: string | null;
   ok: boolean;
   percent: number | null;
   charging: boolean;
@@ -55,6 +69,23 @@ export interface DeviceSnapshot {
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
+/** Fixed stores only: Rust rejects any other file/key pair. Keeping store
+ * access behind these commands avoids granting the WebView the store plugin's
+ * unrestricted load/write capability. */
+export type AppStoreFile = "settings.json" | "logos.json" | "card-images.json";
+
+export function openAppStore(file: AppStoreFile) {
+  return {
+    get: async <T>(key: string): Promise<T | undefined> =>
+      (await invoke<T | null>("app_store_get", { file, key })) ?? undefined,
+    set: (key: string, value: unknown): Promise<void> =>
+      invoke<void>("app_store_set", { file, key, value }),
+    // app_store_set saves atomically before returning; kept for callers that
+    // previously used the plugin-store get/set/save interface.
+    save: async (): Promise<void> => {},
+  };
+}
+
 export const EVENT_BATTERY = "battery://update";
 export const EVENT_DEVICES = "devices://update";
 export const EVENT_OPEN_SETTINGS = "ui://open-settings";
@@ -73,6 +104,9 @@ export const lastReading = () => safeInvoke<BatteryReading | null>("last_reading
 export const lastDevices = () => safeInvoke<DeviceSnapshot | null>("last_devices");
 export const requestRefresh = () => safeInvoke<void>("refresh_now");
 export const setPollSeconds = (seconds: number) => safeInvoke<void>("set_poll_seconds", { seconds });
+export type NotificationStatus = "enabled" | "disabled" | "unknown";
+/** Whether Windows currently permits Battery Hub to display notifications. */
+export const getNotificationStatus = () => safeInvoke<NotificationStatus>("notification_status");
 /** Which notification a sound belongs to. */
 export type SoundKind = "full" | "low";
 

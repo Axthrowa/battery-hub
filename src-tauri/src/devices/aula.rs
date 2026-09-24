@@ -32,11 +32,17 @@ use std::time::{Duration, Instant};
 /// speculatively to hardware that merely happens to be plugged in.
 pub const AULA_VIDS: &[u16] = &[
     0x3554, // Compx 2.4 GHz receiver — Aula F75 and siblings
-    0x258A, // wired keyboards
+    0x258A, // BY Tech / Compx keyboards
     0x372E, // AULA KG 138 / HERO 84 HE
+    0x1A2C, // OEM 2.4G Keyboards
+    0x24AE, // Redragon / OEM Wireless
+    0x3696, // Attack Shark Compx boards
 ];
 
-const VENDOR_USAGE_PAGE: u16 = 0xFF02;
+fn is_compx_usage_page(page: u16) -> bool {
+    page == 0xFF02 || page == 0xFF00
+}
+
 const REPORT_ID: u8 = 0x13;
 const PAYLOAD_LEN: usize = 19;
 const CMD_BATTERY: u8 = 0x4A;
@@ -224,7 +230,9 @@ fn ask(dev: &HidDevice, command: &[u8], marker: u8, retries: u32) -> Option<Vec<
 fn battery(dev: &HidDevice, retries: u32) -> Option<(u8, bool)> {
     let data = ask(dev, &[CMD_BATTERY, 0, 0, 0], CMD_BATTERY, retries)?;
     let percent = data.first().copied().filter(|p| (1..=100).contains(p))?;
-    let charging = data.get(1).is_some_and(|status| status & STATUS_CHARGING != 0);
+    let charging = data
+        .get(1)
+        .is_some_and(|status| status & STATUS_CHARGING != 0);
     Some((percent, charging))
 }
 
@@ -258,7 +266,9 @@ fn label(dev: &HidDevice, info: &DeviceInfo) -> String {
     let name = match model(dev) {
         Some(model) => model.to_string(),
         None => match info.product_string().map(str::trim).unwrap_or_default() {
-            product if !product.is_empty() && !looks_like_a_receiver(product) => product.to_string(),
+            product if !product.is_empty() && !looks_like_a_receiver(product) => {
+                product.to_string()
+            }
             _ => "Aula".to_string(),
         },
     };
@@ -283,7 +293,7 @@ pub fn read_all() -> Vec<DeviceReading> {
         let mut out = Vec::new();
         let mut queried: Vec<(u16, u16, i32)> = Vec::new();
         for info in api.device_list() {
-            if !AULA_VIDS.contains(&info.vendor_id()) || info.usage_page() != VENDOR_USAGE_PAGE {
+            if !AULA_VIDS.contains(&info.vendor_id()) || !is_compx_usage_page(info.usage_page()) {
                 continue;
             }
             let key = (info.vendor_id(), info.product_id(), info.interface_number());
@@ -299,11 +309,19 @@ pub fn read_all() -> Vec<DeviceReading> {
 
             let transport = hid::transport_label(info);
             let ids = (info.vendor_id(), info.product_id());
+            let device_id = super::wireless_inventory::hid_device_id(info);
             let answer = battery(&dev, retries_for(ids));
             note_answer(ids, answer.is_some());
+            let mfr = info.manufacturer_string().unwrap_or("");
             match answer {
                 Some((percent, charging)) => {
                     let name = label(&dev, info);
+                    let brand = Brand::identify(ids.0, mfr, &name);
+                    // This vendor protocol belongs to the keyboard even when
+                    // the receiver collection itself has a vendor HID usage.
+                    // Inferring from that collection (or a fallback "Aula"
+                    // label) leaves the card as a generic device.
+                    let kind = DeviceKind::Keyboard;
                     if let Ok(mut cache) = reading_cache().lock() {
                         cache.insert(
                             ids,
@@ -314,44 +332,47 @@ pub fn read_all() -> Vec<DeviceReading> {
                         );
                     }
                     out.push(
-                        DeviceReading::ok(Brand::aula(), name, transport, percent, charging)
+                        DeviceReading::ok(brand, name, transport, percent, charging)
                             .ranked(RANK_VENDOR)
-                            .of_kind(DeviceKind::Keyboard)
-                            .measured_on(ids.0, ids.1),
+                            .of_kind(kind)
+                            .measured_on(ids.0, ids.1)
+                            .identified_as(device_id.clone(), "", ""),
                     );
                 }
                 None => {
                     let recent = reading_cache().lock().ok().and_then(|cache| {
                         cache.get(&ids).and_then(|last| {
                             let age = now_ms().saturating_sub(last.at_ms);
-                            (age < READING_TTL.as_millis() as u64)
-                                .then_some((last.percent, false, last.at_ms))
+                            (age < READING_TTL.as_millis() as u64).then_some((
+                                last.percent,
+                                false,
+                                last.at_ms,
+                            ))
                         })
                     });
+                    let cached_name = cached_label(info);
+                    let brand = Brand::identify(ids.0, mfr, &cached_name);
+                    let kind = DeviceKind::Keyboard;
                     match recent {
                         Some((percent, charging, at_ms)) => out.push(
-                            DeviceReading::ok(
-                                Brand::aula(),
-                                cached_label(info),
-                                transport,
-                                percent,
-                                charging,
-                            )
-                            .ranked(RANK_VENDOR)
-                            .of_kind(DeviceKind::Keyboard)
-                            .measured_on(ids.0, ids.1)
-                            .measured_at(at_ms),
+                            DeviceReading::ok(brand, cached_name, transport, percent, charging)
+                                .ranked(RANK_VENDOR)
+                                .of_kind(kind)
+                                .measured_on(ids.0, ids.1)
+                                .identified_as(device_id.clone(), "", "")
+                                .measured_at(at_ms),
                         ),
                         None => out.push(
                             DeviceReading::failed(
-                                Brand::aula(),
-                                cached_label(info),
+                                brand,
+                                cached_name,
                                 transport,
-                                "Aula receiver found; waiting for the keyboard to answer.",
+                                "Receiver found; waiting for the wireless device to answer.",
                                 true,
                             )
-                            .of_kind(DeviceKind::Keyboard)
-                            .measured_on(ids.0, ids.1),
+                            .of_kind(kind)
+                            .measured_on(ids.0, ids.1)
+                            .identified_as(device_id.clone(), "", ""),
                         ),
                     }
                 }
@@ -365,7 +386,7 @@ pub fn read_all() -> Vec<DeviceReading> {
 pub fn receiver_present() -> bool {
     hid::with_api(|api| {
         api.device_list().any(|info| {
-            AULA_VIDS.contains(&info.vendor_id()) && info.usage_page() == VENDOR_USAGE_PAGE
+            AULA_VIDS.contains(&info.vendor_id()) && is_compx_usage_page(info.usage_page())
         })
     })
     .unwrap_or(false)

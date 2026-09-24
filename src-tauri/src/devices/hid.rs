@@ -27,6 +27,7 @@ pub const LOGITECH_VID: u16 = 0x046D;
 // Some(pid) = only that PID (debug). This PC: receiver 0xC54D + mouse 0xC0A8.
 pub const LOGITECH_PID_OVERRIDE: Option<u16> = None;
 
+#[allow(dead_code)]
 pub const LOGITECH_PIDS: &[u16] = &[
     // Receivers
     0xC52B, 0xC532, 0xC539, 0xC53A, 0xC53D, 0xC53F, 0xC541, 0xC545, 0xC547, 0xC548, 0xC54D,
@@ -65,7 +66,31 @@ pub const SOUNDCORE_NAME_HINTS: &[&str] = &[
 /// Strings a receiver puts in its USB descriptor. A 2.4 GHz dongle is an
 /// ordinary USB device to Windows, so the bus alone cannot separate it from a
 /// cable — only the receiver's own name can.
-const RECEIVER_HINTS: &[&str] = &["2.4g", "2.4 g", "receiver", "dongle"];
+const RECEIVER_HINTS: &[&str] = &[
+    "2.4g",
+    "2.4 g",
+    "2.4ghz",
+    "2.4 ghz",
+    "receiver",
+    "dongle",
+    "lightspeed",
+    "hyperspeed",
+    "unifying",
+    "logi bolt",
+];
+
+fn wireless_usb_label(name: &str) -> Option<&'static str> {
+    let name = name.to_ascii_lowercase();
+    if RECEIVER_HINTS.iter().any(|hint| name.contains(hint)) {
+        Some("2.4 GHz")
+    } else if name.contains("wireless") {
+        // The product advertises wireless capability, but a direct USB HID
+        // interface does not prove which radio or whether it is on a cable.
+        Some("Wireless USB")
+    } else {
+        None
+    }
+}
 
 /// What to show as the link for a device the generic readers picked up.
 ///
@@ -80,13 +105,8 @@ pub fn transport_label(info: &DeviceInfo) -> &'static str {
         "{} {}",
         info.manufacturer_string().unwrap_or_default(),
         info.product_string().unwrap_or_default()
-    )
-    .to_ascii_lowercase();
-    if RECEIVER_HINTS.iter().any(|hint| name.contains(hint)) {
-        "2.4 GHz"
-    } else {
-        "HID"
-    }
+    );
+    wireless_usb_label(&name).unwrap_or("HID")
 }
 
 /// Vendors a dedicated reader already speaks for.
@@ -99,6 +119,7 @@ pub fn transport_label(info: &DeviceInfo) -> &'static str {
 pub fn covered_by_a_reader(vendor_id: u16) -> bool {
     vendor_id == RAZER_VID
         || vendor_id == LOGITECH_VID
+        || vendor_id == super::steelseries::STEELSERIES_VID
         || AJAZZ_VIDS.contains(&vendor_id)
         || super::aula::AULA_VIDS.contains(&vendor_id)
 }
@@ -154,4 +175,21 @@ fn refresh_device_list(api: &mut HidApi) -> HidResult<()> {
     api.reset_devices()?;
     api.add_devices(0, 0)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod transport_tests {
+    use super::wireless_usb_label;
+
+    #[test]
+    fn explicit_radio_or_wireless_names_are_discovered_without_a_brand_table() {
+        assert_eq!(wireless_usb_label("LIGHTSPEED Receiver"), Some("2.4 GHz"));
+        assert_eq!(wireless_usb_label("2.4GHz Mouse"), Some("2.4 GHz"));
+        assert_eq!(
+            wireless_usb_label("Acme Wireless Mouse"),
+            Some("Wireless USB")
+        );
+        assert_eq!(wireless_usb_label("USB Gaming Mouse"), None);
+        assert_eq!(wireless_usb_label("USB Input Device"), None);
+    }
 }

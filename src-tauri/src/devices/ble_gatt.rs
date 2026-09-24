@@ -3,6 +3,16 @@
 use super::{Brand, DeviceReading};
 use serde::Serialize;
 
+/// Match the Bluetooth address identity used by the Windows presence reader.
+/// A zero or non-48-bit value is not a usable Bluetooth device address.
+fn canonical_bluetooth_id(address: u64, fallback: &str) -> String {
+    if address == 0 || address > 0xFFFF_FFFF_FFFF {
+        fallback.to_string()
+    } else {
+        format!("bluetooth:{address:012x}")
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BleBatteryInfo {
@@ -15,14 +25,14 @@ pub struct BleBatteryInfo {
 
 #[cfg(windows)]
 mod win {
-    use super::{BleBatteryInfo, Brand, DeviceReading};
+    use super::{canonical_bluetooth_id, BleBatteryInfo, Brand, DeviceReading};
+    use windows::core::HSTRING;
     use windows::Devices::Bluetooth::GenericAttributeProfile::{
         GattCharacteristicUuids, GattCommunicationStatus, GattServiceUuids,
     };
     use windows::Devices::Bluetooth::{BluetoothCacheMode, BluetoothLEDevice};
     use windows::Devices::Enumeration::DeviceInformation;
     use windows::Storage::Streams::DataReader;
-    use windows::core::HSTRING;
 
     fn is_target_name(name: &str) -> bool {
         let n = name.to_ascii_lowercase();
@@ -32,6 +42,14 @@ mod win {
             || n.contains("headset")
             || n.contains("earbud")
             || n.contains("headphone")
+            || n.contains("mouse")
+            || n.contains("keyboard")
+            || n.contains("controller")
+            || n.contains("gamepad")
+            || n.contains("speaker")
+            || n.contains("audio")
+            || n.contains("pen")
+            || n.contains("stylus")
     }
 
     fn read_battery_level(ble: &BluetoothLEDevice) -> windows::core::Result<Option<u8>> {
@@ -69,7 +87,9 @@ mod win {
         }
 
         let characteristic = characteristics.GetAt(0)?;
-        let read = characteristic.ReadValueWithCacheModeAsync(BluetoothCacheMode::Uncached)?.get()?;
+        let read = characteristic
+            .ReadValueWithCacheModeAsync(BluetoothCacheMode::Uncached)?
+            .get()?;
         if read.Status()? != GattCommunicationStatus::Success {
             return Ok(None);
         }
@@ -118,6 +138,11 @@ mod win {
                     }
                 };
 
+                let device_id = ble
+                    .BluetoothAddress()
+                    .map(|address| canonical_bluetooth_id(address, &id))
+                    .unwrap_or_else(|_| id.clone());
+
                 // Request shared access so we don't kick other apps.
                 let _ = ble.RequestAccessAsync()?.get();
 
@@ -127,7 +152,7 @@ mod win {
                             ok: true,
                             name,
                             percent: Some(pct),
-                            device_id: id,
+                            device_id,
                             error: None,
                         });
                     }
@@ -137,7 +162,7 @@ mod win {
                                 ok: false,
                                 name,
                                 percent: None,
-                                device_id: id,
+                                device_id,
                                 error: Some(
                                     "GATT Battery Service (0x180F) unavailable or empty".into(),
                                 ),
@@ -150,7 +175,7 @@ mod win {
                                 ok: false,
                                 name,
                                 percent: None,
-                                device_id: id,
+                                device_id,
                                 error: Some(format!("GATT read failed: {e}")),
                             });
                         }
@@ -195,13 +220,12 @@ mod win {
                         r.name
                     };
                     let brand = Brand::classify("", &name);
-                    out.push(DeviceReading::ok(
-                        brand,
-                        name,
-                        "Bluetooth LE",
-                        pct,
-                        false,
-                    ));
+                    let kind = crate::devices::DeviceKind::from_name(&name);
+                    out.push(
+                        DeviceReading::ok(brand, name.clone(), "Bluetooth LE", pct, false)
+                            .identified_as(r.device_id, "", name)
+                            .of_kind(kind),
+                    );
                 }
             }
         }
@@ -217,4 +241,26 @@ pub fn read_all_devices() -> Vec<DeviceReading> {
 #[cfg(not(windows))]
 pub fn read_all_devices() -> Vec<DeviceReading> {
     Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::canonical_bluetooth_id;
+
+    #[test]
+    fn ble_address_matches_inventory_identity() {
+        assert_eq!(
+            canonical_bluetooth_id(0x0011_22AA_BBCC, "endpoint"),
+            "bluetooth:001122aabbcc"
+        );
+    }
+
+    #[test]
+    fn unusable_address_preserves_windows_endpoint_id() {
+        assert_eq!(canonical_bluetooth_id(0, "endpoint"), "endpoint");
+        assert_eq!(
+            canonical_bluetooth_id(0x1_0000_0000_0000, "endpoint"),
+            "endpoint"
+        );
+    }
 }

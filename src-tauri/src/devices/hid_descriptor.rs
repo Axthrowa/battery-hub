@@ -330,11 +330,7 @@ pub fn to_percent(value: i32, field: &BatteryField) -> Option<u8> {
 /// report-ID byte; treating that byte as data is exactly the `0x02 → 2%` bug
 /// the descriptor path above exists to avoid.
 pub fn plausible_percent(data: &[u8], skip_report_id: bool) -> Option<u8> {
-    let payload = if skip_report_id {
-        data.get(1..)?
-    } else {
-        data
-    };
+    let payload = if skip_report_id { data.get(1..)? } else { data };
     payload
         .iter()
         .take(8)
@@ -443,8 +439,14 @@ mod tests {
         assert_eq!(charge.report_id, 0);
         assert_eq!(charge.logical_max, 255);
         // 0–255 range must scale onto 0–100, not be taken literally.
-        assert_eq!(to_percent(field_value(&[128], &charge).unwrap(), &charge), Some(50));
-        assert_eq!(to_percent(field_value(&[255], &charge).unwrap(), &charge), Some(100));
+        assert_eq!(
+            to_percent(field_value(&[128], &charge).unwrap(), &charge),
+            Some(50)
+        );
+        assert_eq!(
+            to_percent(field_value(&[255], &charge).unwrap(), &charge),
+            Some(100)
+        );
     }
 
     #[test]

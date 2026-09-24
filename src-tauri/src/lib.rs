@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 mod devices;
 
 use std::collections::{HashMap, HashSet};
@@ -5,9 +6,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use devices::{BatteryReading, DeviceReading, DeviceSnapshot};
 use devices::discover::DeviceCandidate;
 use devices::learned::LearnedDevice;
+use devices::{BatteryReading, DeviceReading, DeviceSnapshot};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
@@ -31,9 +32,12 @@ const WATCH_POLL_SECONDS: u64 = 15;
 const CHARGING_POLL_SECONDS: u64 = 8;
 const DISCONNECT_STRIKES: u32 = 2;
 const ARG_REQUIRE_DONGLE: &str = "--require-dongle";
+const ARG_MINIMIZED: &str = "--minimized";
 const ARG_SCAN_DEVICES: &str = "--scan-devices";
 /// Per-device low-battery threshold (exclusive: notify when percent < this).
 const LOW_BATTERY_THRESHOLD: u8 = 20;
+/// Confirm a low level on a second completed poll before alerting.
+const LOW_BATTERY_CONFIRMATIONS: u8 = 2;
 /// Sounds the user supplied, kept beside the settings so they survive an
 /// upgrade, and named plainly because a person may well go looking for them.
 ///
@@ -67,6 +71,9 @@ const NOTIFICATION_SOUND: &str = "Default";
 /// Close enough to full that a device dropping its charging flag means it has
 /// finished rather than been unplugged early.
 const FULL_ENOUGH: u8 = 95;
+/// A completion that Windows temporarily blocks may be delivered shortly
+/// after notifications are enabled, but must not appear hours later.
+const FULL_NOTIFICATION_PENDING_MS: u64 = 10 * 60 * 1000;
 /// How long a charge has to sit still before it counts as done. Gauges on these
 /// devices are read off the voltage, so a keyboard can stop at 99 and never
 /// claim the last point — it charges to full and simply says 99 until the cable
@@ -98,6 +105,68 @@ struct ChargeWatch {
     /// The device is claiming the cable right now. A watch is kept after the
     /// claim goes out, so the next one can be told apart from the first.
     active: bool,
+    /// A sustained 100% reading is one event, not one event per poll.
+    completion_seen: bool,
+}
+
+#[derive(Default)]
+struct LowBatteryAlert {
+    consecutive: u8,
+    notified: bool,
+}
+
+/// A failed read must not re-arm an already delivered warning. Only a valid
+/// reading above the threshold proves that the battery recovered.
+fn low_battery_due(alert: &mut LowBatteryAlert, reading: Option<u8>) -> bool {
+    match reading {
+        Some(percent) if percent >= LOW_BATTERY_THRESHOLD => {
+            alert.consecutive = 0;
+            alert.notified = false;
+            false
+        }
+        Some(_) => {
+            alert.consecutive = alert.consecutive.saturating_add(1);
+            if alert.consecutive >= LOW_BATTERY_CONFIRMATIONS && !alert.notified {
+                alert.notified = true;
+                true
+            } else {
+                false
+            }
+        }
+        None => {
+            alert.consecutive = 0;
+            false
+        }
+    }
+}
+
+/// Follow a physical endpoint when Windows exposes one. Legacy vendor readers
+/// without one fall back to their hardware and product identity.
+fn device_state_key(device: &DeviceReading) -> String {
+    if !device.device_id.trim().is_empty() {
+        return format!(
+            "id:{}:{:?}",
+            device.device_id.to_ascii_lowercase(),
+            device.kind
+        );
+    }
+    format!(
+        "hardware:{:04x}:{:04x}:{:?}:{}",
+        device.vendor_id,
+        device.product_id,
+        device.kind,
+        device.product.to_ascii_lowercase()
+    )
+}
+
+/// Receivers have no battery of their own; generic receiver labels are also
+/// the source of phantom 1% HID readings.
+fn can_alert_for(device: &DeviceReading) -> bool {
+    if !device.ok || device.unverified || device.receiver_only {
+        return false;
+    }
+    let product = device.product.to_ascii_lowercase();
+    !product.contains("receiver") && !product.contains("dongle")
 }
 
 /// What a device claiming the cable is actually doing.
@@ -131,6 +200,9 @@ fn judge_charge(watch: &mut ChargeWatch, percent: u8, now: u64) -> Charge {
         watch.peak = percent;
         watch.since_ms = now;
         watch.climbed = true;
+        if watch.stale {
+            watch.completion_seen = false;
+        }
         watch.stale = false;
     } else if watch.peak - percent >= CHARGE_DROP_TOLERANCE {
         // It lost charge while claiming the cable, which nothing on a charger
@@ -189,10 +261,49 @@ fn completed_on_unplug(watch: &ChargeWatch) -> bool {
     watch.climbed && !watch.stale && watch.peak >= FULL_ENOUGH
 }
 
+fn full_level_transition(previous: Option<u8>, current: u8) -> bool {
+    current == 100 && previous.is_some_and(|old| old < 100)
+}
+
+fn full_charge_due(watch: &ChargeWatch, decision: Charge) -> bool {
+    decision == Charge::Full && watch.climbed && !watch.stale
+}
+
+fn claim_full_completion(watch: &mut ChargeWatch, decision: Charge) -> bool {
+    if full_charge_due(watch, decision) && !watch.completion_seen {
+        watch.completion_seen = true;
+        true
+    } else {
+        false
+    }
+}
+
+fn full_can_rearm(percent: Option<u8>, charging: bool, completed_now: bool) -> bool {
+    percent.is_some_and(|level| level < FULL_ENOUGH) && !charging && !completed_now
+}
+
+fn full_pending_is_recent(since: u64, now: u64) -> bool {
+    now.saturating_sub(since) <= FULL_NOTIFICATION_PENDING_MS
+}
+
 const SETTINGS_STORE_FILE: &str = "settings.json";
 const SETTINGS_KEY: &str = "settings";
 const SESSION_STORE_FILE: &str = "session.json";
 const SESSION_KEY: &str = "lastSession";
+/// Only these three user-facing stores may cross the WebView/Rust boundary.
+/// Session state is written by Rust alone.
+const LOGOS_STORE_FILE: &str = "logos.json";
+const CARD_IMAGES_STORE_FILE: &str = "card-images.json";
+const APP_STORE_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+fn allowed_app_store(file: &str, key: &str) -> bool {
+    matches!(
+        (file, key),
+        (SETTINGS_STORE_FILE, SETTINGS_KEY)
+            | (LOGOS_STORE_FILE, "logos")
+            | (CARD_IMAGES_STORE_FILE, "cardImages")
+    )
+}
 
 const DEVICE_ITEM_IDS: &[&str] = &[
     "dev-0", "dev-1", "dev-2", "dev-3", "dev-4", "dev-5", "dev-6", "dev-7",
@@ -208,6 +319,7 @@ struct TrayItems {
 
 struct Shared {
     poll_seconds: AtomicU64,
+    scanning: AtomicBool,
     refresh_requested: Mutex<bool>,
     wake: Condvar,
     locale: Mutex<String>,
@@ -228,18 +340,24 @@ struct Shared {
     /// Whether toasts are allowed to make a sound. Off leaves them visible but
     /// silent — Windows plays nothing at all when a toast names no sound.
     notify_sound: AtomicBool,
-    /// Product keys that already fired a low-battery toast.
-    low_battery_notified: Mutex<HashSet<String>>,
-    /// Product keys that already fired a charge-complete toast.
+    /// Per-endpoint low-battery confirmation and toast state.
+    low_battery_alerts: Mutex<HashMap<String, LowBatteryAlert>>,
+    /// Endpoint keys that already fired a charge-complete toast.
     full_charge_notified: Mutex<HashSet<String>>,
-    /// Highest level each product reached on the cable, and when it got there.
+    /// Completions waiting briefly for Windows notifications to be enabled.
+    full_charge_pending: Mutex<HashMap<String, u64>>,
+    /// Highest level each endpoint reached on the cable, and when it got there.
     charge_watch: Mutex<HashMap<String, ChargeWatch>>,
+    /// Last valid level in the immediately preceding completed snapshot. This
+    /// catches 99 -> 100 even when firmware omits the charging flag.
+    last_valid_percent: Mutex<HashMap<String, u8>>,
 }
 
 impl Shared {
     fn new() -> Self {
         Self {
             poll_seconds: AtomicU64::new(DEFAULT_POLL_SECONDS),
+            scanning: AtomicBool::new(false),
             refresh_requested: Mutex::new(false),
             wake: Condvar::new(),
             locale: Mutex::new("tr".to_string()),
@@ -256,14 +374,19 @@ impl Shared {
             exit_with_radio: AtomicBool::new(launched_for_dongle()),
             shutting_down: AtomicBool::new(false),
             notify_sound: AtomicBool::new(true),
-            low_battery_notified: Mutex::new(HashSet::new()),
+            low_battery_alerts: Mutex::new(HashMap::new()),
             full_charge_notified: Mutex::new(HashSet::new()),
+            full_charge_pending: Mutex::new(HashMap::new()),
             charge_watch: Mutex::new(HashMap::new()),
+            last_valid_percent: Mutex::new(HashMap::new()),
         }
     }
 
     fn poll_interval(&self) -> Duration {
-        let configured = self.poll_seconds.load(Ordering::Relaxed).max(MIN_POLL_SECONDS);
+        let configured = self
+            .poll_seconds
+            .load(Ordering::Relaxed)
+            .max(MIN_POLL_SECONDS);
         let seconds = if self.charging.load(Ordering::Acquire) {
             configured.min(CHARGING_POLL_SECONDS)
         } else if self.connected.load(Ordering::Acquire) {
@@ -308,10 +431,7 @@ fn tray_fingerprint(snapshot: &DeviceSnapshot) -> String {
 fn apply_tray(app: &AppHandle, shared: &Shared) {
     let snapshot = shared.last_snapshot.lock().unwrap().clone();
     let tip = tooltip_for(snapshot.as_ref());
-    let fingerprint = snapshot
-        .as_ref()
-        .map(tray_fingerprint)
-        .unwrap_or_default();
+    let fingerprint = snapshot.as_ref().map(tray_fingerprint).unwrap_or_default();
 
     {
         let mut cached_tip = shared.last_tooltip.lock().unwrap();
@@ -368,9 +488,9 @@ fn show_main_window(app: &AppHandle) {
     let Some(config) = app.config().app.windows.first().cloned() else {
         return;
     };
-    match WebviewWindowBuilder::from_config(app, &config).and_then(|builder| {
-        builder.visible(true).focused(true).build()
-    }) {
+    match WebviewWindowBuilder::from_config(app, &config)
+        .and_then(|builder| builder.visible(true).focused(true).build())
+    {
         Ok(window) => {
             let _ = window.set_focus();
             WINDOW_READY.store(true, Ordering::Release);
@@ -534,43 +654,88 @@ fn notify_connected(app: &AppHandle, shared: &Shared, snapshot: &DeviceSnapshot)
     }
 }
 
-/// Fires once per product when SOC drops below the threshold, and again only
-/// after it recovers. Format: "{product} low battery".
+/// Warn once after two consecutive low readings, and again only after a valid
+/// reading proves recovery. A missing/faulty poll cannot re-arm the warning.
 fn notify_low_battery(app: &AppHandle, shared: &Shared, snapshot: &DeviceSnapshot) {
-    let mut notified = shared.low_battery_notified.lock().unwrap();
+    let tr = shared.locale.lock().unwrap().starts_with("tr");
+    let mut alerts = shared.low_battery_alerts.lock().unwrap();
+    let mut seen = HashSet::new();
     for device in &snapshot.devices {
-        let key = device.product.to_ascii_lowercase();
-        let Some(percent) = device.percent.filter(|_| device.ok) else {
-            notified.remove(&key);
+        let key = device_state_key(device);
+        seen.insert(key.clone());
+        let percent = device.percent.filter(|_| can_alert_for(device));
+        if !low_battery_due(alerts.entry(key.clone()).or_default(), percent) {
+            continue;
+        }
+        if notification_status(app.clone()) == "disabled" {
+            // Windows accepted-but-hidden toasts must not consume the one
+            // warning this low battery is entitled to. Retry when enabled.
+            if let Some(alert) = alerts.get_mut(&key) {
+                alert.notified = false;
+            }
+            continue;
+        }
+        let Some(percent) = percent else {
             continue;
         };
-        if percent >= LOW_BATTERY_THRESHOLD {
-            notified.remove(&key);
-            continue;
-        }
-        if !notified.insert(key.clone()) {
-            continue;
-        }
-        let product = if device.product.trim().is_empty() {
-            device.brand_label.clone()
+        let product = device.display_name();
+        let (title, body) = if tr {
+            (
+                "Düşük pil",
+                format!("{product} pil seviyesi %{percent} seviyesinde"),
+            )
         } else {
-            device.product.clone()
+            ("Low battery", format!("{product} battery is at {percent}%"))
         };
-        let body = format!("{product} low battery");
         let toast = with_sound(
             shared,
-            app.notification().builder().title("Battery Hub").body(&body),
+            app.notification().builder().title(title).body(&body),
             SoundKind::Low,
         );
         match toast.show() {
-            Ok(()) => {
-                devices::diagnostics::emit_line(&format!("[notify] sent: {body} ({percent}%)"))
-            }
+            Ok(()) => devices::diagnostics::emit_line(&format!("[notify] sent: {body}")),
             Err(err) => {
                 devices::diagnostics::emit_line(&format!("[notify] FAILED: {body} — {err}"));
-                notified.remove(&key);
+                if let Some(alert) = alerts.get_mut(&key) {
+                    alert.notified = false;
+                }
             }
         }
+    }
+    for (key, alert) in alerts.iter_mut() {
+        if !seen.contains(key) {
+            low_battery_due(alert, None);
+        }
+    }
+}
+
+/// Query the shell's effective setting for this app. `show()` succeeding only
+/// means Windows accepted a toast; it does not mean banners are enabled.
+#[tauri::command]
+fn notification_status(app: AppHandle) -> String {
+    #[cfg(windows)]
+    {
+        use windows::core::HSTRING;
+        use windows::UI::Notifications::{NotificationSetting, ToastNotificationManager};
+
+        let id = HSTRING::from(app.config().identifier.as_str());
+        match ToastNotificationManager::CreateToastNotifierWithId(&id)
+            .and_then(|notifier| notifier.Setting())
+        {
+            Ok(NotificationSetting::Enabled) => "enabled".to_string(),
+            Ok(_) => "disabled".to_string(),
+            Err(err) => {
+                devices::diagnostics::emit_line(&format!(
+                    "[notify] Windows notification setting unavailable: {err}"
+                ));
+                "unknown".to_string()
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        "unknown".to_string()
     }
 }
 
@@ -593,13 +758,24 @@ fn notify_low_battery(app: &AppHandle, shared: &Shared, snapshot: &DeviceSnapsho
 fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mut DeviceSnapshot) {
     let now = now_ms();
     let mut watch = shared.charge_watch.lock().unwrap();
+    let mut previous = shared.last_valid_percent.lock().unwrap();
+    let mut current = HashMap::new();
     let mut finished: Vec<String> = Vec::new();
 
     for device in &mut snapshot.devices {
-        let key = device.product.to_ascii_lowercase();
+        let key = device_state_key(device);
         let Some(percent) = device.percent.filter(|_| device.ok) else {
             continue;
         };
+        let eligible = can_alert_for(device);
+        if eligible {
+            if full_level_transition(previous.get(&key).copied(), percent) {
+                // Some devices report no charging flag at all. A current,
+                // consecutive level transition is still evidence of finish.
+                finished.push(key.clone());
+            }
+            current.insert(key.clone(), percent);
+        }
 
         if device.charging {
             let entry = watch.entry(key.clone()).or_insert(ChargeWatch {
@@ -608,14 +784,20 @@ fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mut DeviceSna
                 climbed: false,
                 stale: false,
                 active: true,
+                completion_seen: false,
             });
             if !entry.active {
                 reactivate(entry, now);
             }
-            match judge_charge(entry, percent, now) {
+            let decision = judge_charge(entry, percent, now);
+            match decision {
                 Charge::Full => {
                     device.full = true;
-                    finished.push(key);
+                    // Startup at 100% is a display state, not a newly
+                    // completed charge. Only an observed climb may announce it.
+                    if eligible && claim_full_completion(entry, decision) {
+                        finished.push(key);
+                    }
                 }
                 Charge::Filling => device.full = false,
                 Charge::Disbelieved => {
@@ -630,7 +812,7 @@ fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mut DeviceSna
                 // Off the cable: it finished if it had got near full while on
                 // it. The level itself is no use at this moment — a voltage
                 // gauge drops the instant the charger stops holding it up.
-                if completed_on_unplug(entry) {
+                if completed_on_unplug(entry) && eligible {
                     finished.push(key.clone());
                 }
             }
@@ -645,8 +827,22 @@ fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mut DeviceSna
         }
     }
     drop(watch);
+    *previous = current;
+    drop(previous);
 
-    snapshot.online = snapshot.devices.iter().filter(|d| d.ok).cloned().collect();
+    // `online` is a compatibility/tray view of the same records. Keep heavy
+    // Windows thumbnails only in `devices`, otherwise every IPC snapshot
+    // serializes the artwork twice.
+    snapshot.online = snapshot
+        .devices
+        .iter()
+        .filter(|d| d.ok)
+        .cloned()
+        .map(|mut device| {
+            device.image = None;
+            device
+        })
+        .collect();
     // Devices that have finished stay on the fast cadence rather than dropping
     // to the idle one: a finished charge is precisely the state someone is
     // waiting to see end, and the cable coming out is what ends it.
@@ -657,7 +853,7 @@ fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mut DeviceSna
     notify_full_charge(app, shared, snapshot, &finished);
 }
 
-/// Fires once per product when its charge completes, and again only after it
+/// Fires once per endpoint when its charge completes, and again only after it
 /// has been used enough to need another one. Audible on purpose: the point is
 /// to say the cable can come out without anyone watching the panel for it.
 fn notify_full_charge(
@@ -668,32 +864,42 @@ fn notify_full_charge(
 ) {
     let tr = shared.locale.lock().unwrap().starts_with("tr");
     let mut notified = shared.full_charge_notified.lock().unwrap();
+    let mut pending = shared.full_charge_pending.lock().unwrap();
+    let now = now_ms();
 
     // Anything charging again, or run down since, may announce itself afresh.
     for device in &snapshot.devices {
-        let key = device.product.to_ascii_lowercase();
-        let draining = device.percent.is_some_and(|p| p < FULL_ENOUGH);
-        if draining && !device.charging {
+        let key = device_state_key(device);
+        let draining = full_can_rearm(device.percent, device.charging, finished.contains(&key))
+            && can_alert_for(device);
+        // An unplug can instantly lower a voltage-based gauge below 95%.
+        // That is the same completed charge, not permission to send it twice.
+        if draining {
             notified.remove(&key);
         }
     }
 
     for key in finished {
-        if !notified.insert(key.clone()) {
-            continue;
-        }
-        let product = snapshot
+        pending.entry(key.clone()).or_insert(now);
+    }
+    pending.retain(|_, since| full_pending_is_recent(*since, now));
+    if pending.is_empty() || notification_status(app.clone()) == "disabled" {
+        return;
+    }
+
+    for key in pending.keys().cloned().collect::<Vec<_>>() {
+        let Some(device) = snapshot
             .devices
             .iter()
-            .find(|d| d.product.to_ascii_lowercase() == *key)
-            .map(|d| {
-                if d.product.trim().is_empty() {
-                    d.brand_label.clone()
-                } else {
-                    d.product.clone()
-                }
-            })
-            .unwrap_or_else(|| key.clone());
+            .find(|d| device_state_key(d) == key && can_alert_for(d))
+        else {
+            continue;
+        };
+        if !notified.insert(key.clone()) {
+            pending.remove(&key);
+            continue;
+        }
+        let product = device.display_name();
         let (title, body) = if tr {
             ("Şarj tamamlandı".to_string(), format!("{product} tam dolu"))
         } else {
@@ -708,13 +914,51 @@ fn notify_full_charge(
             SoundKind::Full,
         );
         match toast.show() {
-            Ok(()) => devices::diagnostics::emit_line(&format!("[notify] sent: {body}")),
+            Ok(()) => {
+                pending.remove(&key);
+                devices::diagnostics::emit_line(&format!("[notify] sent: {body}"));
+            }
             Err(err) => {
                 devices::diagnostics::emit_line(&format!("[notify] FAILED: {body} — {err}"));
-                notified.remove(key);
+                notified.remove(&key);
             }
         }
     }
+}
+
+#[tauri::command]
+fn app_store_get(
+    app: AppHandle,
+    file: String,
+    key: String,
+) -> Result<Option<serde_json::Value>, String> {
+    if !allowed_app_store(&file, &key) {
+        return Err("Store access denied".into());
+    }
+    let store = app.store(file).map_err(|err| err.to_string())?;
+    Ok(store.get(&key))
+}
+
+#[tauri::command]
+fn app_store_set(
+    app: AppHandle,
+    file: String,
+    key: String,
+    value: serde_json::Value,
+) -> Result<(), String> {
+    if !allowed_app_store(&file, &key) {
+        return Err("Store access denied".into());
+    }
+    if serde_json::to_vec(&value)
+        .map_err(|err| err.to_string())?
+        .len()
+        > APP_STORE_MAX_BYTES
+    {
+        return Err("Store value exceeds the 16 MB limit".into());
+    }
+    let store = app.store(file).map_err(|err| err.to_string())?;
+    store.set(&key, value);
+    store.save().map_err(|err| err.to_string())
 }
 
 fn store_write(app: &AppHandle, key: &str, value: serde_json::Value) {
@@ -790,11 +1034,24 @@ fn flush_state(app: &AppHandle, reason: &str) -> bool {
         return false;
     }
 
+    // Device thumbnails are recoverable Windows metadata, not session state.
+    // Keeping base64 images here would make every graceful shutdown rewrite a
+    // potentially multi-megabyte JSON store.
+    let mut last_snapshot = shared.last_snapshot.lock().unwrap().clone();
+    if let Some(snapshot) = &mut last_snapshot {
+        for device in snapshot
+            .devices
+            .iter_mut()
+            .chain(snapshot.online.iter_mut())
+        {
+            device.image = None;
+        }
+    }
     let payload = serde_json::json!({
         "reason": reason,
         "exitedAtMs": now_ms(),
         "lastReading": shared.last.lock().unwrap().clone(),
-        "lastSnapshot": shared.last_snapshot.lock().unwrap().clone(),
+        "lastSnapshot": last_snapshot,
     });
 
     store_write(app, SESSION_KEY, payload);
@@ -818,11 +1075,29 @@ fn launched_for_dongle() -> bool {
 
 fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
     loop {
-        // Teşhis: tüm HID VID/PID + Bluetooth adları (konsol + diagnostics.log).
-        devices::diagnostics::run_poll_diagnostics();
-
-        // Four concurrent brand reader threads (see devices::read_all).
-        let mut snapshot = devices::read_all();
+        let poll_started = Instant::now();
+        shared.scanning.store(true, Ordering::Release);
+        let previous = shared.last_snapshot.lock().unwrap().clone();
+        // Publish each live reader batch immediately, retaining cards that
+        // have not answered yet. The complete result below can remove them.
+        let mut snapshot = devices::read_all_with_partial(true, |partial| {
+            if !partial
+                .devices
+                .iter()
+                .any(|device| device.ok || device.present)
+            {
+                return;
+            }
+            let displayed = devices::overlay_previous(partial, previous.as_ref());
+            *shared.last_snapshot.lock().unwrap() = Some(displayed.clone());
+            *shared.last.lock().unwrap() = Some(displayed.primary.clone());
+            apply_tray(&app, &shared);
+            if main_window_alive(&app) {
+                let _ = app.emit(EVENT_BATTERY, &displayed.primary);
+                let _ = app.emit(EVENT_DEVICES, &displayed);
+            }
+        });
+        shared.scanning.store(false, Ordering::Release);
         apply_charge_state(&app, &shared, &mut snapshot);
         for d in &snapshot.devices {
             let line = match (d.ok, d.percent) {
@@ -884,17 +1159,31 @@ fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
             return;
         }
 
-        wait_for_next_poll(&shared);
+        // Full hardware dumps are debug-only; routine diagnostics are cheap.
+        devices::diagnostics::run_poll_diagnostics();
+
+        wait_for_next_poll(&shared, poll_started);
     }
 }
 
-fn wait_for_next_poll(shared: &Shared) {
-    let started = Instant::now();
+fn wait_for_next_poll(shared: &Shared, poll_started: Instant) {
+    // Count scan time toward the configured cadence. A fast reader should not
+    // need to wait a whole extra interval just because another reader was slow.
+    // Give the hardware at least one second of rest after a long scan.
+    let rest_started = Instant::now();
     let mut requested = shared.refresh_requested.lock().unwrap();
     while !*requested {
-        let Some(remaining) = shared.poll_interval().checked_sub(started.elapsed()) else {
+        let until_cadence = shared
+            .poll_interval()
+            .checked_sub(poll_started.elapsed())
+            .unwrap_or_default();
+        let until_rest = Duration::from_secs(1)
+            .checked_sub(rest_started.elapsed())
+            .unwrap_or_default();
+        let remaining = until_cadence.max(until_rest);
+        if remaining.is_zero() {
             break;
-        };
+        }
         let (guard, _) = shared
             .wake
             .wait_timeout(requested, remaining)
@@ -947,7 +1236,11 @@ fn last_devices(state: State<'_, Arc<Shared>>) -> Option<DeviceSnapshot> {
 
 #[tauri::command]
 fn refresh_now(state: State<'_, Arc<Shared>>) {
-    state.nudge(true);
+    // An in-flight poll is already collecting fresh measurements. Reusing it
+    // avoids queueing a duplicate full HID pass behind the current one.
+    if !state.scanning.load(Ordering::Acquire) {
+        state.nudge(true);
+    }
 }
 
 #[tauri::command]
@@ -1006,8 +1299,9 @@ fn test_notification_sound(app: AppHandle, state: State<'_, Arc<Shared>>, kind: 
         app.notification().builder().title(title).body(body),
         kind,
     );
-    if let Err(err) = toast.show() {
-        devices::diagnostics::emit_line(&format!("[notify] test FAILED — {err}"));
+    match toast.show() {
+        Ok(()) => devices::diagnostics::emit_line("[notify] test sent"),
+        Err(err) => devices::diagnostics::emit_line(&format!("[notify] test FAILED — {err}")),
     }
 }
 
@@ -1061,7 +1355,10 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if argv.iter().any(|arg| arg == ARG_REQUIRE_DONGLE) {
+            if argv
+                .iter()
+                .any(|arg| arg == ARG_REQUIRE_DONGLE || arg == ARG_MINIMIZED)
+            {
                 return;
             }
             // Opened by hand: this is no longer a watcher the device-arrival
@@ -1086,6 +1383,9 @@ pub fn run() {
             set_notification_sound,
             set_notification_sound_file,
             test_notification_sound,
+            notification_status,
+            app_store_get,
+            app_store_set,
             apply_localization,
             close_to_tray
         ])
@@ -1109,7 +1409,8 @@ pub fn run() {
             _ => {}
         })
         .setup(move |app| {
-            if std::env::args().any(|arg| arg == ARG_REQUIRE_DONGLE) && !devices::any_radio_present()
+            if std::env::args().any(|arg| arg == ARG_REQUIRE_DONGLE)
+                && !devices::any_radio_present()
             {
                 std::process::exit(0);
             }
@@ -1126,6 +1427,11 @@ pub fn run() {
                 register_toast_identity(app.handle());
             }
 
+            devices::diagnostics::emit_line(&format!(
+                "[notify] Windows notification status: {}",
+                notification_status(app.handle().clone())
+            ));
+
             // Bildirim izni yoksa iste; aksi halde `.show()` sessizce başarısız olur
             // ve düşük pil uyarısı hiç görünmez.
             {
@@ -1134,10 +1440,14 @@ pub fn run() {
                     Ok(PermissionState::Granted) => {}
                     Ok(_) => {
                         if let Err(err) = notifier.request_permission() {
-                            eprintln!("notification permission request failed: {err}");
+                            devices::diagnostics::emit_line(&format!(
+                                "[notify] permission request failed: {err}"
+                            ));
                         }
                     }
-                    Err(err) => eprintln!("notification permission state unavailable: {err}"),
+                    Err(err) => devices::diagnostics::emit_line(&format!(
+                        "[notify] permission state unavailable: {err}"
+                    )),
                 }
             }
 
@@ -1226,11 +1536,27 @@ pub fn run() {
             }
             tray.build(app)?;
 
-            // Silent start: destroy the hidden config window so WebView2 is not resident.
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.close();
+            let silent_launch =
+                std::env::args().any(|arg| arg == ARG_REQUIRE_DONGLE || arg == ARG_MINIMIZED);
+            if silent_launch {
+                // Autostart/device watcher stays in the tray without keeping
+                // WebView2 resident.
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.close();
+                }
+            } else {
+                // An explicit user launch should actually open the dashboard;
+                // its cards will fill as the first readings arrive.
+                show_main_window(app.handle());
             }
 
+            let inventory_wake = Arc::downgrade(&state);
+            devices::on_bluetooth_inventory_update(move || {
+                if let Some(shared) = inventory_wake.upgrade() {
+                    shared.nudge(true);
+                }
+            });
+            state.scanning.store(true, Ordering::Release);
             let handle = app.handle().clone();
             std::thread::spawn(move || poll_loop(handle, state));
 
@@ -1264,6 +1590,7 @@ mod tests {
             climbed: false,
             stale: false,
             active: true,
+            completion_seen: false,
         }
     }
 
@@ -1284,7 +1611,10 @@ mod tests {
     fn a_claim_that_never_gains_a_point_stops_being_believed() {
         let start = 10 * MINUTE;
         let mut watch = watch_at(92, start);
-        assert_eq!(judge_charge(&mut watch, 92, start + MINUTE), Charge::Filling);
+        assert_eq!(
+            judge_charge(&mut watch, 92, start + MINUTE),
+            Charge::Filling
+        );
         assert_eq!(
             judge_charge(&mut watch, 92, start + CHARGE_GRACE_MS),
             Charge::Disbelieved
@@ -1302,7 +1632,10 @@ mod tests {
     fn a_level_falling_under_the_claim_ends_it_at_once() {
         let start = 10 * MINUTE;
         let mut watch = watch_at(95, start);
-        assert_eq!(judge_charge(&mut watch, 95, start + MINUTE), Charge::Filling);
+        assert_eq!(
+            judge_charge(&mut watch, 95, start + MINUTE),
+            Charge::Filling
+        );
         assert_eq!(
             judge_charge(&mut watch, 93, start + 2 * MINUTE),
             Charge::Disbelieved
@@ -1314,7 +1647,10 @@ mod tests {
     fn a_single_point_of_wobble_is_not_a_fall() {
         let start = 10 * MINUTE;
         let mut watch = watch_at(60, start);
-        assert_eq!(judge_charge(&mut watch, 61, start + MINUTE), Charge::Filling);
+        assert_eq!(
+            judge_charge(&mut watch, 61, start + MINUTE),
+            Charge::Filling
+        );
         assert_eq!(
             judge_charge(&mut watch, 60, start + 2 * MINUTE),
             Charge::Filling
@@ -1356,7 +1692,10 @@ mod tests {
     fn a_stall_near_full_after_a_real_climb_is_a_finished_charge() {
         let start = 10 * MINUTE;
         let mut watch = watch_at(97, start);
-        assert_eq!(judge_charge(&mut watch, 99, start + MINUTE), Charge::Filling);
+        assert_eq!(
+            judge_charge(&mut watch, 99, start + MINUTE),
+            Charge::Filling
+        );
         let settled = start + MINUTE + FULL_STALL_MS;
         assert_eq!(judge_charge(&mut watch, 99, settled), Charge::Full);
     }
@@ -1415,6 +1754,95 @@ mod tests {
         let start = 10 * MINUTE;
         let mut watch = watch_at(96, start);
         assert_eq!(judge_charge(&mut watch, 100, start + MINUTE), Charge::Full);
+        assert!(full_charge_due(&watch, Charge::Full));
+    }
+
+    #[test]
+    fn startup_at_full_is_not_a_new_completion() {
+        let mut watch = watch_at(100, 0);
+        let decision = judge_charge(&mut watch, 100, MINUTE);
+        assert_eq!(decision, Charge::Full);
+        assert!(!full_charge_due(&watch, decision));
+        assert!(!claim_full_completion(&mut watch, decision));
+        assert!(!full_level_transition(None, 100));
+        assert!(!full_level_transition(Some(100), 100));
+    }
+
+    #[test]
+    fn sustained_full_claim_produces_one_completion_event() {
+        let mut watch = watch_at(99, 0);
+        let decision = judge_charge(&mut watch, 100, MINUTE);
+        assert!(claim_full_completion(&mut watch, decision));
+        let next = judge_charge(&mut watch, 100, 2 * MINUTE);
+        assert!(!claim_full_completion(&mut watch, next));
+    }
+
+    #[test]
+    fn full_transition_works_without_charging_flag() {
+        assert!(full_level_transition(Some(99), 100));
+        assert!(full_level_transition(Some(96), 100));
+        assert!(!full_level_transition(Some(99), 99));
+    }
+
+    #[test]
+    fn unplug_does_not_rearm_the_same_full_notification() {
+        assert!(!full_can_rearm(Some(94), false, true));
+        assert!(full_can_rearm(Some(94), false, false));
+        assert!(!full_can_rearm(Some(97), false, false));
+        assert!(full_pending_is_recent(0, FULL_NOTIFICATION_PENDING_MS));
+        assert!(!full_pending_is_recent(0, FULL_NOTIFICATION_PENDING_MS + 1));
+    }
+
+    #[test]
+    fn low_battery_requires_two_consecutive_readings_and_real_recovery() {
+        let mut alert = LowBatteryAlert::default();
+        assert!(!low_battery_due(&mut alert, Some(1)));
+        assert!(!low_battery_due(&mut alert, None)); // one-poll ghost
+        assert!(!low_battery_due(&mut alert, Some(19)));
+        assert!(low_battery_due(&mut alert, Some(18)));
+        assert!(!low_battery_due(&mut alert, None)); // missing does not re-arm
+        assert!(!low_battery_due(&mut alert, Some(18)));
+        assert!(!low_battery_due(&mut alert, Some(18)));
+        assert!(!low_battery_due(&mut alert, Some(20)));
+        assert!(!low_battery_due(&mut alert, Some(19)));
+        assert!(low_battery_due(&mut alert, Some(19)));
+    }
+
+    #[test]
+    fn receiver_and_unverified_readings_do_not_alert() {
+        let brand = devices::Brand::new("Logitech");
+        let receiver = DeviceReading::ok(brand.clone(), "USB Receiver", "2.4 GHz", 1, false);
+        assert!(!can_alert_for(&receiver));
+        let mut mouse = DeviceReading::ok(brand, "PRO X2", "2.4 GHz", 1, false);
+        assert!(can_alert_for(&mouse));
+        mouse.unverified = true;
+        assert!(!can_alert_for(&mouse));
+    }
+
+    #[test]
+    fn endpoint_key_distinguishes_identical_models() {
+        let brand = devices::Brand::new("Aula");
+        let first = DeviceReading::ok(brand.clone(), "F75", "Bluetooth", 30, false).identified_as(
+            "endpoint-a",
+            "Aula",
+            "F75",
+        );
+        let second = DeviceReading::ok(brand, "F75", "Bluetooth", 10, false).identified_as(
+            "endpoint-b",
+            "Aula",
+            "F75",
+        );
+        assert_ne!(device_state_key(&first), device_state_key(&second));
+    }
+
+    #[test]
+    fn webview_store_access_is_limited_to_known_file_key_pairs() {
+        assert!(allowed_app_store("settings.json", "settings"));
+        assert!(allowed_app_store("logos.json", "logos"));
+        assert!(allowed_app_store("card-images.json", "cardImages"));
+        assert!(!allowed_app_store("session.json", "lastSession"));
+        assert!(!allowed_app_store("../../other.json", "settings"));
+        assert!(!allowed_app_store("settings.json", "other"));
     }
 
     #[test]

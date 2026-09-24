@@ -2,6 +2,10 @@
 
 Multi-brand wireless battery monitor for Windows (Tauri 2 + React).
 
+Created and maintained by **AxthrowA**. Source ownership and third-party asset
+notes are in [COPYRIGHT.md](COPYRIGHT.md).
+Build, signature, and public-distribution checks are in [RELEASE.md](RELEASE.md).
+
 ## How devices are found
 
 Every poll runs these readers in parallel and merges them (duplicates collapse,
@@ -10,7 +14,8 @@ a vendor reading beats a generic one):
 | Reader | Covers |
 |--------|--------|
 | `devices/ble_gatt.rs` | Any paired Bluetooth LE device exposing GATT Battery Service `0x180F` / Battery Level `0x2A19` |
-| `devices/windows_battery.rs` | Classic Bluetooth / AEP devices via `DEVPKEY_Bluetooth_Battery` (SetupAPI) |
+| `devices/windows_battery.rs` | Windows `System.Devices.BatteryLife` plus compatible Bluetooth/AEP battery properties across all present SetupAPI device nodes |
+| `devices/wireless_inventory.rs` | Connected Windows Bluetooth Classic/LE association endpoints plus HID devices advertised as wireless, including 2.4 GHz receivers; also reads Windows manufacturer/model metadata and device thumbnails |
 | `devices/hid_battery.rs` | Any HID device whose report descriptor declares `Battery Strength` (page `0x06`) or Battery System (page `0x85`) |
 | `devices/razer.rs` | Razer BlackShark V2 HyperSpeed — vendor HID over the HyperSpeed dongle |
 | `devices/logitech.rs` | Logitech HID++ `0x1000` / `0x1001` on the USB receiver |
@@ -22,8 +27,56 @@ generic path — it locates the exact bits holding the state of charge, so no
 byte guessing is involved. It is pure logic and unit tested:
 
 ```bash
-cargo test -p battery-hub hid_descriptor
+cargo test --manifest-path src-tauri/Cargo.toml hid_descriptor
 ```
+
+## Connected devices, names and artwork
+
+Discovery and battery measurement are intentionally separate. A connected
+wireless device is shown even when it exposes no readable battery protocol; in
+that case its card says it was detected and displays `—` instead of inventing a
+percentage. Detection is not limited to a supported-brand list: Windows
+Bluetooth endpoints and USB HID products that identify themselves as wireless
+are inventoried regardless of maker. Reported manufacturer and model names are
+used for unknown brands too. Windows' endpoint id, manufacturer, model and
+local device thumbnail are kept with the reading when available. Battery
+readers are matched to inventory by physical identity before falling back to
+specific names; distinct peripherals behind one receiver retain separate
+battery cards. The local model catalogue then matches
+model-specific HID ids or exact device names and supplies a canonical brand,
+model, logo and device illustration. The artwork order is: matched catalogue
+illustration, Windows thumbnail, then a bundled keyboard, mouse, headset,
+speaker, gamepad or generic-device silhouette. A user's chosen logo and card
+background still take priority over automatic artwork.
+
+The five initial catalogue models are Razer BlackShark V2 HyperSpeed, Logitech
+PRO X2 SUPERSTRIKE, Ajazz AJ159 Apex, Aula F75 and soundcore Select 4 Go.
+Their SVG device images are original stylized illustrations, not manufacturer
+product photos. The existing brand logos remain separate assets. Other devices
+still appear with their Windows name and thumbnail or a type silhouette.
+
+To extend the offline catalogue, add an entry in `public/device-catalog.json`
+and its original/licensed SVG in `public/devices/`. `hardwareIds` use hexadecimal
+VID/PID pairs only when the pair identifies one model; `exactNames` are complete
+device-name aliases. The Rust resolver in `devices/catalog.rs` validates unique
+ids and aliases and records whether it matched hardware or a name. A shared
+receiver id such as Aula `3554:FA09` must not be assigned an F75 illustration:
+the receiver can be paired with other Aula models. The Aula reader queries the
+keyboard's own model UUID and supplies the exact name when it can.
+
+There are two hardware limits no application can remove:
+
+- A battery percentage only exists when Windows has a battery property, the
+  device publishes the standard BLE/HID battery service, or Battery Hub knows
+  that model's vendor protocol.
+- A generic USB receiver may expose only `2.4G Wireless Receiver`; its real
+  peripheral model and marketing photo cannot be derived unless the receiver's
+  vendor protocol or a verified local model catalogue supplies them.
+- A USB HID product with no Bluetooth identity and no wireless marker is not
+  automatically called wireless. Otherwise ordinary wired keyboards and mice
+  would appear as false positives. Brand logos and exact product images are
+  likewise only available when Windows provides a thumbnail or a verified
+  local catalogue asset exists.
 
 ## Adding a device the readers do not know
 
@@ -45,6 +98,8 @@ battery-hub.exe --scan-devices    # writes the candidates to diagnostics.log
 
 Closing the window **destroys WebView2** (no `hide()`). The Rust host stays in
 the system tray with near-zero UI RAM; tray → **Göster** recreates the window.
+Launching the app manually opens the dashboard and starts a scan; Windows
+autostart (`--minimized`) and receiver-triggered launches stay tray-only.
 The console window is suppressed via `windows_subsystem = "windows"` in
 `src-tauri/src/main.rs`.
 
@@ -84,7 +139,7 @@ npm run tauri:build
 | Artifact | Path |
 |----------|------|
 | Portable `.exe` | `src-tauri/target/release/battery-hub.exe` |
-| NSIS setup | `src-tauri/target/release/bundle/nsis/Battery Hub_0.1.0_x64-setup.exe` |
+| NSIS setup | `src-tauri/target/release/bundle/nsis/Battery Hub_0.2.4_x64-setup.exe` |
 
 Add `"msi"` to `bundle.targets` in `src-tauri/tauri.conf.json` for a WiX MSI as
 well. Build on **Windows** — WSL alone cannot produce a native WebView2 binary.
@@ -192,7 +247,7 @@ compiled binary with the NSIS that Tauri already caches:
 
 ```powershell
 makensis installer.nsi     # %LOCALAPPDATA%\tauri\NSIS\makensis.exe
-scripts\sign-portable.ps1 -ExePath ".\Battery Hub_0.1.0_x64-setup.exe"
+scripts\sign-portable.ps1 -ExePath ".\Battery Hub_0.2.4_x64-setup.exe"
 ```
 
 Sign the installer as well as the executable inside it — SAC judges each file on

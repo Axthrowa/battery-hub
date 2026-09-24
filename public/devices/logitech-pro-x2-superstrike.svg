@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240" fill="none">
+  <title>PRO X2 SUPERSTRIKE için stilize fare çizimi</title>
+  <metadata>Original Battery Hub illustration. A stylized device depiction, not a manufacturer product photograph or logo.</metadata>
+  <defs>
+    <linearGradient id="body" x1="98" y1="15" x2="224" y2="215" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F5F6F4"/><stop offset=".57" stop-color="#CFD5D4"/><stop offset="1" stop-color="#949EA0"/>
+    </linearGradient>
+    <linearGradient id="side" x1="93" y1="141" x2="239" y2="202" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7D898B"/><stop offset=".5" stop-color="#E3E7E5"/><stop offset="1" stop-color="#677376"/>
+    </linearGradient>
+  </defs>
+  <path d="M160 16c-38 0-63 23-71 67-4 20-5 42-5 69 0 45 28 73 76 73s76-28 76-73c0-27-1-49-5-69-8-44-33-67-71-67Z" fill="url(#side)" stroke="#586466" stroke-width="5"/>
+  <path d="M160 19c-39 0-61 26-68 65-3 16-4 31-4 46 6 30 27 45 72 45s66-15 72-45c0-15-1-30-4-46-7-39-29-65-68-65Z" fill="url(#body)" stroke="#E7EAE8" stroke-width="3"/>
+  <path d="M160 20v92" stroke="#7D888B" stroke-width="3"/>
+  <path d="M96 108h51m26 0h51" stroke="#A6AFB0" stroke-width="3"/>
+  <rect x="153" y="54" width="14" height="36" rx="7" fill="#4E5B5C" stroke="#AAB4B5" stroke-width="2"/>
+  <path d="M106 157c13 19 31 25 54 25s41-6 54-25" stroke="#BFC8C8" stroke-width="3" stroke-linecap="round"/>
+  <path d="M99 131c-5 21-4 39 3 54m119-54c5 21 4 39-3 54" stroke="#697678" stroke-opacity=".65" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="160" cy="146" r="4" fill="#78D7D3"/>
+</svg>

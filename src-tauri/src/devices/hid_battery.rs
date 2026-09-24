@@ -14,7 +14,7 @@ use super::hid;
 use super::hid_descriptor::{self as desc, BatteryField, BatteryLayout, ReportKind};
 use super::{Brand, DeviceReading};
 use hidapi::HidDevice;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -131,9 +131,56 @@ fn read_heuristic(dev: &HidDevice, uses_report_ids: bool) -> Option<(u8, bool)> 
         .map(|percent| (percent, false))
 }
 
+fn is_wireless_receiver(info: &hidapi::DeviceInfo) -> bool {
+    let name = format!(
+        "{} {}",
+        info.manufacturer_string().unwrap_or_default(),
+        info.product_string().unwrap_or_default()
+    )
+    .to_ascii_lowercase();
+    name.contains("receiver")
+        || name.contains("dongle")
+        || name.contains("2.4g")
+        || name.contains("2.4 g")
+        || name.contains("wireless")
+}
+
 /// Collections where a byte scan is defensible rather than reckless.
-fn battery_collection(usage_page: u16) -> bool {
-    usage_page == desc::PAGE_BATTERY_SYSTEM || usage_page == desc::PAGE_GENERIC_DEVICE
+fn battery_collection(usage_page: u16, is_receiver: bool) -> bool {
+    usage_page == desc::PAGE_BATTERY_SYSTEM
+        || usage_page == desc::PAGE_GENERIC_DEVICE
+        || (is_receiver && (usage_page >= 0xFF00 || usage_page == 0x000C || usage_page == 0x0001))
+}
+
+fn read_sony_gamepad(dev: &HidDevice, product_id: u16) -> Option<(u8, bool)> {
+    let mut buf = [0u8; 64];
+    buf[0] = 0x01;
+    if let Ok(n) = dev.get_feature_report(&mut buf) {
+        if n >= 54 {
+            let byte = buf[53];
+            let level = (byte & 0x0F).min(10);
+            let percent = (level * 10).min(100);
+            let charging = (byte & 0x10) != 0;
+            return Some((percent, charging));
+        }
+    }
+    let mut in_buf = [0u8; 64];
+    if let Ok(n) = dev.read_timeout(&mut in_buf, 40) {
+        if n >= 54 && in_buf[0] == 0x01 {
+            let byte = in_buf[53];
+            let level = (byte & 0x0F).min(10);
+            let percent = (level * 10).min(100);
+            let charging = (byte & 0x10) != 0;
+            return Some((percent, charging));
+        } else if n >= 32 && (product_id == 0x05C4 || product_id == 0x09CC) {
+            let byte = in_buf[30];
+            let level = (byte & 0x0F).min(10);
+            let percent = (level * 10).min(100);
+            let charging = (byte & 0x10) != 0;
+            return Some((percent, charging));
+        }
+    }
+    None
 }
 
 /// Laptop / UPS batteries — Battery Hub is for peripherals.
@@ -145,21 +192,86 @@ fn is_system_battery(manufacturer: &str, product: &str) -> bool {
         || hay.contains("microsoft acpi")
 }
 
+/// HID collections of one USB device have different paths (and sometimes
+/// different interface numbers). Keep the physical instance portion so a
+/// battery found on a later collection can replace a weaker reading from an
+/// earlier one without collapsing a second, identical device.
+fn physical_instance_key(info: &hidapi::DeviceInfo) -> String {
+    physical_instance_key_from_parts(
+        info.vendor_id(),
+        info.product_id(),
+        info.serial_number(),
+        &info.path().to_string_lossy(),
+    )
+}
+
+fn physical_instance_key_from_parts(
+    vendor_id: u16,
+    product_id: u16,
+    serial: Option<&str>,
+    path: &str,
+) -> String {
+    let prefix = format!("{vendor_id:04x}:{product_id:04x}:");
+    if let Some(serial) = serial.map(str::trim).filter(|s| !s.is_empty()) {
+        return format!("{prefix}serial:{}", serial.to_ascii_lowercase());
+    }
+
+    let path = path.to_ascii_lowercase();
+    let parts: Vec<&str> = path.split('#').collect();
+    if path.starts_with(r"\\?\hid#") && parts.len() >= 3 {
+        let hardware = parts[1]
+            .split('&')
+            .filter(|part| !part.starts_with("mi_") && !part.starts_with("col"))
+            .collect::<Vec<_>>()
+            .join("&");
+        let mut instance: Vec<&str> = parts[2].split('&').collect();
+        if instance.len() > 1
+            && instance
+                .last()
+                .is_some_and(|part| part.len() == 4 && part.chars().all(|c| c.is_ascii_hexdigit()))
+        {
+            instance.pop();
+        }
+        if !hardware.is_empty() && !instance.is_empty() {
+            return format!("{prefix}{hardware}#{}", instance.join("&"));
+        }
+    }
+    format!("{prefix}{path}")
+}
+
+fn reading_key(instance: &str, product: &str, kind: super::DeviceKind) -> String {
+    // A multi-device receiver can expose a mouse and a keyboard under one USB
+    // instance. Keep their HID usage-derived kinds separate when they differ.
+    format!(
+        "{instance}|{kind:?}|{}",
+        product.trim().to_ascii_lowercase()
+    )
+}
+
+fn keep_best_reading(
+    out: &mut Vec<DeviceReading>,
+    seen: &mut HashMap<String, (usize, u8)>,
+    key: String,
+    reading: DeviceReading,
+    evidence: u8,
+) {
+    if let Some((index, previous_evidence)) = seen.get_mut(&key) {
+        if evidence > *previous_evidence {
+            out[*index] = reading;
+            *previous_evidence = evidence;
+        }
+    } else {
+        seen.insert(key, (out.len(), evidence));
+        out.push(reading);
+    }
+}
+
 /// Probe every HID interface for a standard state-of-charge field.
 pub fn read_all() -> Vec<DeviceReading> {
     let result = hid::with_api(|api| {
-        let mut seen = HashSet::new();
+        let mut seen: HashMap<String, (usize, u8)> = HashMap::new();
         let mut out = Vec::new();
         for info in api.device_list() {
-            let key = format!(
-                "{:04X}:{:04X}:{}",
-                info.vendor_id(),
-                info.product_id(),
-                info.product_string().unwrap_or("")
-            );
-            if !seen.insert(key) {
-                continue;
-            }
             let product = info
                 .product_string()
                 .filter(|s| !s.is_empty())
@@ -174,7 +286,8 @@ pub fn read_all() -> Vec<DeviceReading> {
                 .lock()
                 .ok()
                 .and_then(|cache| cache.get(&path_key).cloned());
-            let scannable = battery_collection(info.usage_page());
+            let is_receiver = is_wireless_receiver(info);
+            let scannable = battery_collection(info.usage_page(), is_receiver);
             // Already known to declare no battery field, and no reason to scan
             // it either — skip the open entirely.
             if matches!(cached, Some(None)) && !scannable {
@@ -205,26 +318,97 @@ pub fn read_all() -> Vec<DeviceReading> {
                 }
                 _ => None,
             };
+            let mut evidence = if reading.is_some() { 3 } else { 0 };
+            if reading.is_none() && info.vendor_id() == 0x054C {
+                reading = read_sony_gamepad(&dev, info.product_id());
+                if reading.is_some() {
+                    evidence = 2;
+                }
+            }
             if reading.is_none() && scannable {
                 reading = read_heuristic(&dev, uses_report_ids);
+                if reading.is_some() {
+                    evidence = 1;
+                }
             }
 
             if let Some((percent, charging)) = reading {
                 let brand = Brand::identify(info.vendor_id(), &mfr, &product);
                 let transport = hid::transport_label(info);
-                out.push(
+                let kind = super::DeviceKind::infer(info.usage_page(), info.usage(), &product);
+                let key = reading_key(&physical_instance_key(info), &product, kind);
+                keep_best_reading(
+                    &mut out,
+                    &mut seen,
+                    key,
                     DeviceReading::ok(brand, &product, transport, percent, charging)
                         .ranked(super::RANK_DESCRIPTOR)
                         .measured_on(info.vendor_id(), info.product_id())
-                        .of_kind(super::DeviceKind::infer(
-                            info.usage_page(),
-                            info.usage(),
+                        .identified_as(
+                            super::wireless_inventory::hid_device_id(info),
+                            &mfr,
                             &product,
-                        )),
+                        )
+                        .of_kind(kind),
+                    evidence,
                 );
             }
         }
         out
     });
     result.unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{keep_best_reading, physical_instance_key_from_parts, reading_key};
+    use crate::devices::{Brand, DeviceKind, DeviceReading};
+    use std::collections::HashMap;
+
+    #[test]
+    fn probes_collections_without_conflating_identical_physical_devices() {
+        let mouse = physical_instance_key_from_parts(
+            0x1234,
+            0x5678,
+            None,
+            r"\\?\hid#vid_1234&pid_5678&mi_00&col01#8&111111&0&0000#{guid}",
+        );
+        let battery = physical_instance_key_from_parts(
+            0x1234,
+            0x5678,
+            None,
+            r"\\?\hid#vid_1234&pid_5678&mi_01&col02#8&111111&0&0001#{guid}",
+        );
+        let second_device = physical_instance_key_from_parts(
+            0x1234,
+            0x5678,
+            None,
+            r"\\?\hid#vid_1234&pid_5678&mi_01&col02#8&222222&0&0001#{guid}",
+        );
+        assert_eq!(mouse, battery);
+        assert_ne!(battery, second_device);
+    }
+
+    #[test]
+    fn descriptor_reading_replaces_heuristic_from_same_device() {
+        let mut out = Vec::new();
+        let mut seen = HashMap::new();
+        let key = reading_key("physical-a", "Wireless Mouse", DeviceKind::Mouse);
+        keep_best_reading(
+            &mut out,
+            &mut seen,
+            key.clone(),
+            DeviceReading::ok(Brand::new("test"), "Wireless Mouse", "2.4 GHz", 20, false),
+            1,
+        );
+        keep_best_reading(
+            &mut out,
+            &mut seen,
+            key,
+            DeviceReading::ok(Brand::new("test"), "Wireless Mouse", "2.4 GHz", 80, false),
+            3,
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].percent, Some(80));
+    }
 }

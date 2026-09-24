@@ -61,8 +61,49 @@ pub struct LearnedDevice {
 }
 
 impl LearnedDevice {
-    pub fn key(vendor_id: u16, product_id: u16, usage_page: u16, report_id: u8, offset: usize) -> String {
+    pub fn key(
+        vendor_id: u16,
+        product_id: u16,
+        usage_page: u16,
+        report_id: u8,
+        offset: usize,
+    ) -> String {
         format!("{vendor_id:04X}:{product_id:04X}:{usage_page:04X}:{report_id:02X}:{offset}")
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if self.id
+            != Self::key(
+                self.vendor_id,
+                self.product_id,
+                self.usage_page,
+                self.report_id,
+                self.byte_offset,
+            )
+        {
+            return Err("Device identity does not match its hardware fields".into());
+        }
+        let name = self.name.trim();
+        if name.is_empty() || name.chars().count() > 120 || name.chars().any(char::is_control) {
+            return Err("Device name must be 1-120 printable characters".into());
+        }
+        if self.byte_offset >= 16 || self.max_value > 100 {
+            return Err("Battery field is outside the supported report range".into());
+        }
+        if self
+            .interface
+            .is_some_and(|number| !(-1..=64).contains(&number))
+        {
+            return Err("HID interface number is invalid".into());
+        }
+        if self
+            .last_payload
+            .as_ref()
+            .is_some_and(|payload| payload.len() >= REPORT_MAX)
+        {
+            return Err("Stored HID report is too large".into());
+        }
+        Ok(())
     }
 
     /// Every collection the taught byte could live in.
@@ -80,7 +121,11 @@ impl LearnedDevice {
     }
 
     fn percent(&self, raw: u8) -> Option<u8> {
-        let max = if self.max_value == 0 { 100 } else { self.max_value };
+        let max = if self.max_value == 0 {
+            100
+        } else {
+            self.max_value
+        };
         if max == 100 {
             return (raw <= 100).then_some(raw);
         }
@@ -113,10 +158,16 @@ fn load_from_disk() -> Vec<LearnedDevice> {
     let Some(path) = store_path() else {
         return Vec::new();
     };
+    if fs::metadata(&path).is_ok_and(|metadata| metadata.len() > 2 * 1024 * 1024) {
+        return Vec::new();
+    }
     let Ok(raw) = fs::read_to_string(&path) else {
         return Vec::new();
     };
-    serde_json::from_str(&raw).unwrap_or_default()
+    let mut devices: Vec<LearnedDevice> = serde_json::from_str(&raw).unwrap_or_default();
+    devices.retain(|device| device.validate().is_ok());
+    devices.truncate(128);
+    devices
 }
 
 fn save_to_disk(devices: &[LearnedDevice]) -> Result<(), String> {
@@ -130,21 +181,41 @@ pub fn all() -> Vec<LearnedDevice> {
 }
 
 /// Adding the same location twice just updates the name.
-pub fn add(device: LearnedDevice) -> Result<Vec<LearnedDevice>, String> {
+pub fn add(mut device: LearnedDevice) -> Result<Vec<LearnedDevice>, String> {
+    device.validate()?;
     let mut list = cache().lock().map_err(|_| "device list is poisoned")?;
-    match list.iter_mut().find(|existing| existing.id == device.id) {
-        Some(existing) => *existing = device,
-        None => list.push(device),
+    let mut next = list.clone();
+    match next.iter_mut().find(|existing| existing.id == device.id) {
+        Some(existing) => {
+            // Telemetry evidence belongs to the hardware observations, never
+            // to a WebView-supplied rename or add request.
+            device.last_payload = existing.last_payload.clone();
+            device.last_change_ms = existing.last_change_ms;
+            device.polls = existing.polls;
+            *existing = device;
+        }
+        None => {
+            if next.len() >= 128 {
+                return Err("Too many taught devices".into());
+            }
+            device.last_payload = None;
+            device.last_change_ms = None;
+            device.polls = 0;
+            next.push(device);
+        }
     }
-    save_to_disk(&list)?;
-    Ok(list.clone())
+    save_to_disk(&next)?;
+    *list = next.clone();
+    Ok(next)
 }
 
 pub fn remove(id: &str) -> Result<Vec<LearnedDevice>, String> {
     let mut list = cache().lock().map_err(|_| "device list is poisoned")?;
-    list.retain(|device| device.id != id);
-    save_to_disk(&list)?;
-    Ok(list.clone())
+    let mut next = list.clone();
+    next.retain(|device| device.id != id);
+    save_to_disk(&next)?;
+    *list = next.clone();
+    Ok(next)
 }
 
 /// Record what the report actually held this poll.
@@ -211,8 +282,10 @@ pub fn read_all() -> Vec<DeviceReading> {
             // usage page, and only one of them carries the report the scan read.
             // Picking whichever the enumeration happened to list first lands on
             // a static vendor report: a percentage that never moves again.
-            let mut collections: Vec<&DeviceInfo> =
-                api.device_list().filter(|info| device.matches(info)).collect();
+            let mut collections: Vec<&DeviceInfo> = api
+                .device_list()
+                .filter(|info| device.matches(info))
+                .collect();
             collections.sort_by_key(|info| !device.is_exact(info));
 
             let mut reading = None;
@@ -271,4 +344,49 @@ pub fn read_all() -> Vec<DeviceReading> {
     });
 
     result.unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> LearnedDevice {
+        LearnedDevice {
+            id: LearnedDevice::key(0x1234, 0x5678, 0xff00, 1, 2),
+            name: "Test keyboard".into(),
+            vendor_id: 0x1234,
+            product_id: 0x5678,
+            usage_page: 0xff00,
+            report_id: 1,
+            byte_offset: 2,
+            max_value: 100,
+            interface: Some(1),
+            usage: Some(1),
+            last_payload: None,
+            last_change_ms: None,
+            polls: 0,
+        }
+    }
+
+    #[test]
+    fn accepted_device_matches_the_scanned_report_shape() {
+        assert!(sample().validate().is_ok());
+    }
+
+    #[test]
+    fn forged_or_oversized_device_records_are_rejected() {
+        let mut device = sample();
+        device.id = "other".into();
+        assert!(device.validate().is_err());
+        let mut device = sample();
+        device.name = "\n".into();
+        assert!(device.validate().is_err());
+        let mut device = sample();
+        device.byte_offset = 1000;
+        device.id = LearnedDevice::key(0x1234, 0x5678, 0xff00, 1, 1000);
+        assert!(device.validate().is_err());
+        let mut device = sample();
+        device.last_payload = Some(vec![0; REPORT_MAX]);
+        assert!(device.validate().is_err());
+    }
 }

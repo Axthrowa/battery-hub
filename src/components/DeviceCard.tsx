@@ -2,6 +2,7 @@ import { useRef } from "react";
 import type { DeviceReading } from "../lib/bridge";
 import { BrandLogo, brandAccent } from "./BrandLogo";
 import { levelColor } from "./BatteryRing";
+import { DeviceArtwork } from "./DeviceArtwork";
 
 /** Nothing left to take — the cable can come out. */
 function FullMark({ color, title }: { color: string; title?: string }) {
@@ -57,6 +58,9 @@ interface DeviceCardProps {
   chargingLabel: string;
   fullLabel: string;
   offlineLabel: string;
+  detectedLabel: string;
+  identifiedByHardwareLabel: string;
+  identifiedByNameLabel: string;
   locale: string;
   logo?: string;
   onPickLogo?: () => void;
@@ -80,6 +84,9 @@ export function DeviceCard({
   chargingLabel,
   fullLabel,
   offlineLabel,
+  detectedLabel,
+  identifiedByHardwareLabel,
+  identifiedByNameLabel,
   locale,
   logo,
   onPickLogo,
@@ -99,6 +106,17 @@ export function DeviceCard({
   const percent = device.percent;
   const color = levelColor(percent, online);
   const accent = brandAccent(device.brand);
+  const displayName = device.model.trim() || device.product.trim() || device.brandLabel;
+  const makerParts = [device.manufacturer.trim(), device.brandLabel.trim()].filter(
+    (value, position, values) =>
+      value && values.findIndex((candidate) => candidate.toLowerCase() === value.toLowerCase()) === position,
+  );
+  const makerLabel = makerParts.join(" · ") || device.brand;
+  const identityHint = device.catalogId
+    ? device.identityConfidence === "hardware"
+      ? identifiedByHardwareLabel
+      : identifiedByNameLabel
+    : undefined;
   const timeLabel = device.updatedAtMs
     ? new Date(device.updatedAtMs).toLocaleTimeString(locale === "tr" ? "tr-TR" : "en-US", {
         hour: "2-digit",
@@ -137,36 +155,42 @@ export function DeviceCard({
           kind={device.kind}
           size={20}
           logo={logo}
+          catalogLogo={device.catalogLogo}
           onPick={onPickLogo}
           onClear={onClearLogo}
           pickLabel={pickLogoLabel}
           clearLabel={clearLogoLabel}
         />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="truncate text-sm font-semibold text-neutral-100">
-              {device.product || device.brandLabel}
-            </h3>
+          <h3
+            className="truncate text-sm font-semibold text-neutral-100"
+            title={identityHint ? `${displayName} · ${identityHint}` : displayName}
+          >
+            {displayName}
+          </h3>
+          <p className="mt-0.5 truncate text-[11px] text-neutral-500">{makerLabel}</p>
+          <span
+            className={`mt-1 inline-flex items-center gap-1.5 text-[11px] font-medium ${
+              online ? "text-neutral-300" : device.present ? "text-amber-400/90" : "text-neutral-500"
+            }`}
+            title={!online && device.present ? (device.error ?? undefined) : undefined}
+          >
             <span
-              className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
-                online ? "text-neutral-300" : device.present ? "text-amber-400/90" : "text-neutral-500"
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${online || device.present ? "pulse-dot" : ""}`}
-                style={{
-                  backgroundColor: online ? accent : device.present ? "#f59e0b" : "#4b5563",
-                }}
-              />
-              {online
-                ? device.transport || "OK"
-                : device.present
-                  ? "algılandı"
-                  : offlineLabel}
-            </span>
-          </div>
-          <p className="mt-0.5 truncate text-[11px] text-neutral-500">{device.brandLabel}</p>
+              className={`h-1.5 w-1.5 rounded-full ${online || device.present ? "pulse-dot" : ""}`}
+              style={{
+                backgroundColor: online ? accent : device.present ? "#f59e0b" : "#4b5563",
+              }}
+            />
+            {online ? device.transport || "OK" : device.present ? detectedLabel : offlineLabel}
+          </span>
         </div>
+        <DeviceArtwork
+          kind={device.kind}
+          image={device.image}
+          catalogImage={device.catalogImage}
+          accent={accent}
+          title={displayName}
+        />
       </div>
 
       <div className="mb-2 flex items-end justify-between">
