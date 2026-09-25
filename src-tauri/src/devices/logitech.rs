@@ -25,6 +25,57 @@ const FEAT_UNIFIED_BATTERY: u16 = 0x1004;
 const FEAT_DEVICE_NAME: u16 = 0x0005;
 const SW_ID: u8 = 0x0A;
 const VENDOR_PAGE_MIN: u16 = 0xFF00;
+// A full receiver sweep can spend several seconds waiting on empty slots.
+// Recheck them periodically, but query a known live slot on every poll so a
+// mouse moving from its cable to the radio is reported promptly.
+const FULL_SLOT_SWEEP_INTERVAL: Duration = Duration::from_secs(20);
+const EMPTY_SLOT_RETRY_INTERVAL: Duration = Duration::from_secs(10);
+
+struct ProbeMemory {
+    indices: Vec<u8>,
+    last_full: Instant,
+}
+
+fn probe_memory() -> &'static Mutex<HashMap<Vec<u8>, ProbeMemory>> {
+    static MEMORY: OnceLock<Mutex<HashMap<Vec<u8>, ProbeMemory>>> = OnceLock::new();
+    MEMORY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn last_interface_paths() -> &'static Mutex<Vec<Vec<u8>>> {
+    static PATHS: OnceLock<Mutex<Vec<Vec<u8>>>> = OnceLock::new();
+    PATHS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn reset_probe_memory_if_topology_changed(paths: impl IntoIterator<Item = Vec<u8>>) {
+    let mut current: Vec<Vec<u8>> = paths.into_iter().collect();
+    current.sort_unstable();
+    let mut previous = last_interface_paths()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if *previous != current {
+        *previous = current;
+        probe_memory()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+}
+
+fn probe_plan(memory: Option<&ProbeMemory>, now: Instant, all: &[u8]) -> (Vec<u8>, bool) {
+    let Some(memory) = memory else {
+        return (all.to_vec(), true);
+    };
+    let interval = if memory.indices.is_empty() {
+        EMPTY_SLOT_RETRY_INTERVAL
+    } else {
+        FULL_SLOT_SWEEP_INTERVAL
+    };
+    if now.saturating_duration_since(memory.last_full) >= interval {
+        (all.to_vec(), true)
+    } else {
+        (memory.indices.clone(), false)
+    }
+}
 
 fn product_label(name: Option<&str>) -> String {
     name.filter(|s| !s.is_empty())
@@ -508,16 +559,13 @@ fn probe_devices(
     product: &str,
     vendor_id: u16,
     product_id: u16,
-) -> Vec<DeviceReading> {
+    indices: &[u8],
+) -> (Vec<DeviceReading>, Vec<u8>) {
     let mut out = Vec::new();
-    // Direct peripherals answer on 0xFF; receiver-attached slots use 1..6.
-    let indices: &[u8] = if is_receiver_name(product) {
-        &[1, 2, 3, 4, 5, 6, 0xFF]
-    } else {
-        &[0xFF, 1, 0, 2, 3, 4, 5, 6]
-    };
+    let mut answered = Vec::new();
     for &index in indices {
         if let Some((percent, charging)) = try_device_index(dev, index) {
+            answered.push(index);
             let name = cached_name(index)
                 .or_else(|| {
                     read_device_name(dev, index)
@@ -535,7 +583,16 @@ fn probe_devices(
             );
         }
     }
-    out
+    (out, answered)
+}
+
+fn all_device_indices(product: &str) -> &'static [u8] {
+    // Direct peripherals answer on 0xFF; receiver-attached slots use 1..6.
+    if is_receiver_name(product) {
+        &[1, 2, 3, 4, 5, 6, 0xFF]
+    } else {
+        &[0xFF, 1, 0, 2, 3, 4, 5, 6]
+    }
 }
 
 pub fn receiver_present() -> bool {
@@ -582,6 +639,7 @@ pub fn read_all() -> Vec<DeviceReading> {
     };
 
     if ranked.is_empty() {
+        reset_probe_memory_if_topology_changed(std::iter::empty());
         return vec![DeviceReading::failed(
             Brand::logitech(),
             "Logitech",
@@ -591,11 +649,36 @@ pub fn read_all() -> Vec<DeviceReading> {
         )];
     }
 
+    reset_probe_memory_if_topology_changed(
+        ranked
+            .iter()
+            .map(|(_, path, _, _, _)| path.to_bytes().to_vec()),
+    );
+
     let mut out = Vec::new();
     let _ = hid::with_api(|api| {
         for (_, path, product, vid, pid) in &ranked {
+            let key = path.to_bytes().to_vec();
+            let now = Instant::now();
+            let (indices, full) = {
+                let cache = probe_memory().lock().unwrap_or_else(|e| e.into_inner());
+                probe_plan(cache.get(&key), now, all_device_indices(product))
+            };
+            if indices.is_empty() {
+                continue;
+            }
             if let Ok(dev) = api.open_path(path) {
-                let found = probe_devices(&dev, product, *vid, *pid);
+                let (found, answered) = probe_devices(&dev, product, *vid, *pid, &indices);
+                if full {
+                    let mut cache = probe_memory().lock().unwrap_or_else(|e| e.into_inner());
+                    cache.insert(
+                        key,
+                        ProbeMemory {
+                            indices: answered,
+                            last_full: now,
+                        },
+                    );
+                }
                 for d in found {
                     if !out
                         .iter()
@@ -638,7 +721,45 @@ pub fn read() -> DeviceReading {
 
 #[cfg(test)]
 mod tests {
-    use super::looks_like_a_name;
+    use super::{looks_like_a_name, probe_plan, ProbeMemory};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn known_slot_is_probed_without_waiting_for_empty_receiver_slots() {
+        let now = Instant::now();
+        let memory = ProbeMemory {
+            indices: vec![1],
+            last_full: now,
+        };
+        assert_eq!(probe_plan(Some(&memory), now, &[1, 2, 3]), (vec![1], false));
+    }
+
+    #[test]
+    fn full_sweep_eventually_discovers_newly_paired_slots() {
+        let now = Instant::now();
+        let memory = ProbeMemory {
+            indices: vec![1],
+            last_full: now - Duration::from_secs(21),
+        };
+        assert_eq!(
+            probe_plan(Some(&memory), now, &[1, 2, 3]),
+            (vec![1, 2, 3], true)
+        );
+    }
+
+    #[test]
+    fn empty_receiver_slot_is_retried_after_short_pause() {
+        let now = Instant::now();
+        let memory = ProbeMemory {
+            indices: vec![],
+            last_full: now,
+        };
+        assert_eq!(probe_plan(Some(&memory), now, &[1, 2]), (vec![], false));
+        assert_eq!(
+            probe_plan(Some(&memory), now + Duration::from_secs(10), &[1, 2]),
+            (vec![1, 2], true)
+        );
+    }
 
     #[test]
     fn a_real_model_name_passes() {

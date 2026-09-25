@@ -26,7 +26,11 @@ const EVENT_DEVICES: &str = "devices://update";
 const EVENT_OPEN_SETTINGS: &str = "ui://open-settings";
 const DEFAULT_POLL_SECONDS: u64 = 60;
 const MIN_POLL_SECONDS: u64 = 5;
-const WATCH_POLL_SECONDS: u64 = 15;
+const WATCH_POLL_SECONDS: u64 = 10;
+/// A visible dashboard should notice a cable/radio handoff without a click.
+/// Logitech HID++ reuses known endpoints; other readers retain their own
+/// protocol-safe retry and cache behavior on foreground polls.
+const FOREGROUND_POLL_SECONDS: u64 = 5;
 /// A charge is the one time the number is expected to move, so it is watched
 /// more closely than a device sitting on its own battery.
 const CHARGING_POLL_SECONDS: u64 = 8;
@@ -329,6 +333,9 @@ struct Shared {
     last_tray_fingerprint: Mutex<String>,
     tray_items: Mutex<Option<TrayItems>>,
     connected: AtomicBool,
+    /// Receivers and paired endpoints still need retries even when no reader
+    /// can currently report a percentage (for example, just after unplug).
+    radio_present: AtomicBool,
     /// Something is on a charger right now.
     charging: AtomicBool,
     misses: AtomicU32,
@@ -367,6 +374,7 @@ impl Shared {
             last_tray_fingerprint: Mutex::new(String::new()),
             tray_items: Mutex::new(None),
             connected: AtomicBool::new(false),
+            radio_present: AtomicBool::new(false),
             charging: AtomicBool::new(false),
             misses: AtomicU32::new(0),
             dongle_seen: AtomicBool::new(false),
@@ -387,14 +395,13 @@ impl Shared {
             .poll_seconds
             .load(Ordering::Relaxed)
             .max(MIN_POLL_SECONDS);
-        let seconds = if self.charging.load(Ordering::Acquire) {
-            configured.min(CHARGING_POLL_SECONDS)
-        } else if self.connected.load(Ordering::Acquire) {
-            configured.min(WATCH_POLL_SECONDS)
-        } else {
-            configured
-        };
-        Duration::from_secs(seconds)
+        Duration::from_secs(effective_poll_seconds(
+            configured,
+            WINDOW_READY.load(Ordering::Acquire),
+            self.charging.load(Ordering::Acquire),
+            self.connected.load(Ordering::Acquire),
+            self.radio_present.load(Ordering::Acquire),
+        ))
     }
 
     fn nudge(&self, refresh: bool) {
@@ -402,6 +409,24 @@ impl Shared {
             *self.refresh_requested.lock().unwrap() = true;
         }
         self.wake.notify_all();
+    }
+}
+
+fn effective_poll_seconds(
+    configured: u64,
+    visible: bool,
+    charging: bool,
+    connected: bool,
+    radio_present: bool,
+) -> u64 {
+    if visible {
+        configured.min(FOREGROUND_POLL_SECONDS)
+    } else if charging {
+        configured.min(CHARGING_POLL_SECONDS)
+    } else if connected || radio_present {
+        configured.min(WATCH_POLL_SECONDS)
+    } else {
+        configured
     }
 }
 
@@ -1148,6 +1173,7 @@ fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
         }
 
         let radio = snapshot.devices.iter().any(|d| d.present);
+        shared.radio_present.store(radio, Ordering::Release);
         if radio {
             shared.dongle_misses.store(0, Ordering::Relaxed);
             shared.dongle_seen.store(true, Ordering::Release);
@@ -1236,11 +1262,10 @@ fn last_devices(state: State<'_, Arc<Shared>>) -> Option<DeviceSnapshot> {
 
 #[tauri::command]
 fn refresh_now(state: State<'_, Arc<Shared>>) {
-    // An in-flight poll is already collecting fresh measurements. Reusing it
-    // avoids queueing a duplicate full HID pass behind the current one.
-    if !state.scanning.load(Ordering::Acquire) {
-        state.nudge(true);
-    }
+    // A scan that started before a cable was unplugged may contain the old
+    // endpoint. Queue one more pass in that case; the user should not need to
+    // click Refresh twice to observe the new wireless connection.
+    state.nudge(true);
 }
 
 #[tauri::command]
@@ -1582,6 +1607,16 @@ mod tests {
     use super::*;
 
     const MINUTE: u64 = 60 * 1000;
+
+    #[test]
+    fn open_dashboard_polls_for_cable_handoffs_without_changing_tray_cadence() {
+        assert_eq!(effective_poll_seconds(60, true, false, true, true), 5);
+        assert_eq!(effective_poll_seconds(60, false, false, true, true), 10);
+        assert_eq!(effective_poll_seconds(60, false, true, true, true), 8);
+        assert_eq!(effective_poll_seconds(10, true, false, true, true), 5);
+        assert_eq!(effective_poll_seconds(60, false, false, false, true), 10);
+        assert_eq!(effective_poll_seconds(60, false, false, false, false), 60);
+    }
 
     fn watch_at(percent: u8, now: u64) -> ChargeWatch {
         ChargeWatch {

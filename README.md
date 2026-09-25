@@ -13,6 +13,12 @@ General, Alerts, and Images. Light/dark mode, accent colour, and user-selected
 imagery remain adjustable, and the chosen style is restored on reopen.
 `?preview=1` loads synthetic devices only in the non-Tauri development browser
 for visual QA; the production bundle does not contain this fixture.
+While the dashboard is open, every device reader uses a faster battery-check
+cadence. In the tray, connected devices and present receivers are still retried
+even when their current battery reading is unavailable, so changing from USB
+charging to a wireless link does not require a manual refresh. Logitech HID++
+also queries known receiver slots first; a USB topology change invalidates that
+cache, and a periodic full sweep still finds new slots.
 
 ## How devices are found
 
