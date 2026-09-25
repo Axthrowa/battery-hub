@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import type { CSSProperties } from "react";
 import type { DeviceReading } from "../lib/bridge";
 import { BrandLogo, brandAccent } from "./BrandLogo";
 import { levelColor } from "./BatteryRing";
@@ -76,6 +77,10 @@ interface DeviceCardProps {
   onClearImage?: () => void;
   pickImageLabel?: string;
   clearImageLabel?: string;
+  batteryLevelLabel: string;
+  updatedLabel: string;
+  lowBatteryLabel: string;
+  healthyLabel: string;
 }
 
 export function DeviceCard({
@@ -100,6 +105,10 @@ export function DeviceCard({
   onClearImage,
   pickImageLabel,
   clearImageLabel,
+  batteryLevelLabel,
+  updatedLabel,
+  lowBatteryLabel,
+  healthyLabel,
 }: DeviceCardProps) {
   const frame = useRef<HTMLElement>(null);
   const online = device.ok;
@@ -130,26 +139,25 @@ export function DeviceCard({
   return (
     <article
       ref={frame}
-      className="device-card card-enter group rounded-2xl border border-white/10 bg-ink-850/75 p-3.5 backdrop-blur-sm transition hover:border-white/18"
+      className="device-card card-enter group"
+      data-state={!online ? "detected" : device.full ? "full" : device.charging ? "charging" : percent !== null && percent <= 20 ? "low" : "normal"}
       style={{
+        "--device-accent": accent,
         animationDelay: `${index * 55}ms`,
-        boxShadow: online ? `inset 0 0 0 1px ${accent}18` : undefined,
-        // The veil is what keeps the reading legible on top of a picture, and
-        // it deepens downwards where the number and the bar sit.
         ...(image
           ? {
               backgroundImage:
                 "linear-gradient(180deg," +
-                " color-mix(in srgb, var(--color-ink-850) 55%, transparent)," +
-                " color-mix(in srgb, var(--color-ink-850) 84%, transparent))," +
+                " color-mix(in srgb, var(--color-ink-850) 82%, transparent)," +
+                " color-mix(in srgb, var(--color-ink-850) 92%, transparent))," +
                 `url(${image})`,
               backgroundSize: "cover",
               backgroundPosition: "center",
             }
           : null),
-      }}
+      } as CSSProperties}
     >
-      <div className="device-card-top mb-3 flex items-start gap-3">
+      <div className="device-card-top">
         <BrandLogo
           brand={device.brand}
           kind={device.kind}
@@ -161,27 +169,22 @@ export function DeviceCard({
           pickLabel={pickLogoLabel}
           clearLabel={clearLogoLabel}
         />
-        <div className="min-w-0 flex-1">
+        <div className="device-identity">
+          <p className="device-maker">{makerLabel}</p>
           <h3
-            className="device-name truncate text-sm font-semibold text-neutral-100"
+            className="device-name"
             title={identityHint ? `${displayName} · ${identityHint}` : displayName}
           >
             {displayName}
           </h3>
-          <p className="device-maker mt-0.5 truncate text-[11px] text-neutral-500">{makerLabel}</p>
           <span
-            className={`device-status mt-1 inline-flex items-center gap-1.5 text-[11px] font-medium ${
-              online ? "text-neutral-300" : device.present ? "text-amber-400/90" : "text-neutral-500"
-            }`}
+            className="device-status"
             title={!online && device.present ? (device.error ?? undefined) : undefined}
           >
             <span
-              className={`h-1.5 w-1.5 rounded-full ${online || device.present ? "pulse-dot" : ""}`}
-              style={{
-                backgroundColor: online ? accent : device.present ? "#f59e0b" : "#4b5563",
-              }}
+              className="device-status-dot"
             />
-            {online ? device.transport || "OK" : device.present ? detectedLabel : offlineLabel}
+            {online ? device.transport || detectedLabel : device.present ? detectedLabel : offlineLabel}
           </span>
         </div>
         <DeviceArtwork
@@ -193,52 +196,55 @@ export function DeviceCard({
         />
       </div>
 
-      <div className="device-level mb-2 flex items-end justify-between">
-        <div className="flex items-start">
-          <span
-            className="text-3xl leading-none font-semibold tabular-nums tracking-tight"
-            style={{ color: `var(${online ? "--bh-text-strong" : "--bh-text-dim"})` }}
-          >
+      <div className="device-level">
+        <div className="device-level-main">
+          <span className="device-level-caption">{batteryLevelLabel}</span>
+          <span className="device-number" style={{ color: online ? color : undefined }}>
             {online && percent !== null ? percent : "—"}
+            {online && percent !== null ? <small>%</small> : null}
           </span>
-          <span className="mt-1 ml-1 text-sm font-medium text-neutral-500">%</span>
-          {online && device.full ? (
-            <FullMark color={color} title={fullLabel} />
-          ) : online && device.charging ? (
-            <ChargingBolt color={color} title={chargingLabel} />
-          ) : null}
         </div>
         {online && device.unverified ? (
           <span
             title={unverifiedHint}
-            className="rounded-md border border-amber-400/30 bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-300/90"
+            className="device-state-pill is-warning"
           >
             {unverifiedLabel}
           </span>
         ) : online && (device.full || device.charging) ? (
-          <span className="text-xs font-medium" style={{ color }}>
+          <span className="device-state-pill" style={{ color }}>
+            {device.full ? <FullMark color={color} title={fullLabel} /> : <ChargingBolt color={color} title={chargingLabel} />}
             {device.full ? fullLabel : chargingLabel}
           </span>
-        ) : null}
+        ) : online && percent !== null && percent <= 20 ? (
+          <span className="device-state-pill is-low">{lowBatteryLabel}</span>
+        ) : <span className="device-state-pill is-neutral">{online && percent !== null ? healthyLabel : detectedLabel}</span>}
       </div>
 
-      <div className="device-progress h-1.5 overflow-hidden rounded-full" style={{ backgroundColor: "var(--bh-track)" }}>
+      <div
+        className="device-progress"
+        role={online && percent !== null ? "progressbar" : undefined}
+        aria-label={online && percent !== null ? batteryLevelLabel : undefined}
+        aria-valuemin={online && percent !== null ? 0 : undefined}
+        aria-valuemax={online && percent !== null ? 100 : undefined}
+        aria-valuenow={online && percent !== null ? percent : undefined}
+      >
         <div
-          className="h-full rounded-full transition-[width,background-color] duration-700 ease-out"
+          className="device-progress-fill"
           style={{ width: `${barWidth}%`, backgroundColor: color }}
         />
       </div>
 
-      <div className="device-meta mt-2 flex items-center justify-between gap-2">
-        <p className="device-time text-[10px] tabular-nums text-neutral-600">{timeLabel}</p>
+      <div className="device-meta">
+        <p className="device-time">{updatedLabel} · {timeLabel}</p>
         {onPickImage ? (
-          <span className="flex gap-1 opacity-0 transition group-hover:opacity-100">
+          <span className="device-image-actions">
             <button
               type="button"
               onClick={() => onPickImage(frame.current)}
               title={pickImageLabel}
               aria-label={pickImageLabel}
-              className="grid h-5 w-5 place-items-center rounded text-neutral-500 transition hover:bg-white/10 hover:text-neutral-200"
+              className="device-image-button"
             >
               <ImageIcon />
             </button>
@@ -248,7 +254,7 @@ export function DeviceCard({
                 onClick={onClearImage}
                 title={clearImageLabel}
                 aria-label={clearImageLabel}
-                className="grid h-5 w-5 place-items-center rounded text-[11px] leading-none text-neutral-500 transition hover:bg-white/10 hover:text-red-300"
+                className="device-image-button"
               >
                 ✕
               </button>

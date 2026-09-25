@@ -47,11 +47,22 @@ const INTERFACE_THEMES = [
   hintKey: "uiClassicHint" | "uiGlassHint" | "uiStudioHint" | "uiCompactHint";
 }>;
 
+type SettingsTab = "appearance" | "general" | "notifications" | "images";
+const SETTINGS_TABS = [
+  { id: "appearance", labelKey: "tabAppearance" },
+  { id: "general", labelKey: "tabGeneral" },
+  { id: "notifications", labelKey: "tabAlerts" },
+  { id: "images", labelKey: "tabImages" },
+] as const satisfies ReadonlyArray<{
+  id: SettingsTab;
+  labelKey: "tabAppearance" | "tabGeneral" | "tabAlerts" | "tabImages";
+}>;
+
 function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
-    <section className="mb-5">
-      <p className="mb-1 text-xs font-medium tracking-wide text-neutral-400 uppercase">{title}</p>
-      {hint ? <p className="mb-2 text-xs text-neutral-500">{hint}</p> : <div className="mb-2" />}
+    <section className="settings-section mb-5">
+      <p className="settings-section-title mb-1 text-xs font-medium tracking-wide text-neutral-400 uppercase">{title}</p>
+      {hint ? <p className="settings-section-hint mb-2 text-xs text-neutral-500">{hint}</p> : <div className="mb-2" />}
       {children}
     </section>
   );
@@ -70,7 +81,8 @@ function Choice({
     <button
       type="button"
       onClick={onClick}
-      className={`rounded-xl border px-3 py-2.5 text-sm transition ${
+      aria-pressed={active}
+      className={`settings-choice rounded-xl border px-3 py-2.5 text-sm transition ${
         active
           ? "border-accent/60 bg-accent/15 text-accent"
           : "border-white/10 bg-ink-800 text-neutral-300 hover:border-white/25"
@@ -108,7 +120,7 @@ function PickRow({
   testLabel: string;
 }) {
   return (
-    <div className="mt-2 rounded-xl border border-white/10 bg-ink-800 p-3.5">
+    <div className="settings-pick mt-2 rounded-xl border border-white/10 bg-ink-800 p-3.5">
       <p className="text-sm text-neutral-200">{label}</p>
       {hint ? <p className="mt-0.5 text-xs text-neutral-500">{hint}</p> : null}
       <p className="mt-1.5 truncate text-xs text-neutral-400">{current ?? fallback}</p>
@@ -156,7 +168,7 @@ function Toggle({
   onChange: (value: boolean) => void;
 }) {
   return (
-    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/10 bg-ink-800 p-3.5">
+    <label className="settings-toggle flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/10 bg-ink-800 p-3.5">
       <span>
         <span className="block text-sm text-neutral-200">{label}</span>
         <span className="block text-xs text-neutral-500">{hint}</span>
@@ -182,6 +194,7 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
   const pendingKind = useRef<SoundKind>("full");
   const [soundError, setSoundError] = useState<Partial<Record<SoundKind, string>>>({});
   const [notificationStatus, setNotificationStatus] = useState<NotificationStatus | null>(null);
+  const [activeTab, setActiveTab] = useState<SettingsTab>("appearance");
   const statusRequest = useRef(0);
 
   const refreshNotificationStatus = useCallback(() => {
@@ -193,12 +206,12 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || activeTab !== "notifications") return;
     refreshNotificationStatus();
     return () => {
       statusRequest.current++;
     };
-  }, [open, refreshNotificationStatus]);
+  }, [open, activeTab, refreshNotificationStatus]);
 
   const chooseSound = (kind: SoundKind) => {
     pendingKind.current = kind;
@@ -237,24 +250,49 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm sm:items-center"
       onClick={onClose}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") onClose();
+      }}
     >
       <div
-        className="settings-panel flex max-h-[88vh] w-full max-w-sm flex-col rounded-2xl border border-white/10 bg-ink-900/95 p-5 shadow-2xl shadow-black/60"
+        className="settings-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-title"
         onClick={(event) => event.stopPropagation()}
       >
-        <header className="mb-5 flex shrink-0 items-center justify-between">
-          <h2 className="text-base font-semibold text-neutral-100">{t("settings")}</h2>
+        <header className="settings-header">
+          <div>
+            <p className="section-kicker">BATTERY HUB</p>
+            <h2 id="settings-title">{t("settings")}</h2>
+          </div>
           <button
             type="button"
+            autoFocus
             onClick={onClose}
-            className="grid h-8 w-8 place-items-center rounded-lg text-neutral-400 transition hover:bg-white/10 hover:text-neutral-100"
+            className="icon-button"
             aria-label={t("close")}
           >
             ✕
           </button>
         </header>
 
-        <div className="-mr-1 min-h-0 flex-1 overflow-y-auto pr-1">
+        <nav className="settings-nav" aria-label={t("settingsSections")}>
+          {SETTINGS_TABS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`settings-tab${activeTab === item.id ? " is-active" : ""}`}
+              aria-pressed={activeTab === item.id}
+              onClick={() => setActiveTab(item.id)}
+            >
+              {t(item.labelKey)}
+            </button>
+          ))}
+        </nav>
+
+        <div className="settings-content" key={activeTab}>
+          <div hidden={activeTab !== "general"}>
           <Section title={t("language")}>
             <div className="grid grid-cols-2 gap-2">
               {LOCALES.map((item) => (
@@ -269,7 +307,9 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
               ))}
             </div>
           </Section>
+          </div>
 
+          <div hidden={activeTab !== "appearance"}>
           <Section title={t("theme")} hint={t("themeHint")}>
             <div className="grid grid-cols-3 gap-2">
               {THEMES.map((item) => (
@@ -294,7 +334,7 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
                     type="button"
                     aria-pressed={active}
                     onClick={() => void update({ interfaceTheme: item.id })}
-                    className={`rounded-xl border p-2 text-left transition ${
+                    className={`theme-option rounded-xl border p-2 text-left transition ${
                       active
                         ? "border-accent/60 bg-accent/10"
                         : "border-white/10 bg-ink-800 hover:border-white/25"
@@ -381,7 +421,9 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
               })}
             </div>
           </Section>
+          </div>
 
+          <div hidden={activeTab !== "general"}>
           <Section title={t("pollInterval")} hint={t("pollIntervalHint")}>
             <div className="grid grid-cols-4 gap-2">
               {POLL_OPTIONS.map((seconds) => (
@@ -396,7 +438,9 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
               ))}
             </div>
           </Section>
+          </div>
 
+          <div hidden={activeTab !== "notifications"}>
           <Section title={t("notifications")}>
             <div
               role="status"
@@ -465,7 +509,9 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
               onChange={(event) => void takeSound(event.target.files?.[0] ?? null)}
             />
           </Section>
+          </div>
 
+          <div hidden={activeTab !== "images"}>
           <Section title={t("images")}>
             <PickRow
               label={t("backgroundImage")}
@@ -490,22 +536,25 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
               testLabel={t("test")}
             />
           </Section>
+          </div>
 
+          <div hidden={activeTab !== "general"}>
           <Toggle
             label={t("autostart")}
             hint={t("autostartHint")}
             checked={settings.autostart}
             onChange={(value) => void update({ autostart: value })}
           />
+          </div>
         </div>
 
-        <footer className="mt-5 shrink-0">
+        <footer className="settings-footer">
           <button
             type="button"
             onClick={onClose}
-            className="w-full rounded-xl bg-accent/90 py-2.5 text-sm font-semibold text-ink-950 transition hover:bg-accent"
+            className="refresh-button"
           >
-            {t("close")}
+            {t("done")}
           </button>
         </footer>
       </div>

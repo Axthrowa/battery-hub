@@ -17,6 +17,7 @@ import {
 } from "./lib/images";
 import type { ImageTarget } from "./lib/images";
 import { pickLogoFile, useLogos } from "./lib/logos";
+import { previewDevices } from "./lib/previewDevices";
 import {
   EVENT_BATTERY,
   EVENT_DEVICES,
@@ -52,6 +53,15 @@ function visibleDevices(snapshot: DeviceSnapshot | null): DeviceReading[] {
   return snapshot?.devices.filter((device) => device.ok || device.present) ?? [];
 }
 
+function RefreshIcon({ active }: { active: boolean }) {
+  return (
+    <svg className={active ? "refresh-icon is-spinning" : "refresh-icon"} width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M20 11a8 8 0 1 0-2.2 6.8" />
+      <path d="M20 4v7h-7" />
+    </svg>
+  );
+}
+
 function artworkKey(device: DeviceReading): string {
   return device.deviceId || device.product.trim() || device.model.trim();
 }
@@ -62,7 +72,11 @@ export default function App() {
   const { logoFor, setLogo, clearLogo, moveLogo } = useLogos();
   const { cardImageFor, setCardImage, clearCardImage, moveCardImage } = useCardImages();
   const [reading, setReading] = useState<BatteryReading | null>(null);
-  const [devices, setDevices] = useState<DeviceSnapshot | null>(null);
+  const [devices, setDevices] = useState<DeviceSnapshot | null>(() =>
+    import.meta.env.DEV && !isTauri && new URLSearchParams(window.location.search).has("preview")
+      ? previewDevices()
+      : null,
+  );
   const [refreshing, setRefreshing] = useState(isTauri);
   const [searching, setSearching] = useState(isTauri);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -271,27 +285,24 @@ export default function App() {
   const chargingCount = cards.filter((device) => device.ok && device.charging).length;
 
   return (
-    <div className="app-shell flex h-full flex-col px-5 pt-5 pb-5">
-      <header className="app-header mb-4 flex items-start justify-between gap-3">
-        <div className="app-brand flex min-w-0 items-center gap-3">
-          <span className="app-mark grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-accent/30 bg-accent/10 text-accent" aria-hidden="true">
+    <div className="app-shell">
+      <header className="app-header">
+        <div className="app-brand">
+          <span className="app-mark" aria-hidden="true">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
               <rect x="2.5" y="6" width="18" height="12" rx="2.5" />
               <path d="M22 10v4M6.5 12h4l1.5-2.5L14 15l1.5-3h2" />
             </svg>
           </span>
-          <div className="min-w-0">
-            <p className="app-eyebrow text-[10px] font-semibold tracking-[0.22em] text-accent/80 uppercase">
-              Hardware Center
-            </p>
-            <h1 className="app-title mt-0.5 text-xl leading-tight font-semibold text-neutral-50">{t("appName")}</h1>
-            <p className="app-subtitle mt-0.5 text-xs text-neutral-500">{t("subtitle")}</p>
+          <div className="app-brand-copy">
+            <p className="app-eyebrow">{t("brandKicker")}</p>
+            <h1 className="app-title">{t("appName")}</h1>
           </div>
         </div>
         <button
           type="button"
           onClick={() => setSettingsOpen(true)}
-          className="settings-trigger grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-white/10 bg-ink-850 text-neutral-400 transition hover:border-accent/40 hover:text-accent"
+          className="icon-button settings-trigger"
           aria-label={t("settings")}
           title={t("settings")}
         >
@@ -299,26 +310,37 @@ export default function App() {
         </button>
       </header>
 
-      <section className="overview mb-4 grid shrink-0 grid-cols-3 gap-2" aria-label={t("overview")}>
-        <div className="overview-stat">
-          <span className="overview-value">{onlineCount}</span>
-          <span className="overview-label">{t("connectedDevices")}</span>
+      <section className="hero-panel" aria-label={t("overview")}>
+        <div className="hero-topline">
+          <div>
+            <p className="section-kicker">{t("overview")}</p>
+            <h2 className="hero-title">{t("heroTitle")}</h2>
+            <p className="hero-description">{t("heroDescription")}</p>
+          </div>
+          <span className={`live-pill${searching ? " is-busy" : ""}`} role="status">
+            <span className="live-dot" />
+            {searching ? t("refreshing") : `${onlineCount} ${t("online").toLowerCase()}`}
+          </span>
         </div>
-        <div className="overview-stat">
-          <span className="overview-value">{lowCount}</span>
-          <span className="overview-label">{t("lowBatteryCount")}</span>
-        </div>
-        <div className="overview-stat">
-          <span className="overview-value">{chargingCount}</span>
-          <span className="overview-label">{t("chargingCount")}</span>
+        <div className="overview">
+          <div className="overview-stat">
+            <span className="overview-value">{onlineCount}</span>
+            <span className="overview-label">{t("connectedDevices")}</span>
+          </div>
+          <div className="overview-stat">
+            <span className="overview-value">{lowCount}</span>
+            <span className="overview-label">{t("lowBatteryCount")}</span>
+          </div>
+          <div className="overview-stat">
+            <span className="overview-value">{chargingCount}</span>
+            <span className="overview-label">{t("chargingCount")}</span>
+          </div>
         </div>
       </section>
 
       <section
         ref={devicesFrame}
-        className={`devices-frame min-h-0 flex-1 overflow-y-auto ${
-          settings.devicesImage ? "rounded-2xl p-2.5" : "pr-0.5"
-        }`}
+        className={`devices-frame${settings.devicesImage ? " has-image" : ""}`}
         style={
           settings.devicesImage
             ? {
@@ -335,13 +357,15 @@ export default function App() {
             : undefined
         }
       >
-        <div className="mb-2 flex items-center justify-between">
-          <h2 className="text-xs font-medium tracking-wide text-neutral-400 uppercase">
-            {t("dashboard")}
-          </h2>
+        <div className="devices-heading">
+          <div>
+            <p className="section-kicker">{t("dashboard")}</p>
+            <h2>{t("devicesTitle")}</h2>
+          </div>
+          <span className="device-count" aria-label={`${cards.length} ${t("devicesTitle")}`}>{cards.length}</span>
         </div>
 
-        <div className="device-grid grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <div className="device-grid">
           {cards.map((device, index) => {
             const artwork = artworkKey(device);
             const legacyArtwork = device.product.trim();
@@ -359,9 +383,9 @@ export default function App() {
                 chargingLabel={t("charging")}
                 fullLabel={t("fullyCharged")}
                 offlineLabel={t("offline")}
-                  detectedLabel={t("detected")}
-                  identifiedByHardwareLabel={t("identifiedByHardware")}
-                  identifiedByNameLabel={t("identifiedByName")}
+                detectedLabel={t("detected")}
+                identifiedByHardwareLabel={t("identifiedByHardware")}
+                identifiedByNameLabel={t("identifiedByName")}
                 locale={settings.locale}
                 logo={logo}
                 onPickLogo={() => void pickLogo(artwork)}
@@ -381,64 +405,72 @@ export default function App() {
                 }
                 pickImageLabel={t("cardImage")}
                 clearImageLabel={t("removeCardImage")}
+                batteryLevelLabel={t("batteryLevel")}
+                updatedLabel={t("updatedAt")}
+                lowBatteryLabel={t("lowBatteryCount")}
+                healthyLabel={t("batteryNormal")}
               />
             );
           })}
         </div>
 
         {cards.length === 0 ? (
-          <p className="mt-4 rounded-xl border border-white/8 bg-ink-850/50 px-3 py-3 text-center text-xs text-neutral-500">
-            {searching ? t("refreshing") : t("noDevices")}
-            {!searching ? (
-              <span className="mt-1 block text-neutral-600">{t("noDevicesHint")}</span>
-            ) : null}
-          </p>
+          <div className="empty-state" role="status">
+            <span className="empty-icon" aria-hidden="true">
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="2" y="7" width="17" height="10" rx="2" />
+                <path d="M21 10v4M6 12h3m4 0h2" />
+              </svg>
+            </span>
+            <h3>{searching ? t("refreshing") : t("noDevices")}</h3>
+            <p>{searching ? t("searchingHint") : t("noDevicesHint")}</p>
+          </div>
         ) : null}
 
-        <button
-          type="button"
-          onClick={() => setAddOpen(true)}
-          className="mt-3 w-full rounded-xl border border-dashed border-white/15 py-2.5 text-xs font-medium text-neutral-400 transition hover:border-accent/40 hover:text-accent"
-        >
-          + {t("addDevice")}
-        </button>
-
         {reading && !reading.ok && reading.error && cards.length === 0 ? (
-          <p className="mt-3 rounded-xl border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+          <p className="scan-error">
             {reading.error}
           </p>
         ) : null}
       </section>
 
-      <div className="mt-4 shrink-0">
-        <button
-          type="button"
-          onClick={() => void refresh()}
-          disabled={refreshing || !ready}
-          className="refresh-button w-full rounded-xl bg-accent py-3 text-sm font-semibold text-ink-950 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {refreshing ? t("refreshing") : t("refreshNow")}
-        </button>
+      <footer className="app-bottom">
+        <div className="action-row">
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            disabled={refreshing || !ready}
+            className="refresh-button"
+          >
+            <RefreshIcon active={refreshing} />
+            {refreshing ? t("refreshing") : t("refreshNow")}
+          </button>
+          <button type="button" onClick={() => setAddOpen(true)} className="add-button">
+            <span aria-hidden="true">＋</span>
+            {t("addDevice")}
+          </button>
+        </div>
 
-        <p className="mt-2.5 text-center text-[11px] text-neutral-600">
-          {t("minimizeHint")}
-          {isTauri ? (
-            <>
-              {" · "}
-              <button
-                type="button"
-                onClick={() => void closeToTray()}
-                className="underline decoration-dotted transition hover:text-neutral-400"
-              >
-                {t("close")}
-              </button>
-            </>
-          ) : null}
-        </p>
-        <p className="mt-2 text-center text-[11px] font-medium tracking-wide text-neutral-500">
-          Created by AxthrowA
-        </p>
-      </div>
+        <div className="app-footnote">
+          <span>Created by AxthrowA</span>
+          <span className="footnote-divider" aria-hidden="true">·</span>
+          <span>
+            {t("minimizeHint")}
+            {isTauri ? (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  onClick={() => void closeToTray()}
+                  className="close-link"
+                >
+                  {t("close")}
+                </button>
+              </>
+            ) : null}
+          </span>
+        </div>
+      </footer>
 
       <SettingsModal
         open={settingsOpen}

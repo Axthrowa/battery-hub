@@ -6,10 +6,13 @@ Created and maintained by **AxthrowA**. Source ownership and third-party asset
 notes are in [COPYRIGHT.md](COPYRIGHT.md).
 Build, signature, and public-distribution checks are in [RELEASE.md](RELEASE.md).
 
-The interface offers Classic, Glass, Studio, and Compact styles in Settings.
-Each style has its own layout and surface palette; light/dark mode, accent
-colour, and user-selected imagery remain adjustable. The dashboard includes a
-connected/low/charging overview, and the chosen style is restored on reopen.
+The redesigned dashboard puts connection state and battery alerts first, with
+clear device cards, a fixed refresh/add toolbar, and four distinct layouts:
+Classic, Glass, Studio, and Compact. Settings are grouped into Appearance,
+General, Alerts, and Images. Light/dark mode, accent colour, and user-selected
+imagery remain adjustable, and the chosen style is restored on reopen.
+`?preview=1` loads synthetic devices only in the non-Tauri development browser
+for visual QA; the production bundle does not contain this fixture.
 
 ## How devices are found
 
