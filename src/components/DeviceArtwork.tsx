@@ -94,7 +94,7 @@ export function DeviceArtwork({ kind, image, catalogImage, accent, title }: Devi
 
   return (
     <span
-      className="relative grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-xl border border-white/10 bg-black/25 p-1.5"
+      className="device-artwork relative grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-xl border border-white/10 bg-black/25 p-1.5"
       style={{ color: accent, boxShadow: `inset 0 0 22px ${accent}12` }}
       title={title}
       aria-hidden

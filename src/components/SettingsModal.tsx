@@ -7,7 +7,7 @@ import { useSettings } from "../context/SettingsContext";
 import { getNotificationStatus, setNotificationSoundFile, testNotificationSound } from "../lib/bridge";
 import type { NotificationStatus, SoundKind } from "../lib/bridge";
 
-import type { Theme } from "../context/SettingsContext";
+import type { InterfaceTheme, Theme } from "../context/SettingsContext";
 
 interface SettingsModalProps {
   open: boolean;
@@ -35,6 +35,17 @@ const THEMES: { id: Theme; labelKey: "themeSystem" | "themeDark" | "themeLight" 
   { id: "dark", labelKey: "themeDark" },
   { id: "light", labelKey: "themeLight" },
 ];
+
+const INTERFACE_THEMES = [
+  { id: "classic", labelKey: "uiClassic", hintKey: "uiClassicHint" },
+  { id: "glass", labelKey: "uiGlass", hintKey: "uiGlassHint" },
+  { id: "studio", labelKey: "uiStudio", hintKey: "uiStudioHint" },
+  { id: "compact", labelKey: "uiCompact", hintKey: "uiCompactHint" },
+] as const satisfies ReadonlyArray<{
+  id: InterfaceTheme;
+  labelKey: "uiClassic" | "uiGlass" | "uiStudio" | "uiCompact";
+  hintKey: "uiClassicHint" | "uiGlassHint" | "uiStudioHint" | "uiCompactHint";
+}>;
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
@@ -228,7 +239,7 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
       onClick={onClose}
     >
       <div
-        className="flex max-h-[88vh] w-full max-w-sm flex-col rounded-2xl border border-white/10 bg-ink-900/95 p-5 shadow-2xl shadow-black/60"
+        className="settings-panel flex max-h-[88vh] w-full max-w-sm flex-col rounded-2xl border border-white/10 bg-ink-900/95 p-5 shadow-2xl shadow-black/60"
         onClick={(event) => event.stopPropagation()}
       >
         <header className="mb-5 flex shrink-0 items-center justify-between">
@@ -270,6 +281,37 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
                   {t(item.labelKey)}
                 </Choice>
               ))}
+            </div>
+          </Section>
+
+          <Section title={t("interfaceTheme")} hint={t("interfaceThemeHint")}>
+            <div className="grid grid-cols-2 gap-2">
+              {INTERFACE_THEMES.map((item) => {
+                const active = settings.interfaceTheme === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => void update({ interfaceTheme: item.id })}
+                    className={`rounded-xl border p-2 text-left transition ${
+                      active
+                        ? "border-accent/60 bg-accent/10"
+                        : "border-white/10 bg-ink-800 hover:border-white/25"
+                    }`}
+                  >
+                    <span className={`interface-preview interface-preview-${item.id}`} aria-hidden="true">
+                      <span className="interface-preview-header" />
+                      <span className="interface-preview-card" />
+                      <span className="interface-preview-card" />
+                    </span>
+                    <span className={`mt-2 block text-xs font-semibold ${active ? "text-accent" : "text-neutral-200"}`}>
+                      {t(item.labelKey)}
+                    </span>
+                    <span className="mt-0.5 block text-[10px] text-neutral-500">{t(item.hintKey)}</span>
+                  </button>
+                );
+              })}
             </div>
           </Section>
 

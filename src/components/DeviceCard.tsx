@@ -130,7 +130,7 @@ export function DeviceCard({
   return (
     <article
       ref={frame}
-      className="card-enter group rounded-2xl border border-white/10 bg-ink-850/75 p-3.5 backdrop-blur-sm transition hover:border-white/18"
+      className="device-card card-enter group rounded-2xl border border-white/10 bg-ink-850/75 p-3.5 backdrop-blur-sm transition hover:border-white/18"
       style={{
         animationDelay: `${index * 55}ms`,
         boxShadow: online ? `inset 0 0 0 1px ${accent}18` : undefined,
@@ -149,7 +149,7 @@ export function DeviceCard({
           : null),
       }}
     >
-      <div className="mb-3 flex items-start gap-3">
+      <div className="device-card-top mb-3 flex items-start gap-3">
         <BrandLogo
           brand={device.brand}
           kind={device.kind}
@@ -193,7 +193,7 @@ export function DeviceCard({
         />
       </div>
 
-      <div className="mb-2 flex items-end justify-between">
+      <div className="device-level mb-2 flex items-end justify-between">
         <div className="flex items-start">
           <span
             className="text-3xl leading-none font-semibold tabular-nums tracking-tight"
@@ -222,14 +222,14 @@ export function DeviceCard({
         ) : null}
       </div>
 
-      <div className="h-1.5 overflow-hidden rounded-full" style={{ backgroundColor: "var(--bh-track)" }}>
+      <div className="device-progress h-1.5 overflow-hidden rounded-full" style={{ backgroundColor: "var(--bh-track)" }}>
         <div
           className="h-full rounded-full transition-[width,background-color] duration-700 ease-out"
           style={{ width: `${barWidth}%`, backgroundColor: color }}
         />
       </div>
 
-      <div className="mt-2 flex items-center justify-between gap-2">
+      <div className="device-meta mt-2 flex items-center justify-between gap-2">
         <p className="text-[10px] tabular-nums text-neutral-600">{timeLabel}</p>
         {onPickImage ? (
           <span className="flex gap-1 opacity-0 transition group-hover:opacity-100">

@@ -267,13 +267,13 @@ export default function App() {
   const onlineCount = cards.length;
 
   return (
-    <div className="flex h-full flex-col px-5 pt-5 pb-5">
-      <header className="mb-4 flex items-start justify-between gap-3">
+    <div className="app-shell flex h-full flex-col px-5 pt-5 pb-5">
+      <header className="app-header mb-4 flex items-start justify-between gap-3">
         <div>
-          <p className="text-[10px] font-semibold tracking-[0.22em] text-accent/80 uppercase">
+          <p className="app-eyebrow text-[10px] font-semibold tracking-[0.22em] text-accent/80 uppercase">
             Hardware Center
           </p>
-          <h1 className="mt-0.5 text-xl leading-tight font-semibold text-neutral-50">{t("appName")}</h1>
+          <h1 className="app-title mt-0.5 text-xl leading-tight font-semibold text-neutral-50">{t("appName")}</h1>
           <p className="mt-0.5 text-xs text-neutral-500">
             {t("subtitle")} · {onlineCount} {t("online").toLowerCase()}
           </p>
@@ -291,7 +291,7 @@ export default function App() {
 
       <section
         ref={devicesFrame}
-        className={`min-h-0 flex-1 overflow-y-auto ${
+        className={`devices-frame min-h-0 flex-1 overflow-y-auto ${
           settings.devicesImage ? "rounded-2xl p-2.5" : "pr-0.5"
         }`}
         style={
@@ -316,7 +316,7 @@ export default function App() {
           </h2>
         </div>
 
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <div className="device-grid grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           {cards.map((device, index) => {
             const artwork = artworkKey(device);
             const legacyArtwork = device.product.trim();
@@ -390,7 +390,7 @@ export default function App() {
           type="button"
           onClick={() => void refresh()}
           disabled={refreshing || !ready}
-          className="w-full rounded-xl bg-accent py-3 text-sm font-semibold text-ink-950 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+          className="refresh-button w-full rounded-xl bg-accent py-3 text-sm font-semibold text-ink-950 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {refreshing ? t("refreshing") : t("refreshNow")}
         </button>
