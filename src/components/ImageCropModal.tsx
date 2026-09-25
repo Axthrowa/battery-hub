@@ -109,7 +109,7 @@ export function ImageCropModal({ file, target, onDone }: ImageCropModalProps) {
       onClick={() => onDone(null)}
     >
       <div
-        className="w-full max-w-sm rounded-2xl border border-white/10 bg-ink-900/95 p-5 shadow-2xl shadow-black/60"
+        className="theme-dialog w-full max-w-sm rounded-2xl border border-white/10 bg-ink-900/95 p-5 shadow-2xl shadow-black/60"
         onClick={(event) => event.stopPropagation()}
       >
         <h2 className="mb-3 text-base font-semibold text-neutral-100">{t("adjustImage")}</h2>

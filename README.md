@@ -7,8 +7,9 @@ notes are in [COPYRIGHT.md](COPYRIGHT.md).
 Build, signature, and public-distribution checks are in [RELEASE.md](RELEASE.md).
 
 The interface offers Classic, Glass, Studio, and Compact styles in Settings.
-Style, light/dark mode, accent colour, and user-selected imagery are independent;
-the chosen style is restored when the app reopens.
+Each style has its own layout and surface palette; light/dark mode, accent
+colour, and user-selected imagery remain adjustable. The dashboard includes a
+connected/low/charging overview, and the chosen style is restored on reopen.
 
 ## How devices are found
 

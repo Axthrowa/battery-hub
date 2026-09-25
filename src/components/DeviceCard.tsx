@@ -163,14 +163,14 @@ export function DeviceCard({
         />
         <div className="min-w-0 flex-1">
           <h3
-            className="truncate text-sm font-semibold text-neutral-100"
+            className="device-name truncate text-sm font-semibold text-neutral-100"
             title={identityHint ? `${displayName} · ${identityHint}` : displayName}
           >
             {displayName}
           </h3>
-          <p className="mt-0.5 truncate text-[11px] text-neutral-500">{makerLabel}</p>
+          <p className="device-maker mt-0.5 truncate text-[11px] text-neutral-500">{makerLabel}</p>
           <span
-            className={`mt-1 inline-flex items-center gap-1.5 text-[11px] font-medium ${
+            className={`device-status mt-1 inline-flex items-center gap-1.5 text-[11px] font-medium ${
               online ? "text-neutral-300" : device.present ? "text-amber-400/90" : "text-neutral-500"
             }`}
             title={!online && device.present ? (device.error ?? undefined) : undefined}
@@ -230,7 +230,7 @@ export function DeviceCard({
       </div>
 
       <div className="device-meta mt-2 flex items-center justify-between gap-2">
-        <p className="text-[10px] tabular-nums text-neutral-600">{timeLabel}</p>
+        <p className="device-time text-[10px] tabular-nums text-neutral-600">{timeLabel}</p>
         {onPickImage ? (
           <span className="flex gap-1 opacity-0 transition group-hover:opacity-100">
             <button

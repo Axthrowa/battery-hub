@@ -264,30 +264,55 @@ export default function App() {
   );
 
   const cards = useMemo(() => visibleDevices(devices), [devices]);
-  const onlineCount = cards.length;
+  const onlineCount = cards.filter((device) => device.ok).length;
+  const lowCount = cards.filter(
+    (device) => device.ok && device.percent !== null && device.percent <= 20,
+  ).length;
+  const chargingCount = cards.filter((device) => device.ok && device.charging).length;
 
   return (
     <div className="app-shell flex h-full flex-col px-5 pt-5 pb-5">
       <header className="app-header mb-4 flex items-start justify-between gap-3">
-        <div>
-          <p className="app-eyebrow text-[10px] font-semibold tracking-[0.22em] text-accent/80 uppercase">
-            Hardware Center
-          </p>
-          <h1 className="app-title mt-0.5 text-xl leading-tight font-semibold text-neutral-50">{t("appName")}</h1>
-          <p className="mt-0.5 text-xs text-neutral-500">
-            {t("subtitle")} · {onlineCount} {t("online").toLowerCase()}
-          </p>
+        <div className="app-brand flex min-w-0 items-center gap-3">
+          <span className="app-mark grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-accent/30 bg-accent/10 text-accent" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="2.5" y="6" width="18" height="12" rx="2.5" />
+              <path d="M22 10v4M6.5 12h4l1.5-2.5L14 15l1.5-3h2" />
+            </svg>
+          </span>
+          <div className="min-w-0">
+            <p className="app-eyebrow text-[10px] font-semibold tracking-[0.22em] text-accent/80 uppercase">
+              Hardware Center
+            </p>
+            <h1 className="app-title mt-0.5 text-xl leading-tight font-semibold text-neutral-50">{t("appName")}</h1>
+            <p className="app-subtitle mt-0.5 text-xs text-neutral-500">{t("subtitle")}</p>
+          </div>
         </div>
         <button
           type="button"
           onClick={() => setSettingsOpen(true)}
-          className="grid h-9 w-9 place-items-center rounded-xl border border-white/10 bg-ink-850 text-neutral-400 transition hover:border-accent/40 hover:text-accent"
+          className="settings-trigger grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-white/10 bg-ink-850 text-neutral-400 transition hover:border-accent/40 hover:text-accent"
           aria-label={t("settings")}
           title={t("settings")}
         >
           <GearIcon />
         </button>
       </header>
+
+      <section className="overview mb-4 grid shrink-0 grid-cols-3 gap-2" aria-label={t("overview")}>
+        <div className="overview-stat">
+          <span className="overview-value">{onlineCount}</span>
+          <span className="overview-label">{t("connectedDevices")}</span>
+        </div>
+        <div className="overview-stat">
+          <span className="overview-value">{lowCount}</span>
+          <span className="overview-label">{t("lowBatteryCount")}</span>
+        </div>
+        <div className="overview-stat">
+          <span className="overview-value">{chargingCount}</span>
+          <span className="overview-label">{t("chargingCount")}</span>
+        </div>
+      </section>
 
       <section
         ref={devicesFrame}
@@ -361,7 +386,7 @@ export default function App() {
           })}
         </div>
 
-        {onlineCount === 0 ? (
+        {cards.length === 0 ? (
           <p className="mt-4 rounded-xl border border-white/8 bg-ink-850/50 px-3 py-3 text-center text-xs text-neutral-500">
             {searching ? t("refreshing") : t("noDevices")}
             {!searching ? (
@@ -378,7 +403,7 @@ export default function App() {
           + {t("addDevice")}
         </button>
 
-        {reading && !reading.ok && reading.error && onlineCount === 0 ? (
+        {reading && !reading.ok && reading.error && cards.length === 0 ? (
           <p className="mt-3 rounded-xl border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-300">
             {reading.error}
           </p>
