@@ -55,14 +55,26 @@ export function TrayPopover() {
   const { cardImageFor } = useCardImages();
 
   useEffect(() => {
-    void lastDevices().then((snapshot) => setDevices(visible(snapshot)));
+    // The card window is hidden, not closed, between uses: read the latest
+    // snapshot each time it comes back instead of trusting what it last heard.
+    const reload = () => void lastDevices().then((snapshot) => setDevices(visible(snapshot)));
+    const onVisible = () => {
+      if (document.visibilityState === "visible") reload();
+    };
+    reload();
+    window.addEventListener("focus", reload);
+    document.addEventListener("visibilitychange", onVisible);
     let unlisten = () => {};
     void onEvent<DeviceSnapshot>(EVENT_DEVICES, (snapshot) => setDevices(visible(snapshot))).then(
       (stop) => {
         unlisten = stop;
       },
     );
-    return () => unlisten();
+    return () => {
+      unlisten();
+      window.removeEventListener("focus", reload);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, []);
 
 
