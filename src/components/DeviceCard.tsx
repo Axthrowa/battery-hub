@@ -85,24 +85,8 @@ interface DeviceCardProps {
   lowBatteryLabel: string;
   healthyLabel: string;
   fullAtLabel: string;
-  usedChargeLabel: string;
-  currentRuntimeLabel: string;
-  previousRuntimeLabel: string;
-  dayShortLabel: string;
-  hourShortLabel: string;
-  minuteShortLabel: string;
   statsLabel: string;
   onOpenStats: () => void;
-}
-
-function durationLabel(ms: number, day: string, hour: string, minute: string) {
-  const totalMinutes = Math.max(0, Math.floor(ms / 60_000));
-  const days = Math.floor(totalMinutes / 1_440);
-  const hours = Math.floor((totalMinutes % 1_440) / 60);
-  const minutes = totalMinutes % 60;
-  if (days > 0) return hours > 0 ? `${days}${day} ${hours}${hour}` : `${days}${day}`;
-  if (hours > 0) return minutes > 0 ? `${hours}${hour} ${minutes}${minute}` : `${hours}${hour}`;
-  return `${minutes}${minute}`;
 }
 
 export function DeviceCard({
@@ -132,12 +116,6 @@ export function DeviceCard({
   lowBatteryLabel,
   healthyLabel,
   fullAtLabel,
-  usedChargeLabel,
-  currentRuntimeLabel,
-  previousRuntimeLabel,
-  dayShortLabel,
-  hourShortLabel,
-  minuteShortLabel,
   statsLabel,
   onOpenStats,
 }: DeviceCardProps) {
@@ -173,11 +151,6 @@ export function DeviceCard({
         minute: "2-digit",
       })
     : null;
-  const runtime = device.batteryRuntimeMs ?? null;
-  const runtimeTitle = device.batteryRuntimeComplete ? previousRuntimeLabel : currentRuntimeLabel;
-  const consumed = device.consumedPercent ?? null;
-  const previousConsumed = device.previousConsumedPercent ?? null;
-  const formatDuration = (ms: number) => durationLabel(ms, dayShortLabel, hourShortLabel, minuteShortLabel);
   const cutout = keepsCardBackground(image);
   const imageStyle: CSSProperties | null = !image
     ? null
@@ -197,11 +170,6 @@ export function DeviceCard({
           backgroundSize: "cover",
           backgroundPosition: "center",
         };
-  const previousSummary = device.previousBatteryRuntimeMs
-    ? `${previousRuntimeLabel} ${formatDuration(device.previousBatteryRuntimeMs)}${
-        previousConsumed ? ` · ${previousConsumed}%` : ""
-      }`
-    : null;
 
   return (
     <article
@@ -288,27 +256,14 @@ export function DeviceCard({
         ) : <span className="device-state-pill is-neutral">{online && percent !== null ? healthyLabel : detectedLabel}</span>}
       </div>
 
-      {fullAt ? (
-        <div className="device-charge-history">
-          <span><strong>{fullAtLabel}</strong> {fullAt}</span>
-          {consumed !== null && consumed > 0 ? (
-            <span><strong>{usedChargeLabel}</strong> {consumed}%</span>
-          ) : null}
-          {runtime !== null && runtime >= 60_000 ? (
-            <span>
-              <strong>{runtimeTitle}</strong> {formatDuration(runtime)}
-              {!device.batteryRuntimeComplete && previousSummary ? (
-                <small title={previousRuntimeLabel}>{` · ${previousSummary}`}</small>
-              ) : null}
-            </span>
-          ) : !device.batteryRuntimeComplete && previousSummary ? (
-            <span>{previousSummary}</span>
-          ) : null}
-        </div>
-      ) : null}
-
       <div className="device-meta">
-        <p className="device-time">{updatedLabel} · {timeLabel}</p>
+        <p
+          className="device-time"
+          title={fullAt ? `${fullAtLabel} ${fullAt}` : undefined}
+        >
+          {updatedLabel} · {timeLabel}
+          {fullAt ? ` · ${fullAt}` : ""}
+        </p>
         <button type="button" className="device-stats-button" onClick={onOpenStats}>
           {statsLabel}
         </button>

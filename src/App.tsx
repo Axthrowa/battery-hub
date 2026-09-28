@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import packageInfo from "../package.json";
 import appIcon from "../src-tauri/icons/128x128.png";
 import { AddDeviceModal } from "./components/AddDeviceModal";
-import { brandIsKnown } from "./components/BrandLogo";
+import { brandHasMark } from "./components/BrandLogo";
 import { ChargeStatsModal } from "./components/ChargeStatsModal";
 import { DeviceCard } from "./components/DeviceCard";
 import { SettingsModal } from "./components/SettingsModal";
@@ -76,8 +76,27 @@ function RefreshIcon({ active }: { active: boolean }) {
   );
 }
 
+function isGenericModel(model: string): boolean {
+  const value = model.trim().toLowerCase();
+  return (
+    value.length < 2 ||
+    value === "device" ||
+    value === "bluetooth device" ||
+    value === "wireless device" ||
+    value.includes("receiver") ||
+    value.includes("dongle")
+  );
+}
+
+/** Brand and model, so a picture and the charge record survive a new USB identity. */
+function deviceIdentity(device: DeviceReading): string {
+  const model = (device.model || device.product).trim();
+  if (!isGenericModel(model)) return `${device.brandLabel} ${model}`;
+  return device.deviceId || model || device.product.trim();
+}
+
 function artworkKey(device: DeviceReading): string {
-  return device.deviceId || device.product.trim() || device.model.trim();
+  return deviceIdentity(device);
 }
 
 export default function App() {
@@ -95,6 +114,7 @@ export default function App() {
   const [reading, setReading] = useState<BatteryReading | null>(null);
   const [devices, setDevices] = useState<DeviceSnapshot | null>(null);
   const [statsId, setStatsId] = useState<string | null>(null);
+  const [statsHold, setStatsHold] = useState<DeviceReading | null>(null);
   const [refreshing, setRefreshing] = useState(isTauri);
   const [searching, setSearching] = useState(isTauri);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -165,7 +185,7 @@ export default function App() {
       for (const device of list) {
         if (cancelled) return;
         const brand = device.brandLabel.trim();
-        if (brand.length < 2 || brandIsKnown(device.brand)) continue;
+        if (brand.length < 2 || brandHasMark(device.brand)) continue;
         const attempt = imageAttemptId("logo", brand);
         if (logoFor(brand) || imageMissed(attempt) || imageLookupBusy(attempt)) continue;
         markImageLookup(attempt);
@@ -183,6 +203,23 @@ export default function App() {
       cancelled = true;
     };
   }, [devices, logosReady, logoFor, setLogoIfAbsent]);
+
+  useEffect(() => {
+    if (!cardImagesReady || !logosReady) return;
+    for (const device of visibleDevices(devices)) {
+      const stable = deviceIdentity(device);
+      const legacy = device.deviceId.trim();
+      if (!legacy || legacy === stable) continue;
+      if (!cardImageFor(stable) && cardImageFor(legacy)) void moveCardImage(legacy, stable);
+      if (!logoFor(stable) && logoFor(legacy)) void moveLogo(legacy, stable);
+    }
+  }, [devices, cardImagesReady, logosReady, cardImageFor, logoFor, moveCardImage, moveLogo]);
+
+  useEffect(() => {
+    if (!statsId) return;
+    const live = visibleDevices(devices).find((device) => deviceIdentity(device) === statsId);
+    if (live) setStatsHold(live);
+  }, [devices, statsId]);
 
   const finishRefresh = useCallback(() => {
     refreshPendingRef.current = null;
@@ -449,19 +486,27 @@ export default function App() {
 
         <div className="device-grid" data-columns={settings.deviceColumns}>
           {cards.map((device, index) => {
-            const artwork = artworkKey(device);
-            const legacyArtwork = device.product.trim();
-            const legacyFallback = legacyArtwork && legacyArtwork !== artwork ? legacyArtwork : null;
+            const artwork = deviceIdentity(device);
+            const legacyId = device.deviceId.trim();
+            const legacyProduct = device.product.trim();
+            const legacyKeys = [legacyId, legacyProduct].filter(
+              (key, position, keys) => key && key !== artwork && keys.indexOf(key) === position,
+            );
             const stableLogo = logoFor(artwork);
             const stableCardImage = cardImageFor(artwork);
+            const legacyLogo = legacyKeys.map((key) => logoFor(key)).find(Boolean);
+            const legacyCard = legacyKeys.map((key) => cardImageFor(key)).find(Boolean);
             const logo = stableLogo
-              ?? (legacyFallback ? logoFor(legacyFallback) : undefined)
-              ?? (!brandIsKnown(device.brand) ? logoFor(device.brandLabel) : undefined);
-            const cardImage = stableCardImage ??
-              (legacyFallback ? cardImageFor(legacyFallback) : undefined);
+              ?? legacyLogo
+              ?? (!brandHasMark(device.brand) ? logoFor(device.brandLabel) : undefined);
+            const cardImage = stableCardImage ?? legacyCard;
+            const clearLogoKey = stableLogo ? artwork : legacyKeys.find((key) => logoFor(key)) ?? artwork;
+            const clearImageKey = stableCardImage
+              ? artwork
+              : legacyKeys.find((key) => cardImageFor(key)) ?? artwork;
             return (
               <DeviceCard
-                key={device.deviceId || `${device.brand}-${device.product}-${index}`}
+                key={artwork || `${device.brand}-${index}`}
                 device={device}
                 index={index}
                 chargingLabel={t("charging")}
@@ -473,20 +518,14 @@ export default function App() {
                 locale={settings.locale}
                 logo={logo}
                 onPickLogo={() => void pickLogo(artwork)}
-                onClearLogo={() =>
-                  void clearLogo(stableLogo || !legacyFallback ? artwork : legacyFallback)
-                }
+                onClearLogo={() => void clearLogo(clearLogoKey)}
                 pickLogoLabel={t("pickLogo")}
                 clearLogoLabel={t("removeLogo")}
                 unverifiedLabel={t("unverified")}
                 unverifiedHint={t("unverifiedHint")}
                 image={cardImage}
                 onPickImage={(frame) => void pickCardImage(artwork, frame)}
-                onClearImage={() =>
-                  void clearCardImage(
-                    stableCardImage || !legacyFallback ? artwork : legacyFallback,
-                  )
-                }
+                onClearImage={() => void clearCardImage(clearImageKey)}
                 pickImageLabel={t("cardImage")}
                 clearImageLabel={t("removeCardImage")}
                 batteryLevelLabel={t("batteryLevel")}
@@ -494,14 +533,11 @@ export default function App() {
                 lowBatteryLabel={t("lowBatteryCount")}
                 healthyLabel={t("batteryNormal")}
                 fullAtLabel={t("fullAt")}
-                usedChargeLabel={t("usedCharge")}
-                currentRuntimeLabel={t("currentRuntime")}
-                previousRuntimeLabel={t("previousRuntime")}
-                dayShortLabel={t("dayShort")}
-                hourShortLabel={t("hourShort")}
-                minuteShortLabel={t("minuteShort")}
                 statsLabel={t("stats")}
-                onOpenStats={() => setStatsId(device.deviceId || artworkKey(device))}
+                onOpenStats={() => {
+                  setStatsId(artwork);
+                  setStatsHold(device);
+                }}
               />
             );
           })}
@@ -593,9 +629,17 @@ export default function App() {
         onRenameLogo={renameArtwork}
       />
       <ChargeStatsModal
-        device={visibleDevices(devices).find((device) => (device.deviceId || artworkKey(device)) === statsId) ?? null}
+        device={
+          statsId
+            ? visibleDevices(devices).find((device) => deviceIdentity(device) === statsId) ??
+              statsHold
+            : null
+        }
         locale={settings.locale}
-        onClose={() => setStatsId(null)}
+        onClose={() => {
+          setStatsId(null);
+          setStatsHold(null);
+        }}
       />
     </div>
   );

@@ -183,6 +183,101 @@ fn device_state_key(device: &DeviceReading) -> String {
     )
 }
 
+fn generic_product_name(name: &str) -> bool {
+    let name = name.trim().to_ascii_lowercase();
+    name.is_empty()
+        || name == "device"
+        || name == "bluetooth device"
+        || name == "wireless device"
+        || name.contains("receiver")
+        || name.contains("dongle")
+}
+
+/// Model name shared by the cable and the dongle. Two live devices with that
+/// same name keep separate endpoint keys so a pair of identical mice does not
+/// collapse into one history.
+fn charge_history_key(device: &DeviceReading, snapshot: &[DeviceReading]) -> String {
+    let raw = if device.model.trim().is_empty() {
+        device.product.as_str()
+    } else {
+        device.model.as_str()
+    };
+    if !generic_product_name(raw) {
+        let name: String = raw
+            .to_ascii_lowercase()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .collect();
+        if name.len() >= 2 {
+            let brand = device.brand_label.trim().to_ascii_lowercase();
+            let model_key = format!("model:{brand}:{name}");
+            let twins = snapshot
+                .iter()
+                .filter(|other| {
+                    let other_raw = if other.model.trim().is_empty() {
+                        other.product.as_str()
+                    } else {
+                        other.model.as_str()
+                    };
+                    if generic_product_name(other_raw) {
+                        return false;
+                    }
+                    let other_name: String = other_raw
+                        .to_ascii_lowercase()
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric())
+                        .collect();
+                    other.brand_label.trim().eq_ignore_ascii_case(device.brand_label.trim())
+                        && other_name == name
+                })
+                .count();
+            if twins <= 1 {
+                return model_key;
+            }
+        }
+    }
+    device_state_key(device)
+}
+
+/// Fold a transport-specific record into the model record. A newer full-charge
+/// time wins, and an older lower reading must not rewind a gauge already at
+/// 100% — that rewind is what made plugging the dongle back look like a new
+/// completion.
+fn merge_history(keep: &mut ChargeHistoryEntry, old: ChargeHistoryEntry) {
+    let old_full = old.full_at_ms.unwrap_or(0);
+    let keep_full = keep.full_at_ms.unwrap_or(0);
+    if keep.full_at_ms.is_none() && old.full_at_ms.is_some() {
+        *keep = old;
+        return;
+    }
+    if old_full > keep_full {
+        let keep_last = keep.last_percent;
+        *keep = old;
+        if keep_last.is_some_and(|level| level >= FULL_ENOUGH) {
+            keep.last_percent = keep_last;
+        }
+        return;
+    }
+    if keep.last_percent.is_none() {
+        keep.last_percent = old.last_percent;
+    }
+}
+
+fn adopt_endpoint_history(
+    history: &mut HashMap<String, ChargeHistoryEntry>,
+    key: &str,
+    endpoint: &str,
+) {
+    if key == endpoint {
+        return;
+    }
+    let Some(old) = history.remove(endpoint) else {
+        return;
+    };
+    let entry = history.entry(key.to_string()).or_default();
+    merge_history(entry, old);
+}
+
 /// Receivers have no battery of their own; generic receiver labels are also
 /// the source of phantom 1% HID readings.
 fn can_alert_for(device: &DeviceReading) -> bool {
@@ -906,16 +1001,26 @@ fn update_charge_history_entry(
     finished: bool,
     now: u64,
 ) -> bool {
+    let prior = entry.last_percent;
     if let Some(level) = percent {
         entry.last_percent = Some(level);
     }
     if finished {
-        entry.full_at_ms = Some(now);
-        entry.full_percent = Some(recorded_full_percent(percent));
-        entry.last_runtime_ms = Some(0);
-        entry.consumed_percent = Some(0);
-        entry.cycle_complete = false;
-        return true;
+        // Sitting at 100% is one completion. A flickering cable flag, or the
+        // dongle coming back while the gauge is still full, must not move the
+        // time already written down.
+        let already_full = prior.is_some_and(|level| level >= FULL_ENOUGH)
+            && percent.is_some_and(|level| level >= FULL_ENOUGH)
+            && entry.full_at_ms.is_some()
+            && !entry.cycle_complete;
+        if !already_full {
+            entry.full_at_ms = Some(now);
+            entry.full_percent = Some(recorded_full_percent(percent));
+            entry.last_runtime_ms = Some(0);
+            entry.consumed_percent = Some(0);
+            entry.cycle_complete = false;
+            return true;
+        }
     }
     let Some(full_at) = entry.full_at_ms else {
         return false;
@@ -955,29 +1060,41 @@ fn apply_charge_history(
 ) {
     let mut history = shared.charge_history.lock().unwrap();
     let mut changed = false;
+    let keys: Vec<(String, String)> = snapshot
+        .devices
+        .iter()
+        .map(|device| {
+            (
+                charge_history_key(device, &snapshot.devices),
+                device_state_key(device),
+            )
+        })
+        .collect();
 
-    for device in &mut snapshot.devices {
-        if !can_alert_for(device) {
-            continue;
+    for (device, (key, endpoint)) in snapshot.devices.iter_mut().zip(keys) {
+        adopt_endpoint_history(&mut history, &key, &endpoint);
+        let eligible = can_alert_for(device);
+        if eligible {
+            let entry = history.entry(key.clone()).or_default();
+            changed |= update_charge_history_entry(
+                entry,
+                device.charging,
+                device.full,
+                device.percent,
+                finished.contains(&key),
+                now,
+            );
         }
-        let key = device_state_key(device);
-        let entry = history.entry(key.clone()).or_default();
-
-        changed |= update_charge_history_entry(
-            entry,
-            device.charging,
-            device.full,
-            device.percent,
-            finished.contains(&key),
-            now,
-        );
-
-        device.full_charged_at_ms = entry.full_at_ms;
-        device.battery_runtime_ms = entry.last_runtime_ms;
-        device.previous_battery_runtime_ms = entry.previous_runtime_ms;
-        device.consumed_percent = entry.consumed_percent;
-        device.previous_consumed_percent = entry.previous_consumed_percent;
-        device.battery_runtime_complete = entry.cycle_complete;
+        if let Some(entry) = history.get(&key) {
+            // Keep the last recorded charge on screen when a poll misses, so
+            // the statistics do not vanish and reappear with the radio.
+            device.full_charged_at_ms = entry.full_at_ms;
+            device.battery_runtime_ms = entry.last_runtime_ms;
+            device.previous_battery_runtime_ms = entry.previous_runtime_ms;
+            device.consumed_percent = entry.consumed_percent;
+            device.previous_consumed_percent = entry.previous_consumed_percent;
+            device.battery_runtime_complete = entry.cycle_complete;
+        }
     }
 
     if changed {
@@ -990,9 +1107,25 @@ fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mut DeviceSna
     let mut watch = shared.charge_watch.lock().unwrap();
     let mut previous = shared.last_valid_percent.lock().unwrap();
     let mut finished: Vec<String> = Vec::new();
+    let keys: Vec<(String, String)> = snapshot
+        .devices
+        .iter()
+        .map(|device| {
+            (
+                charge_history_key(device, &snapshot.devices),
+                device_state_key(device),
+            )
+        })
+        .collect();
 
-    for device in &mut snapshot.devices {
-        let key = device_state_key(device);
+    for (device, (key, endpoint)) in snapshot.devices.iter_mut().zip(keys) {
+        {
+            let mut history = shared.charge_history.lock().unwrap();
+            adopt_endpoint_history(&mut history, &key, &endpoint);
+            if let Some(level) = history.get(&key).and_then(|entry| entry.last_percent) {
+                previous.entry(key.clone()).or_insert(level);
+            }
+        }
         let Some(percent) = device.percent.filter(|_| device.ok) else {
             continue;
         };
@@ -1098,7 +1231,7 @@ fn notify_full_charge(
 
     // Anything charging again, or run down since, may announce itself afresh.
     for device in &snapshot.devices {
-        let key = device_state_key(device);
+        let key = charge_history_key(device, &snapshot.devices);
         let draining = full_can_rearm(device.percent, device.charging, finished.contains(&key))
             && can_alert_for(device);
         // An unplug can instantly lower a voltage-based gauge below 95%.
@@ -1120,7 +1253,7 @@ fn notify_full_charge(
         let Some(device) = snapshot
             .devices
             .iter()
-            .find(|d| device_state_key(d) == key && can_alert_for(d))
+            .find(|d| charge_history_key(d, &snapshot.devices) == key && can_alert_for(d))
         else {
             continue;
         };
@@ -2122,6 +2255,52 @@ mod tests {
         assert!(can_alert_for(&mouse));
         mouse.unverified = true;
         assert!(!can_alert_for(&mouse));
+    }
+
+    #[test]
+    fn one_model_keeps_one_history_across_cable_and_dongle() {
+        let brand = devices::Brand::new("Razer");
+        let wireless = DeviceReading::ok(brand.clone(), "Viper V3", "2.4 GHz", 40, false)
+            .identified_as("receiver:dongle", "Razer", "Viper V3");
+        let wired = DeviceReading::ok(brand.clone(), "Viper V3", "USB", 100, true)
+            .identified_as("usb:cable", "Razer", "Viper V3");
+        assert_eq!(
+            charge_history_key(&wireless, &[wireless.clone()]),
+            charge_history_key(&wired, &[wired.clone()])
+        );
+        assert_ne!(
+            charge_history_key(&wireless, &[wireless.clone(), wired.clone()]),
+            charge_history_key(&wired, &[wireless.clone(), wired.clone()])
+        );
+        let mut kept = ChargeHistoryEntry {
+            full_at_ms: Some(5_000),
+            full_percent: Some(100),
+            last_percent: Some(100),
+            ..Default::default()
+        };
+        merge_history(
+            &mut kept,
+            ChargeHistoryEntry {
+                full_at_ms: Some(1_000),
+                last_percent: Some(40),
+                ..Default::default()
+            },
+        );
+        assert_eq!(kept.full_at_ms, Some(5_000));
+        assert_eq!(kept.last_percent, Some(100));
+    }
+
+    #[test]
+    fn a_second_full_report_does_not_move_the_recorded_time() {
+        let mut history = ChargeHistoryEntry::default();
+        assert!(update_charge_history_entry(
+            &mut history, false, true, Some(100), true, 1_000,
+        ));
+        assert!(!update_charge_history_entry(
+            &mut history, false, true, Some(100), true, 9_000,
+        ));
+        assert_eq!(history.full_at_ms, Some(1_000));
+        assert_eq!(history.consumed_percent, Some(0));
     }
 
     #[test]

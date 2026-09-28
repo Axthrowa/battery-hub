@@ -41,6 +41,12 @@ export function brandIsKnown(brand: string) {
   return brand.toLowerCase() in KNOWN;
 }
 
+/** A bundled file that is the real mark, not the shared placeholder. */
+export function brandHasMark(brand: string) {
+  const entry = KNOWN[brand.toLowerCase()];
+  return !!entry && !entry.src.endsWith("generic.svg");
+}
+
 const FALLBACK = { color: "#8b9bb4", src: "/brands/generic.svg" };
 
 function resolve(brand: string) {

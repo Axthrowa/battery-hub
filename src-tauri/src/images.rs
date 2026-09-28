@@ -229,7 +229,7 @@ fn download_image(client: &reqwest::blocking::Client, url: &str) -> Option<Strin
 
 fn client() -> Option<reqwest::blocking::Client> {
     reqwest::blocking::Client::builder()
-        .user_agent("BatteryHub/0.3.8 (desktop battery monitor; device image lookup)")
+        .user_agent("BatteryHub/0.3.9 (desktop battery monitor; device image lookup)")
         .timeout(std::time::Duration::from_secs(12))
         .build()
         .ok()
