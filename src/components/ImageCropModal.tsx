@@ -1,7 +1,7 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BACKDROP_BLUR, centredCrop, clampCrop, coverScale, fitZoom, renderCrop } from "../lib/images";
+import { BACKDROP_BLUR, centredCrop, clampCrop, coverScale, fittedCrop, fitZoom, keepsCardBackground, renderCrop } from "../lib/images";
 import type { Crop, ImageTarget } from "../lib/images";
 
 interface ImageCropModalProps {
@@ -44,7 +44,7 @@ export function ImageCropModal({ file, target, onDone }: ImageCropModalProps) {
     image.onload = () => {
       const measured = { width: image.naturalWidth, height: image.naturalHeight };
       setSize(measured);
-      setCrop(centredCrop(measured, target));
+      setCrop(keepsCardBackground(file) ? fittedCrop(measured, target) : centredCrop(measured, target));
     };
     image.src = objectUrl;
     return () => URL.revokeObjectURL(objectUrl);
@@ -102,7 +102,8 @@ export function ImageCropModal({ file, target, onDone }: ImageCropModalProps) {
   const scale = size && crop ? coverScale(size, target) * crop.zoom : 1;
   // Below this nothing new comes into view, only more empty room around it.
   const minZoom = size ? fitZoom(size, target) : 1;
-  const zoomedOut = (crop?.zoom ?? 1) < 1;
+  const transparent = keepsCardBackground(file);
+  const zoomedOut = !transparent && (crop?.zoom ?? 1) < 1;
 
   return (
     <div
@@ -116,8 +117,13 @@ export function ImageCropModal({ file, target, onDone }: ImageCropModalProps) {
         <h2 className="mb-3 text-base font-semibold text-neutral-100">{t("adjustImage")}</h2>
 
         <div
-          className="relative mx-auto touch-none overflow-hidden rounded-xl border border-white/15 bg-ink-950"
-          style={{ width: FRAME_WIDTH, height: frameHeight, cursor: drag.current ? "grabbing" : "grab" }}
+          className="relative mx-auto touch-none overflow-hidden rounded-xl border border-white/15"
+          style={{
+            width: FRAME_WIDTH,
+            height: frameHeight,
+            cursor: drag.current ? "grabbing" : "grab",
+            backgroundColor: transparent ? "var(--ui-surface)" : "var(--color-ink-950)",
+          }}
           onPointerDown={(event) => {
             if (!crop) return;
             drag.current = { x: event.clientX, y: event.clientY, crop };

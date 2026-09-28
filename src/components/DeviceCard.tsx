@@ -2,6 +2,7 @@
 import { useRef } from "react";
 import type { CSSProperties } from "react";
 import type { DeviceReading } from "../lib/bridge";
+import { keepsCardBackground } from "../lib/images";
 import { BrandLogo, brandAccent } from "./BrandLogo";
 import { levelColor } from "./BatteryRing";
 import { DeviceArtwork } from "./DeviceArtwork";
@@ -177,6 +178,25 @@ export function DeviceCard({
   const consumed = device.consumedPercent ?? null;
   const previousConsumed = device.previousConsumedPercent ?? null;
   const formatDuration = (ms: number) => durationLabel(ms, dayShortLabel, hourShortLabel, minuteShortLabel);
+  const cutout = keepsCardBackground(image);
+  const imageStyle: CSSProperties | null = !image
+    ? null
+    : cutout
+      ? {
+          backgroundImage: `url(${image})`,
+          backgroundRepeat: "no-repeat",
+          backgroundPosition: "center",
+          backgroundSize: "contain",
+        }
+      : {
+          backgroundImage:
+            "linear-gradient(180deg," +
+            " color-mix(in srgb, var(--color-ink-850) 28%, transparent)," +
+            " color-mix(in srgb, var(--color-ink-850) 72%, transparent))," +
+            `url(${image})`,
+          backgroundSize: "cover",
+          backgroundPosition: "center",
+        };
   const previousSummary = device.previousBatteryRuntimeMs
     ? `${previousRuntimeLabel} ${formatDuration(device.previousBatteryRuntimeMs)}${
         previousConsumed ? ` · ${previousConsumed}%` : ""
@@ -191,17 +211,7 @@ export function DeviceCard({
       style={{
         "--device-accent": accent,
         animationDelay: `${index * 55}ms`,
-        ...(image
-          ? {
-              backgroundImage:
-                "linear-gradient(180deg," +
-                " color-mix(in srgb, var(--color-ink-850) 28%, transparent)," +
-                " color-mix(in srgb, var(--color-ink-850) 72%, transparent))," +
-                `url(${image})`,
-              backgroundSize: "cover",
-              backgroundPosition: "center",
-            }
-          : null),
+        ...(imageStyle ?? {}),
       } as CSSProperties}
     >
       <div className="device-card-top">

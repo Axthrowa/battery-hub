@@ -120,6 +120,27 @@ export function centredCrop(
   };
 }
 
+/** The whole picture sits in the frame, so the card ground shows around it. */
+export function fittedCrop(
+  image: { width: number; height: number },
+  target: ImageTarget,
+): Crop {
+  const zoom = fitZoom(image, target);
+  const scale = coverScale(image, target) * zoom;
+  return {
+    zoom,
+    x: (target.width - image.width * scale) / 2,
+    y: (target.height - image.height * scale) / 2,
+  };
+}
+
+/** A PNG keeps its empty pixels, so the card surface can show through them. */
+export function keepsCardBackground(file: { type: string; name: string } | string | null | undefined): boolean {
+  if (!file) return false;
+  if (typeof file === "string") return file.startsWith("data:image/png");
+  return file.type === "image/png" || file.name.toLowerCase().endsWith(".png");
+}
+
 /**
  * Keep the picture where it can be seen.
  *
@@ -161,10 +182,15 @@ export async function renderCrop(
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("canvas unavailable");
 
-    const placed = clampCrop(crop ?? centredCrop(bitmap, target), bitmap, target);
+    const transparent = keepsCardBackground(file);
+    const placed = clampCrop(
+      crop ?? (transparent ? fittedCrop(bitmap, target) : centredCrop(bitmap, target)),
+      bitmap,
+      target,
+    );
     const scale = coverScale(bitmap, target) * placed.zoom;
 
-    if (placed.zoom < 1) {
+    if (!transparent && placed.zoom < 1) {
       // Zoomed out, the picture no longer reaches the edges. Rather than leave
       // bars, the gap is filled with the picture itself, blurred and slightly
       // over-sized so the blur has something to reach for at the border.
@@ -177,7 +203,7 @@ export async function renderCrop(
     }
 
     ctx.drawImage(bitmap, placed.x, placed.y, bitmap.width * scale, bitmap.height * scale);
-    return canvas.toDataURL("image/jpeg", QUALITY);
+    return transparent ? canvas.toDataURL("image/png") : canvas.toDataURL("image/jpeg", QUALITY);
   } finally {
     bitmap.close();
   }
@@ -188,7 +214,7 @@ export function pickImageFile(): Promise<File | null> {
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = "image/*";
+    input.accept = "image/png,.png,image/jpeg,.jpg,.jpeg,image/webp,.webp";
     input.style.display = "none";
     document.body.appendChild(input);
 
