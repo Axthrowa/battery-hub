@@ -325,16 +325,28 @@ pub fn read_all() -> Vec<DeviceReading> {
     });
 
     if out.is_empty() {
-        vec![DeviceReading::failed(
+        // The dongle stays enumerated while the headset is off. Name it as the
+        // headset it serves and carry its ids, or it shows up as a second card
+        // beside the one the headset left when it answered.
+        let (pid, product) = devices
+            .first()
+            .map(|(_, pid, p, _)| (*pid, p.as_str()))
+            .unwrap_or((0, "Razer Device"));
+        let headset = pid == RAZER_PID_DONGLE
+            || pid == RAZER_PID_WIRED
+            || product.to_ascii_lowercase().contains("blackshark");
+        let mut reading = DeviceReading::failed(
             Brand::razer(),
-            devices
-                .first()
-                .map(|(_, _, p, _)| p.as_str())
-                .unwrap_or("Razer Device"),
+            if headset { PRODUCT_NAME } else { product },
             "2.4 GHz",
             "Dongle found but device did not respond.",
             true,
-        )]
+        )
+        .measured_on(RAZER_VID, pid);
+        if headset {
+            reading = reading.of_kind(crate::devices::DeviceKind::Headset);
+        }
+        vec![reading]
     } else {
         out
     }

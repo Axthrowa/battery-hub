@@ -12,6 +12,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { useSettings } from "./context/SettingsContext";
 import type { BatteryReading, DeviceReading, DeviceSnapshot } from "./lib/bridge";
 import { ImageCropModal } from "./components/ImageCropModal";
+import { loadRemembered, saveRemembered, withRemembered } from "./lib/rememberedCards";
 import {
   BACKGROUND_TARGET,
   CARD_TARGET,
@@ -75,51 +76,6 @@ function RefreshIcon({ active }: { active: boolean }) {
       <path d="M20 4v7h-7" />
     </svg>
   );
-}
-
-const REMEMBERED_KEY = "bh.rememberedCards";
-
-/** Cards of devices that once gave a battery reading, kept across restarts
- * so a device that drops off the air stays on screen as "offline" with its
- * artwork instead of vanishing. */
-function loadRemembered(): Map<string, DeviceReading> {
-  try {
-    const raw = localStorage.getItem(REMEMBERED_KEY);
-    const list = raw ? (JSON.parse(raw) as DeviceReading[]) : [];
-    return new Map(list.map((device) => [deviceIdentity(device), device]));
-  } catch {
-    return new Map();
-  }
-}
-
-function saveRemembered(memory: Map<string, DeviceReading>) {
-  try {
-    localStorage.setItem(REMEMBERED_KEY, JSON.stringify([...memory.values()]));
-  } catch {
-    // Storage unavailable: cards are still remembered for this session.
-  }
-}
-
-/** Live cards first, then remembered ones that are no longer reported. */
-function withRemembered(live: DeviceReading[], memory: Map<string, DeviceReading>): DeviceReading[] {
-  let changed = false;
-  for (const device of live) {
-    if (!device.ok) continue;
-    const id = deviceIdentity(device);
-    const previous = memory.get(id);
-    // Some polls arrive without the Windows thumbnail; keep the last one.
-    const stored = { ...device, image: device.image ?? previous?.image ?? null };
-    if (!previous || previous.updatedAtMs !== stored.updatedAtMs) {
-      memory.set(id, stored);
-      changed = true;
-    }
-  }
-  if (changed) saveRemembered(memory);
-  const liveIds = new Set(live.map(deviceIdentity));
-  const gone = [...memory.entries()]
-    .filter(([id]) => !liveIds.has(id))
-    .map(([, device]) => ({ ...device, ok: false, present: false, charging: false, full: false }));
-  return [...live, ...gone];
 }
 
 function artworkKey(device: DeviceReading): string {
