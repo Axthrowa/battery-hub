@@ -692,14 +692,32 @@ fn watch_tray_card(_app: &AppHandle) {}
 
 fn show_tray_card(app: &AppHandle, position: PhysicalPosition<f64>) {
     TRAY_CARD_ARMED.store(false, Ordering::Release);
-    let scale = app
-        .monitor_from_point(position.x, position.y)
-        .ok()
-        .flatten()
-        .map(|monitor| monitor.scale_factor())
-        .unwrap_or(1.0);
-    let x = (position.x - (TRAY_CARD_WIDTH / 2.0 + 10.0) * scale).max(8.0) as i32;
-    let y = (position.y - (TRAY_CARD_HEIGHT + 16.0) * scale).max(8.0) as i32;
+    let monitor = app.monitor_from_point(position.x, position.y).ok().flatten();
+    let scale = monitor.as_ref().map(|monitor| monitor.scale_factor()).unwrap_or(1.0);
+    // Centred on the icon, but kept on the icon's own screen: an icon near the
+    // right edge put half the card past it.
+    let (left, top, right, bottom) = monitor
+        .as_ref()
+        .map(|monitor| {
+            let at = monitor.position();
+            let size = monitor.size();
+            (
+                at.x as f64,
+                at.y as f64,
+                at.x as f64 + size.width as f64,
+                at.y as f64 + size.height as f64,
+            )
+        })
+        .unwrap_or((f64::MIN, f64::MIN, f64::MAX, f64::MAX));
+    let margin = 8.0 * scale;
+    let width = (TRAY_CARD_WIDTH + 16.0) * scale;
+    let height = (TRAY_CARD_HEIGHT + 16.0) * scale;
+    let x = (position.x - width / 2.0)
+        .min(right - width - margin)
+        .max(left + margin) as i32;
+    let y = (position.y - height)
+        .min(bottom - height - margin)
+        .max(top + margin) as i32;
     let place = PhysicalPosition::new(x, y);
     if let Some(window) = app.get_webview_window(TRAY_CARD_LABEL) {
         let _ = window.set_position(place);
