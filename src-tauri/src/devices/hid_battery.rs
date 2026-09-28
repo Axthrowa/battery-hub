@@ -282,6 +282,16 @@ pub fn read_all() -> Vec<DeviceReading> {
             if is_system_battery(&mfr, &product) {
                 continue;
             }
+            // A receiver whose vendor has its own reader answers through that
+            // reader. The descriptor field on these reads a constant — 2 on a
+            // Compx dongle, 1 on a Logitech one — which put a second, nearly
+            // empty card beside the real device. The 258A cable interface of
+            // an Aula board is the same keyboard as its dongle.
+            if info.vendor_id() == 0x258A
+                || (hid::covered_by_a_reader(info.vendor_id()) && is_wireless_receiver(info))
+            {
+                continue;
+            }
             let path_key = info.path().to_string_lossy().into_owned();
             let cached = layout_cache()
                 .lock()
