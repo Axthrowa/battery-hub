@@ -777,8 +777,11 @@ fn apply_tray(app: &AppHandle, shared: &Shared) {
     }
 }
 
-fn main_window_alive(app: &AppHandle) -> bool {
-    app.get_webview_window("main").is_some()
+/// Whether any webview is around to hear a device update. The tray card
+/// outlives the main window, which is destroyed on close; gating on the main
+/// window alone left the card showing a sleeping device until the app opened.
+fn listener_alive(app: &AppHandle) -> bool {
+    app.get_webview_window("main").is_some() || app.get_webview_window(TRAY_CARD_LABEL).is_some()
 }
 
 /// Close & Recreate: focus existing webview, otherwise rebuild from tauri.conf.json.
@@ -1587,7 +1590,7 @@ fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
             *shared.last_snapshot.lock().unwrap() = Some(displayed.clone());
             *shared.last.lock().unwrap() = Some(displayed.primary.clone());
             apply_tray(&app, &shared);
-            if main_window_alive(&app) {
+            if listener_alive(&app) {
                 let _ = app.emit(EVENT_BATTERY, &displayed.primary);
                 let _ = app.emit(EVENT_DEVICES, &displayed);
             }
@@ -1626,7 +1629,7 @@ fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
         apply_tray(&app, &shared);
         notify_low_battery(&app, &shared, &snapshot);
 
-        if main_window_alive(&app) {
+        if listener_alive(&app) {
             let _ = app.emit(EVENT_BATTERY, &snapshot.primary);
             let _ = app.emit(EVENT_DEVICES, &snapshot);
         }
