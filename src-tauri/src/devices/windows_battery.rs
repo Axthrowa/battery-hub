@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 //! Windows SetupAPI — any Bluetooth / AEP device that exposes a battery property.
 
 use super::{Brand, DeviceReading};

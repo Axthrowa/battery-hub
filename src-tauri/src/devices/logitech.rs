@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 //! Logitech HID++ battery reader.
 //!
 //! PRO X2 SUPERSTRIKE (and similar) often expose a direct HID++ interface

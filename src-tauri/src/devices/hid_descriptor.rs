@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 //! Minimal HID report-descriptor parser — pure logic, no hidapi, unit tested.
 //!
 //! Windows exposes the raw descriptor through `HidDevice::get_report_descriptor`,

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 export interface ChargeSample {
   percent: number | null;
   consumedPercent?: number | null;

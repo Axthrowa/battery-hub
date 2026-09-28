@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BrandLogo } from "./BrandLogo";

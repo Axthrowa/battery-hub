@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 //! Curated, offline product identity. The catalogue is shared with the UI
 //! bundle, while matching happens here so every reader receives the same
 //! canonical brand, model, logo and illustration after source merging.

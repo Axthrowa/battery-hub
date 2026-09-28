@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 //! Brand identity — known vendors + automatic classification from product names.
 
 use serde::Serialize;

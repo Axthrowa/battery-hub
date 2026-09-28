@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -42,10 +43,19 @@ const INTERFACE_THEMES = [
   { id: "studio", labelKey: "uiStudio", hintKey: "uiStudioHint" },
   { id: "compact", labelKey: "uiCompact", hintKey: "uiCompactHint" },
   { id: "mosaic", labelKey: "uiMosaic", hintKey: "uiMosaicHint" },
+  { id: "signal", labelKey: "uiSignal", hintKey: "uiSignalHint" },
+  { id: "folio", labelKey: "uiFolio", hintKey: "uiFolioHint" },
 ] as const satisfies ReadonlyArray<{
   id: InterfaceTheme;
-  labelKey: "uiClassic" | "uiGlass" | "uiStudio" | "uiCompact" | "uiMosaic";
-  hintKey: "uiClassicHint" | "uiGlassHint" | "uiStudioHint" | "uiCompactHint" | "uiMosaicHint";
+  labelKey: "uiClassic" | "uiGlass" | "uiStudio" | "uiCompact" | "uiMosaic" | "uiSignal" | "uiFolio";
+  hintKey:
+    | "uiClassicHint"
+    | "uiGlassHint"
+    | "uiStudioHint"
+    | "uiCompactHint"
+    | "uiMosaicHint"
+    | "uiSignalHint"
+    | "uiFolioHint";
 }>;
 
 type SettingsTab = "appearance" | "general" | "notifications" | "images";

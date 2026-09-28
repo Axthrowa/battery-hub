@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 import { useRef } from "react";
 import type { CSSProperties } from "react";
 import type { DeviceReading } from "../lib/bridge";
@@ -194,8 +195,8 @@ export function DeviceCard({
           ? {
               backgroundImage:
                 "linear-gradient(180deg," +
-                " color-mix(in srgb, var(--color-ink-850) 82%, transparent)," +
-                " color-mix(in srgb, var(--color-ink-850) 92%, transparent))," +
+                " color-mix(in srgb, var(--color-ink-850) 28%, transparent)," +
+                " color-mix(in srgb, var(--color-ink-850) 72%, transparent))," +
                 `url(${image})`,
               backgroundSize: "cover",
               backgroundPosition: "center",

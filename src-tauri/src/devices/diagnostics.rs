@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 //! Hardware diagnostics — HID/BT dumps to a log file (no console window).
 //!
 //! Set env `BATTERY_HUB_DEBUG=1` to also AllocConsole for live terminal output.

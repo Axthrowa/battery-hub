@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isTauri, openAppStore } from "./bridge";
 import type { AppStoreFile } from "./bridge";

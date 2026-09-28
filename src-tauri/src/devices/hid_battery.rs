@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 //! Generic HID battery — vendor independent, driven by the report descriptor.
 //!
 //! Every HID interface is asked for its report descriptor; if it declares a

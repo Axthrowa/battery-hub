@@ -1,9 +1,11 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import packageInfo from "../package.json";
 import appIcon from "../src-tauri/icons/128x128.png";
 import { AddDeviceModal } from "./components/AddDeviceModal";
+import { brandIsKnown } from "./components/BrandLogo";
 import { ChargeStatsModal } from "./components/ChargeStatsModal";
 import { DeviceCard } from "./components/DeviceCard";
 import { SettingsModal } from "./components/SettingsModal";
@@ -23,10 +25,11 @@ import {
   clearImageLookup,
   imageAttemptId,
   imageLookupBusy,
+  imageMissed,
+  lookupBrandLogo,
   lookupDeviceImage,
   markImageLookup,
-  readImageAttempts,
-  rememberImageAttempt,
+  rememberImageMiss,
 } from "./lib/deviceImage";
 import { pickLogoFile, useLogos } from "./lib/logos";
 import {
@@ -80,7 +83,7 @@ function artworkKey(device: DeviceReading): string {
 export default function App() {
   const { t } = useTranslation();
   const { settings, ready } = useSettings();
-  const { logoFor, setLogo, clearLogo, moveLogo } = useLogos();
+  const { logosReady, logoFor, setLogo, setLogoIfAbsent, clearLogo, moveLogo } = useLogos();
   const {
     cardImagesReady,
     cardImageFor,
@@ -138,17 +141,17 @@ export default function App() {
         const model = (device.model || device.product).trim();
         const attempt = imageAttemptId(device.brandLabel, model);
         if (model.length < 3) continue;
-        if (cardImageFor(artworkKey(device))) {
-          if (!readImageAttempts().has(attempt)) rememberImageAttempt(attempt);
-          continue;
-        }
-        if (readImageAttempts().has(attempt) || imageLookupBusy(attempt)) continue;
+        if (cardImageFor(artworkKey(device))) continue;
+        if (imageMissed(attempt) || imageLookupBusy(attempt)) continue;
         markImageLookup(attempt);
         const uri = await lookupDeviceImage(device.brandLabel, model);
         clearImageLookup(attempt);
         if (uri === undefined) continue;
-        rememberImageAttempt(attempt);
-        if (cancelled || !uri) continue;
+        if (!uri) {
+          rememberImageMiss(attempt);
+          continue;
+        }
+        if (cancelled) continue;
         for (const item of visibleDevices(devicesRef.current)) {
           const itemModel = (item.model || item.product).trim();
           if (imageAttemptId(item.brandLabel, itemModel) !== attempt) continue;
@@ -160,6 +163,33 @@ export default function App() {
       cancelled = true;
     };
   }, [devices, cardImagesReady, cardImageFor, setCardImageIfAbsent]);
+
+  useEffect(() => {
+    if (!logosReady || !isTauri) return;
+    const list = visibleDevices(devices);
+    let cancelled = false;
+    void (async () => {
+      for (const device of list) {
+        if (cancelled) return;
+        const brand = device.brandLabel.trim();
+        if (brand.length < 2 || brandIsKnown(device.brand)) continue;
+        const attempt = imageAttemptId("logo", brand);
+        if (logoFor(brand) || imageMissed(attempt) || imageLookupBusy(attempt)) continue;
+        markImageLookup(attempt);
+        const uri = await lookupBrandLogo(brand);
+        clearImageLookup(attempt);
+        if (uri === undefined) continue;
+        if (!uri) {
+          rememberImageMiss(attempt);
+          continue;
+        }
+        if (!cancelled) await setLogoIfAbsent(brand, uri);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [devices, logosReady, logoFor, setLogoIfAbsent]);
 
   const finishRefresh = useCallback(() => {
     refreshPendingRef.current = null;
@@ -431,7 +461,9 @@ export default function App() {
             const legacyFallback = legacyArtwork && legacyArtwork !== artwork ? legacyArtwork : null;
             const stableLogo = logoFor(artwork);
             const stableCardImage = cardImageFor(artwork);
-            const logo = stableLogo ?? (legacyFallback ? logoFor(legacyFallback) : undefined);
+            const logo = stableLogo
+              ?? (legacyFallback ? logoFor(legacyFallback) : undefined)
+              ?? (!brandIsKnown(device.brand) ? logoFor(device.brandLabel) : undefined);
             const cardImage = stableCardImage ??
               (legacyFallback ? cardImageFor(legacyFallback) : undefined);
             return (

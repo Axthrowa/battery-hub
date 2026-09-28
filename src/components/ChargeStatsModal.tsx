@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 import { useTranslation } from "react-i18next";
 import type { DeviceReading } from "../lib/bridge";
 import { formatRuntime, remainingRuntimeMs } from "../lib/chargeStats";

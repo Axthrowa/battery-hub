@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 //! Explicit "add a device" scan.
 //!
 //! The automatic readers only report a battery they can identify for certain.
@@ -93,11 +94,18 @@ fn is_system_battery(manufacturer: &str, product: &str) -> bool {
 /// place would multiply the delay by the number of reports and turn a scan
 /// into a minute of waiting.
 pub fn scan() -> Vec<DeviceCandidate> {
+    scan_except(&HashSet::new())
+}
+
+/// `answered` is vendor/product pairs that already have a live battery reading.
+/// Those stay out of the byte probe. A known vendor that is connected but
+/// silent is probed, so it can be taught.
+pub fn scan_except(answered: &HashSet<(u16, u16)>) -> Vec<DeviceCandidate> {
     let taught: HashSet<String> = learned::all().into_iter().map(|d| d.id).collect();
 
-    let first = sweep();
+    let first = sweep(answered);
     thread::sleep(SAMPLE_GAP);
-    let second = sweep();
+    let second = sweep(answered);
 
     let mut candidates: Vec<DeviceCandidate> = Vec::new();
     for probe in first {
@@ -188,7 +196,7 @@ struct Probe {
 }
 
 /// One pass over every HID interface, reading every probe report once.
-fn sweep() -> Vec<Probe> {
+fn sweep(answered: &HashSet<(u16, u16)>) -> Vec<Probe> {
     hid::with_api(|api| {
         let mut out = Vec::new();
         for info in api.device_list() {
@@ -204,12 +212,14 @@ fn sweep() -> Vec<Probe> {
             // A declared battery field means an automatic reader already has
             // it — and so does a vendor the specialized readers speak for.
             let mut raw = [0u8; 4096];
-            let automatic = hid::covered_by_a_reader(info.vendor_id())
-                || dev
-                    .get_report_descriptor(&mut raw)
-                    .ok()
-                    .map(|read| hid_descriptor::parse(&raw[..read.min(4096)]).has_battery())
-                    .unwrap_or(false);
+            let standard_battery = dev
+                .get_report_descriptor(&mut raw)
+                .ok()
+                .map(|read| hid_descriptor::parse(&raw[..read.min(4096)]).has_battery())
+                .unwrap_or(false);
+            let already_read = answered.contains(&(info.vendor_id(), info.product_id()));
+            let automatic = standard_battery
+                || (hid::covered_by_a_reader(info.vendor_id()) && already_read);
 
             let id = format!("{:04X}:{:04X}", info.vendor_id(), info.product_id());
             let path = info.path().to_string_lossy().into_owned();

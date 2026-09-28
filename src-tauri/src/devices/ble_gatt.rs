@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 //! Windows WinRT Bluetooth LE — GATT Battery Service (0x180F) / Battery Level (0x2A19).
 
 use super::{Brand, DeviceReading};

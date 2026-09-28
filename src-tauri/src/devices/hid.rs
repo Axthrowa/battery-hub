@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 //! Shared hidapi context + editable VID/PID table.
 //!
 //! IDs below were filled from this machine's diagnostic scan (2026-08-25):

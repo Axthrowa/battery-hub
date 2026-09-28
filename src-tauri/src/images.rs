@@ -1,9 +1,8 @@
 //! One product picture per brand and model, fetched when the card has none.
 //!
-//! Wikimedia's page summary is tried first. If that page has no usable
-//! thumbnail, Openverse is asked for the same name. The bytes are checked
-//! before they are kept: a file that is not a JPEG, PNG, or WebP, or that is
-//! larger than a card picture needs to be, is dropped.
+//! Wikimedia Commons is searched first, then a Wikipedia article found by
+//! search, then Openverse. The bytes are checked before they are kept.
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 
@@ -65,15 +64,112 @@ fn data_uri(bytes: &[u8]) -> Option<String> {
     Some(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 
-fn title_matches(title: &str, query: &str) -> bool {
-    let title = title.to_ascii_lowercase();
-    query.split_whitespace().all(|word| {
-        word.chars().count() < 3 || title.contains(&word.to_ascii_lowercase())
-    })
+fn https_image(value: Option<&str>) -> Option<String> {
+    let url = value?;
+    if url.starts_with("https://") {
+        Some(url.to_string())
+    } else {
+        None
+    }
 }
 
-fn wiki_candidates(client: &reqwest::blocking::Client, query: &str) -> Vec<String> {
-    let title = query.split_whitespace().collect::<Vec<_>>().join("_");
+fn commons_candidates(client: &reqwest::blocking::Client, query: &str) -> Vec<String> {
+    let Ok(url) = reqwest::Url::parse_with_params(
+        "https://commons.wikimedia.org/w/api.php",
+        &[
+            ("action", "query"),
+            ("format", "json"),
+            ("generator", "search"),
+            ("gsrsearch", query),
+            ("gsrnamespace", "6"),
+            ("gsrlimit", "6"),
+            ("prop", "imageinfo"),
+            ("iiprop", "url|mime"),
+            ("iiurlwidth", "800"),
+        ],
+    ) else {
+        return Vec::new();
+    };
+    let Ok(response) = client.get(url).send() else {
+        return Vec::new();
+    };
+    if !response.status().is_success() {
+        return Vec::new();
+    }
+    let Ok(body) = response.json::<serde_json::Value>() else {
+        return Vec::new();
+    };
+    let Some(pages) = body
+        .pointer("/query/pages")
+        .and_then(|value| value.as_object())
+    else {
+        return Vec::new();
+    };
+    let mut urls = Vec::new();
+    for page in pages.values() {
+        let Some(info) = page
+            .get("imageinfo")
+            .and_then(|value| value.as_array())
+            .and_then(|items| items.first())
+        else {
+            continue;
+        };
+        let mime = info
+            .get("mime")
+            .and_then(|value| value.as_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !matches!(
+            mime.as_str(),
+            "image/jpeg" | "image/png" | "image/webp" | ""
+        ) {
+            continue;
+        }
+        if let Some(found) = https_image(info.get("thumburl").and_then(|value| value.as_str()))
+            .or_else(|| https_image(info.get("url").and_then(|value| value.as_str())))
+        {
+            urls.push(found);
+        }
+    }
+    urls
+}
+
+fn wikipedia_candidates(client: &reqwest::blocking::Client, query: &str) -> Vec<String> {
+    let Ok(url) = reqwest::Url::parse_with_params(
+        "https://en.wikipedia.org/w/api.php",
+        &[
+            ("action", "query"),
+            ("format", "json"),
+            ("list", "search"),
+            ("srsearch", query),
+            ("srlimit", "3"),
+        ],
+    ) else {
+        return Vec::new();
+    };
+    let Ok(response) = client.get(url).send() else {
+        return Vec::new();
+    };
+    if !response.status().is_success() {
+        return Vec::new();
+    }
+    let Ok(body) = response.json::<serde_json::Value>() else {
+        return Vec::new();
+    };
+    let Some(hits) = body.pointer("/query/search").and_then(|value| value.as_array()) else {
+        return Vec::new();
+    };
+    let mut urls = Vec::new();
+    for hit in hits {
+        let Some(title) = hit.get("title").and_then(|value| value.as_str()) else {
+            continue;
+        };
+        urls.extend(summary_thumbnail(client, title));
+    }
+    urls
+}
+
+fn summary_thumbnail(client: &reqwest::blocking::Client, title: &str) -> Vec<String> {
     let Ok(mut url) = reqwest::Url::parse("https://en.wikipedia.org/api/rest_v1/page/summary/x")
     else {
         return Vec::new();
@@ -84,7 +180,7 @@ fn wiki_candidates(client: &reqwest::blocking::Client, query: &str) -> Vec<Strin
             Err(()) => return Vec::new(),
         };
         segments.pop();
-        segments.push(&title);
+        segments.push(title);
     }
     let Ok(response) = client.get(url).send() else {
         return Vec::new();
@@ -95,15 +191,16 @@ fn wiki_candidates(client: &reqwest::blocking::Client, query: &str) -> Vec<Strin
     let Ok(body) = response.json::<serde_json::Value>() else {
         return Vec::new();
     };
-    let page_title = body.get("title").and_then(|value| value.as_str()).unwrap_or("");
-    if !title_matches(page_title, query) {
+    if body.get("type").and_then(|value| value.as_str()) == Some("disambiguation") {
         return Vec::new();
     }
-    body.get("thumbnail")
-        .and_then(|thumb| thumb.get("source"))
-        .and_then(|source| source.as_str())
-        .map(|source| vec![source.to_string()])
-        .unwrap_or_default()
+    https_image(
+        body.get("thumbnail")
+            .and_then(|thumb| thumb.get("source"))
+            .and_then(|source| source.as_str()),
+    )
+    .into_iter()
+    .collect()
 }
 
 fn openverse_candidates(client: &reqwest::blocking::Client, query: &str) -> Vec<String> {
@@ -170,24 +267,46 @@ fn download_image(client: &reqwest::blocking::Client, url: &str) -> Option<Strin
     data_uri(&bytes)
 }
 
-pub fn lookup(brand: &str, model: &str) -> Option<String> {
-    let query = searchable_query(brand, model)?;
-    let client = reqwest::blocking::Client::builder()
-        .user_agent("BatteryHub/0.3.5 (desktop battery monitor; device image lookup)")
+fn client() -> Option<reqwest::blocking::Client> {
+    reqwest::blocking::Client::builder()
+        .user_agent("BatteryHub/0.3.6 (desktop battery monitor; device image lookup)")
         .timeout(std::time::Duration::from_secs(12))
         .build()
-        .ok()?;
-    for url in wiki_candidates(&client, &query) {
-        if let Some(uri) = download_image(&client, &url) {
-            return Some(uri);
-        }
-    }
-    for url in openverse_candidates(&client, &query) {
-        if let Some(uri) = download_image(&client, &url) {
+        .ok()
+}
+
+fn first_image(client: &reqwest::blocking::Client, urls: Vec<String>) -> Option<String> {
+    for url in urls {
+        if let Some(uri) = download_image(client, &url) {
             return Some(uri);
         }
     }
     None
+}
+
+pub fn lookup(brand: &str, model: &str) -> Option<String> {
+    let query = searchable_query(brand, model)?;
+    let client = client()?;
+    if let Some(uri) = first_image(&client, commons_candidates(&client, &query)) {
+        return Some(uri);
+    }
+    if let Some(uri) = first_image(&client, wikipedia_candidates(&client, &query)) {
+        return Some(uri);
+    }
+    first_image(&client, openverse_candidates(&client, &query))
+}
+
+/// A mark for a brand that is not in the bundled logo set.
+pub fn lookup_logo(brand: &str) -> Option<String> {
+    let brand = brand.trim();
+    if brand.chars().count() < 2 {
+        return None;
+    }
+    let query = format!("{brand} logo");
+    let client = client()?;
+    let mut urls = commons_candidates(&client, &query);
+    urls.extend(wikipedia_candidates(&client, &query));
+    first_image(&client, urls)
 }
 
 #[cfg(test)]

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 //! Soundcore Select 4 Go — Windows Bluetooth presence + SPP/COM battery probe.
 //!
 //! Windows does not expose a DEVPROP battery for this classic-BT speaker.

@@ -11,10 +11,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use devices::discover::DeviceCandidate;
 use devices::learned::LearnedDevice;
 use devices::{BatteryReading, DeviceReading, DeviceSnapshot};
-use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
-    AppHandle, Emitter, Manager, RunEvent, State, WebviewWindowBuilder, Window, WindowEvent, Wry,
+    AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, State, WebviewUrl, WebviewWindowBuilder,
+    Window, WindowEvent,
 };
 use tauri_plugin_notification::{NotificationExt, PermissionState};
 use tauri_plugin_store::StoreExt;
@@ -134,6 +134,9 @@ struct ChargeHistoryEntry {
     consumed_percent: Option<u8>,
     previous_consumed_percent: Option<u8>,
     cycle_complete: bool,
+    /// Last level actually read. Kept while the dongle is out, so a return at
+    /// 100% can be told apart from a device that was already full.
+    last_percent: Option<u8>,
 }
 
 /// A failed read must not re-arm an already delivered warning. Only a valid
@@ -286,6 +289,15 @@ fn full_level_transition(previous: Option<u8>, current: u8) -> bool {
     current == 100 && previous.is_some_and(|old| old < 100)
 }
 
+/// Remember a live reading and say whether it is the moment the gauge first
+/// shows 100% after a lower one. Levels stay put while a device is absent, so
+/// unplugging the dongle to charge on a cable does not erase the comparison.
+fn note_level(seen: &mut HashMap<String, u8>, key: &str, percent: u8) -> bool {
+    let due = full_level_transition(seen.get(key).copied(), percent);
+    seen.insert(key.to_string(), percent);
+    due
+}
+
 fn full_charge_due(watch: &ChargeWatch, decision: Charge) -> bool {
     decision == Charge::Full && watch.climbed && !watch.stale
 }
@@ -328,14 +340,6 @@ fn allowed_app_store(file: &str, key: &str) -> bool {
     )
 }
 
-#[derive(Clone)]
-struct TrayLabels {
-    show: String,
-    settings: String,
-    quit: String,
-    empty: String,
-}
-
 struct Shared {
     poll_seconds: AtomicU64,
     scanning: AtomicBool,
@@ -346,7 +350,6 @@ struct Shared {
     last_snapshot: Mutex<Option<DeviceSnapshot>>,
     last_tooltip: Mutex<String>,
     last_tray_fingerprint: Mutex<String>,
-    tray_labels: Mutex<TrayLabels>,
     connected: AtomicBool,
     /// Receivers and paired endpoints still need retries even when no reader
     /// can currently report a percentage (for example, just after unplug).
@@ -390,12 +393,6 @@ impl Shared {
             last_snapshot: Mutex::new(None),
             last_tooltip: Mutex::new(String::new()),
             last_tray_fingerprint: Mutex::new(String::new()),
-            tray_labels: Mutex::new(TrayLabels {
-                show: "Göster".into(),
-                settings: "Ayarlar".into(),
-                quit: "Çıkış".into(),
-                empty: "Cihaz yok".into(),
-            }),
             connected: AtomicBool::new(false),
             radio_present: AtomicBool::new(false),
             charging: AtomicBool::new(false),
@@ -485,7 +482,7 @@ fn tray_fingerprint(snapshot: &DeviceSnapshot) -> String {
     snapshot
         .devices
         .iter()
-        .map(|d| format!("{}:{}:{:?}", d.product, d.ok, d.percent))
+        .map(|d| format!("{}:{}:{:?}:{}", d.product, d.ok, d.percent, d.charging))
         .collect::<Vec<_>>()
         .join(";")
 }
@@ -500,47 +497,42 @@ fn tray_menu_lines(snapshot: &DeviceSnapshot) -> Vec<(String, bool)> {
         .collect()
 }
 
-fn tray_menu(
-    app: &AppHandle,
-    labels: &TrayLabels,
-    lines: &[(String, bool)],
-) -> tauri::Result<Menu<Wry>> {
-    let mut devices = Vec::new();
-    if lines.is_empty() {
-        devices.push(MenuItem::with_id(
-            app,
-            "dev-empty",
-            &labels.empty,
-            false,
-            None::<&str>,
-        )?);
-    } else {
-        for (index, (text, enabled)) in lines.iter().enumerate() {
-            devices.push(MenuItem::with_id(
-                app,
-                format!("dev-{index}"),
-                text,
-                *enabled,
-                None::<&str>,
-            )?);
-        }
-    }
-    let show = MenuItem::with_id(app, "show", &labels.show, true, None::<&str>)?;
-    let settings = MenuItem::with_id(app, "settings", &labels.settings, true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", &labels.quit, true, None::<&str>)?;
-    let head = PredefinedMenuItem::separator(app)?;
-    let sep = PredefinedMenuItem::separator(app)?;
+const TRAY_CARD_LABEL: &str = "tray-card";
+static TRAY_CARD_ARMED: AtomicBool = AtomicBool::new(false);
 
-    let mut refs: Vec<&dyn IsMenuItem<Wry>> = Vec::new();
-    for item in &devices {
-        refs.push(item);
+fn hide_tray_card(app: &AppHandle) {
+    TRAY_CARD_ARMED.store(false, Ordering::Release);
+    if let Some(window) = app.get_webview_window(TRAY_CARD_LABEL) {
+        let _ = window.hide();
     }
-    refs.push(&head);
-    refs.push(&show);
-    refs.push(&settings);
-    refs.push(&sep);
-    refs.push(&quit);
-    Menu::with_items(app, &refs)
+}
+
+fn show_tray_card(app: &AppHandle, position: PhysicalPosition<f64>) {
+    TRAY_CARD_ARMED.store(false, Ordering::Release);
+    let x = (position.x as i32 - 160).max(8);
+    let y = (position.y as i32 - 300).max(8);
+    let place = PhysicalPosition::new(x, y);
+    if let Some(window) = app.get_webview_window(TRAY_CARD_LABEL) {
+        let _ = window.set_position(place);
+        let _ = window.show();
+        let _ = window.set_focus();
+        return;
+    }
+    let _ = WebviewWindowBuilder::new(
+        app,
+        TRAY_CARD_LABEL,
+        WebviewUrl::App("index.html#tray".into()),
+    )
+    .title("Battery Hub")
+    .inner_size(300.0, 280.0)
+    .position(x as f64, y as f64)
+    .decorations(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .visible(true)
+    .focused(true)
+    .build();
 }
 
 fn apply_tray(app: &AppHandle, shared: &Shared) {
@@ -561,17 +553,14 @@ fn apply_tray(app: &AppHandle, shared: &Shared) {
 
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let _ = tray.set_tooltip(Some(&tip));
-        if let Some(percent) = snapshot.as_ref().and_then(tray_battery::lowest_percent) {
+        if snapshot.as_ref().is_some_and(tray_battery::any_charging) {
+            let _ = tray.set_icon(Some(tray_battery::charging_icon()));
+        } else if let Some(percent) = snapshot.as_ref().and_then(tray_battery::lowest_percent) {
             let _ = tray.set_icon(Some(tray_battery::icon(percent)));
         } else if let Ok(icon) =
             tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))
         {
             let _ = tray.set_icon(Some(icon));
-        }
-        let labels = shared.tray_labels.lock().unwrap().clone();
-        let lines = snapshot.as_ref().map(tray_menu_lines).unwrap_or_default();
-        if let Ok(menu) = tray_menu(app, &labels, &lines) {
-            let _ = tray.set_menu(Some(menu));
         }
     }
 }
@@ -868,7 +857,16 @@ fn load_charge_history(app: &AppHandle, shared: &Shared) {
         return;
     };
     match serde_json::from_value::<HashMap<String, ChargeHistoryEntry>>(value) {
-        Ok(history) => *shared.charge_history.lock().unwrap() = history,
+        Ok(history) => {
+            let mut seen = shared.last_valid_percent.lock().unwrap();
+            for (key, entry) in &history {
+                if let Some(level) = entry.last_percent {
+                    seen.insert(key.clone(), level);
+                }
+            }
+            drop(seen);
+            *shared.charge_history.lock().unwrap() = history;
+        }
         Err(err) => eprintln!("charge history could not be read: {err}"),
     }
 }
@@ -908,6 +906,9 @@ fn update_charge_history_entry(
     finished: bool,
     now: u64,
 ) -> bool {
+    if let Some(level) = percent {
+        entry.last_percent = Some(level);
+    }
     if finished {
         entry.full_at_ms = Some(now);
         entry.full_percent = Some(recorded_full_percent(percent));
@@ -988,7 +989,6 @@ fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mut DeviceSna
     let now = now_ms();
     let mut watch = shared.charge_watch.lock().unwrap();
     let mut previous = shared.last_valid_percent.lock().unwrap();
-    let mut current = HashMap::new();
     let mut finished: Vec<String> = Vec::new();
 
     for device in &mut snapshot.devices {
@@ -997,13 +997,12 @@ fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mut DeviceSna
             continue;
         };
         let eligible = can_alert_for(device);
-        if eligible {
-            if full_level_transition(previous.get(&key).copied(), percent) {
-                // Some devices report no charging flag at all. A current,
-                // consecutive level transition is still evidence of finish.
-                finished.push(key.clone());
-            }
-            current.insert(key.clone(), percent);
+        if eligible && note_level(&mut previous, &key, percent) {
+            // Some devices report no charging flag at all. Reaching 100%
+            // after a lower reading is still a finish — including when the
+            // dongle was unplugged for the whole charge and only the full
+            // gauge comes back.
+            finished.push(key.clone());
         }
 
         if device.charging {
@@ -1056,7 +1055,6 @@ fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mut DeviceSna
         }
     }
     drop(watch);
-    *previous = current;
     drop(previous);
 
     apply_charge_history(app, shared, snapshot, &finished, now);
@@ -1427,8 +1425,22 @@ fn wait_for_next_poll(shared: &Shared, poll_started: Instant) {
 
 /// Deep scan for hardware whose battery byte the user can confirm by sight.
 #[tauri::command(async)]
-fn scan_devices() -> Vec<DeviceCandidate> {
-    devices::discover::scan()
+fn scan_devices(state: State<'_, Arc<Shared>>) -> Vec<DeviceCandidate> {
+    let answered = state
+        .last_snapshot
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|snapshot| {
+            snapshot
+                .devices
+                .iter()
+                .filter(|device| device.ok && device.vendor_id != 0)
+                .map(|device| (device.vendor_id, device.product_id))
+                .collect()
+        })
+        .unwrap_or_default();
+    devices::discover::scan_except(&answered)
 }
 
 #[tauri::command]
@@ -1546,13 +1558,8 @@ fn apply_localization(
     quit: String,
     empty: String,
 ) {
+    let _ = (show, settings, quit, empty);
     *state.locale.lock().unwrap() = locale;
-    *state.tray_labels.lock().unwrap() = TrayLabels {
-        show,
-        settings,
-        quit,
-        empty,
-    };
     *state.last_tooltip.lock().unwrap() = String::new();
     *state.last_tray_fingerprint.lock().unwrap() = String::new();
     apply_tray(&app, &state);
@@ -1563,6 +1570,31 @@ async fn lookup_device_image(brand: String, model: String) -> Result<Option<Stri
     tauri::async_runtime::spawn_blocking(move || images::lookup(&brand, &model))
         .await
         .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+async fn lookup_brand_logo(brand: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || images::lookup_logo(&brand))
+        .await
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn show_dashboard(app: AppHandle) {
+    hide_tray_card(&app);
+    show_main_window(&app);
+}
+
+#[tauri::command]
+fn open_dashboard_settings(app: AppHandle) {
+    hide_tray_card(&app);
+    show_main_window(&app);
+    let _ = app.emit(EVENT_OPEN_SETTINGS, ());
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    graceful_shutdown(&app, "user-quit");
 }
 
 #[tauri::command]
@@ -1630,9 +1662,28 @@ pub fn run() {
             app_store_set,
             apply_localization,
             lookup_device_image,
+            lookup_brand_logo,
+            show_dashboard,
+            open_dashboard_settings,
+            quit_app,
             close_to_tray
         ])
-        .on_window_event(|window, event| match event {
+        .on_window_event(|window, event| {
+            if window.label() == TRAY_CARD_LABEL {
+                match event {
+                    WindowEvent::Focused(true) => {
+                        TRAY_CARD_ARMED.store(true, Ordering::Release);
+                    }
+                    WindowEvent::Focused(false)
+                        if TRAY_CARD_ARMED.swap(false, Ordering::AcqRel) =>
+                    {
+                        let _ = window.hide();
+                    }
+                    _ => {}
+                }
+                return;
+            }
+            match event {
             // Let close proceed so WebView2 is destroyed. Process stays via prevent_exit.
             WindowEvent::CloseRequested { .. } => {
                 WINDOW_READY.store(false, Ordering::Release);
@@ -1650,6 +1701,7 @@ pub fn run() {
                 close_window_to_tray(window);
             }
             _ => {}
+            }
         })
         .setup(move |app| {
             if std::env::args().any(|arg| arg == ARG_REQUIRE_DONGLE)
@@ -1697,31 +1749,18 @@ pub fn run() {
             let state = app.state::<Arc<Shared>>().inner().clone();
             load_settings_from_store(app.handle(), &state);
             load_charge_history(app.handle(), &state);
-            if !state.locale.lock().unwrap().starts_with("tr") {
-                *state.tray_labels.lock().unwrap() = TrayLabels {
-                    show: "Show".into(),
-                    settings: "Settings".into(),
-                    quit: "Quit".into(),
-                    empty: "No devices".into(),
-                };
-            }
-            let labels = state.tray_labels.lock().unwrap().clone();
-            let menu = tray_menu(app.handle(), &labels, &[])?;
-
             let mut tray = TrayIconBuilder::with_id(TRAY_ID)
-                .menu(&menu)
                 .show_menu_on_left_click(false)
                 .tooltip("Battery Hub")
-                .on_menu_event(|app, event| match event.id().as_ref() {
-                    "show" => show_main_window(app),
-                    "settings" => {
-                        show_main_window(app);
-                        let _ = app.emit(EVENT_OPEN_SETTINGS, ());
-                    }
-                    "quit" => graceful_shutdown(app, "user-quit"),
-                    _ => {}
-                })
                 .on_tray_icon_event(|tray, event| match event {
+                    TrayIconEvent::Click {
+                        button: MouseButton::Right,
+                        button_state: MouseButtonState::Up,
+                        position,
+                        ..
+                    } => {
+                        show_tray_card(tray.app_handle(), position);
+                    }
                     TrayIconEvent::DoubleClick {
                         button: MouseButton::Left,
                         ..
@@ -1731,6 +1770,7 @@ pub fn run() {
                         button_state: MouseButtonState::Up,
                         ..
                     } => {
+                        hide_tray_card(tray.app_handle());
                         show_main_window(tray.app_handle());
                     }
                     _ => {}
@@ -2021,6 +2061,16 @@ mod tests {
         assert!(!claim_full_completion(&mut watch, decision));
         assert!(!full_level_transition(None, 100));
         assert!(!full_level_transition(Some(100), 100));
+    }
+
+    #[test]
+    fn a_full_gauge_after_the_dongle_was_unplugged_is_recorded() {
+        let mut seen = HashMap::new();
+        assert!(!note_level(&mut seen, "mouse", 41));
+        // The dongle is out: nothing removes the last level.
+        assert_eq!(seen.get("mouse"), Some(&41));
+        assert!(note_level(&mut seen, "mouse", 100));
+        assert!(!note_level(&mut seen, "mouse", 100));
     }
 
     #[test]

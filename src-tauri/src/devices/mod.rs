@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 //! Multi-brand battery hub — specialized readers + generic Windows/BLE/HID discovery.
 
 mod ajazz;

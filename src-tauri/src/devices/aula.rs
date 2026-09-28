@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 //! Aula / Compx keyboards — vendor battery frame.
 //!
 //! These keyboards publish no battery field anywhere: every collection they

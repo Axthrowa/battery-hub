@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 import {
   createContext,
   useCallback,
@@ -21,7 +22,14 @@ import {
 
 /** `system` follows the Windows light/dark setting. */
 export type Theme = "system" | "dark" | "light";
-export type InterfaceTheme = "classic" | "glass" | "studio" | "compact" | "mosaic";
+export type InterfaceTheme =
+  | "classic"
+  | "glass"
+  | "studio"
+  | "compact"
+  | "mosaic"
+  | "signal"
+  | "folio";
 
 export interface Settings {
   locale: Locale;
@@ -135,7 +143,9 @@ function sanitize(raw: unknown): Settings {
       value.interfaceTheme === "glass" ||
       value.interfaceTheme === "studio" ||
       value.interfaceTheme === "compact" ||
-      value.interfaceTheme === "mosaic"
+      value.interfaceTheme === "mosaic" ||
+      value.interfaceTheme === "signal" ||
+      value.interfaceTheme === "folio"
         ? value.interfaceTheme
         : DEFAULTS.interfaceTheme,
     deviceColumns: value.deviceColumns === 1 ? 1 : 2,

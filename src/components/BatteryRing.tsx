@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 interface BatteryRingProps {
   percent: number | null;
   charging: boolean;

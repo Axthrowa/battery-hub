@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 export const resources = {
   tr: {
     translation: {
@@ -99,6 +100,10 @@ export const resources = {
       uiCompactHint: "Yoğun cihaz listesi",
       uiMosaic: "Mozaik",
       uiMosaicHint: "Kare, hızlı okunan kartlar",
+      uiSignal: "Sinyal",
+      uiSignalHint: "Sık çizgili gösterge paneli",
+      uiFolio: "Folyo",
+      uiFolioHint: "Cihaz adının büyük durduğu sakin düzen",
       cardsPerRow: "Satır başına cihaz",
       cardsPerRowHint: "Cihaz panelinde satır başına kaç kart gösterilsin?",
       oneCardPerRow: "1 cihaz",
@@ -239,6 +244,10 @@ export const resources = {
       uiCompactHint: "Dense device list",
       uiMosaic: "Mosaic",
       uiMosaicHint: "Small, scannable square cards",
+      uiSignal: "Signal",
+      uiSignalHint: "Striped instrument panel",
+      uiFolio: "Folio",
+      uiFolioHint: "A quiet layout led by the device name",
       cardsPerRow: "Devices per row",
       cardsPerRowHint: "How many cards should each row in the device panel show?",
       oneCardPerRow: "1 device",

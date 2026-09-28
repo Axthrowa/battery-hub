@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { UnlistenFn } from "@tauri-apps/api/event";
@@ -191,6 +192,10 @@ export const addLearnedDevice = (device: LearnedDevice) =>
   safeInvoke<LearnedDevice[]>("add_learned_device", { device });
 export const removeLearnedDevice = (id: string) =>
   safeInvoke<LearnedDevice[]>("remove_learned_device", { id });
+
+export const showDashboard = () => safeInvoke<void>("show_dashboard");
+export const openDashboardSettings = () => safeInvoke<void>("open_dashboard_settings");
+export const quitApp = () => safeInvoke<void>("quit_app");
 
 export const applyLocalization = (
   locale: string,

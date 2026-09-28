@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 import { imageKey, useImageMap } from "./imageMap";
 import type { ImageMap } from "./imageMap";
 
@@ -74,11 +75,16 @@ export function pickLogoFile(): Promise<string | null> {
 }
 
 export function useLogos() {
-  const { map, imageFor, setImage, clearImage, moveImage } = useImageMap(STORE_FILE, STORE_KEY);
+  const { ready, map, imageFor, setImage, setImageIfAbsent, clearImage, moveImage } = useImageMap(
+    STORE_FILE,
+    STORE_KEY,
+  );
   return {
+    logosReady: ready,
     logos: map,
     logoFor: imageFor,
     setLogo: setImage,
+    setLogoIfAbsent: setImageIfAbsent,
     clearLogo: clearImage,
     moveLogo: moveImage,
   };

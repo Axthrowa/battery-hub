@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 //! SteelSeries wireless peripherals (mice, headsets, keyboards) — VID 0x1038.
 
 use super::hid;

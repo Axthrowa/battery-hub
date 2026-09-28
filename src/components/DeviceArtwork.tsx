@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 import { useEffect, useState } from "react";
 import type { DeviceKind } from "../lib/bridge";
 
@@ -87,7 +88,7 @@ function DeviceSilhouette({ kind }: { kind: DeviceKind }) {
 }
 
 /**
- * Catalog artwork, then a saved product picture. Windows' thumbnail is only
+ * A saved product picture, then catalog artwork. Windows' thumbnail is only
  * used when the device type itself is unknown — a headset with no battery
  * data should still look like a headset.
  */
@@ -96,7 +97,7 @@ export function DeviceArtwork({ kind, image, catalogImage, photo, accent, title 
 
   useEffect(() => setFailedSources([]), [catalogImage, image, photo]);
   const windowsThumb = kind === "device" ? image : null;
-  const sources = [catalogImage, photo, windowsThumb].filter((source): source is string => !!source);
+  const sources = [photo, catalogImage, windowsThumb].filter((source): source is string => !!source);
   const activeImage = sources.find((source) => !failedSources.includes(source));
 
   return (

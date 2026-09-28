@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 import type { DeviceReading, DeviceSnapshot } from "./bridge";
 
 /** Browser-only design fixture. Never used by the packaged Tauri app. */

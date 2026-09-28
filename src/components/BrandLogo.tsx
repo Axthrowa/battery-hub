@@ -1,4 +1,6 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 import type { DeviceBrand, DeviceKind } from "../lib/bridge";
+import brandLogos from "../../public/brand-logos.json";
 
 // A device with no artwork and a brand we have no logo for used to fall back
 // to one shared placeholder, so a keyboard, a mouse and a headset all looked
@@ -33,63 +35,11 @@ interface BrandLogoProps {
 
 // Artwork for a brand arrives with the app so a device that is recognised is
 // also dressed correctly the moment it is added — nothing to pick by hand.
-// Marks that are near-black in their brand colour are lifted to a light
-// neutral; on this panel the originals would be invisible.
-const KNOWN: Record<string, { color: string; src: string }> = {
-  razer: { color: "#44d62c", src: "/brands/razer.svg" },
-  logitech: { color: "#00b8fc", src: "/brands/logitech.svg" },
-  ajazz: { color: "#d81e06", src: "/brands/ajazz.png" },
-  aula: { color: "#38bdf8", src: "/brands/generic.svg" },
-  soundcore: { color: "#00c2a8", src: "/brands/soundcore.svg" },
-  anker: { color: "#00c2a8", src: "/brands/soundcore.svg" },
-  steelseries: { color: "#ff5200", src: "/brands/steelseries.svg" },
-  corsair: { color: "#e6e9ef", src: "/brands/corsair.svg" },
-  hyperx: { color: "#e21836", src: "/brands/hyperx.svg" },
-  asus: { color: "#e6e9ef", src: "/brands/asus.svg" },
-  sony: { color: "#ffffff", src: "/brands/sony.svg" },
-  playstation: { color: "#003791", src: "/brands/sony.svg" },
-  xbox: { color: "#107c10", src: "/brands/generic.svg" },
-  microsoft: { color: "#00a4ef", src: "/brands/generic.svg" },
-  nintendo: { color: "#e60012", src: "/brands/generic.svg" },
-  "8bitdo": { color: "#d32f2f", src: "/brands/generic.svg" },
-  gamesir: { color: "#ff3d00", src: "/brands/generic.svg" },
-  flydigi: { color: "#00e5ff", src: "/brands/generic.svg" },
-  samsung: { color: "#e6e9ef", src: "/brands/samsung.svg" },
-  apple: { color: "#e6e9ef", src: "/brands/apple.svg" },
-  xiaomi: { color: "#ff6900", src: "/brands/xiaomi.svg" },
-  huawei: { color: "#e6e9ef", src: "/brands/huawei.svg" },
-  jbl: { color: "#ff3300", src: "/brands/jbl.svg" },
-  bose: { color: "#e6e9ef", src: "/brands/bose.svg" },
-  hp: { color: "#0096d6", src: "/brands/hp.svg" },
-  dell: { color: "#007db8", src: "/brands/dell.svg" },
-  lenovo: { color: "#e2231a", src: "/brands/lenovo.svg" },
-  redragon: { color: "#e6e9ef", src: "/brands/redragon.svg" },
-  beats: { color: "#005571", src: "/brands/beats.svg" },
-  sennheiser: { color: "#e6e9ef", src: "/brands/sennheiser.svg" },
-  keychron: { color: "#38bdf8", src: "/brands/generic.svg" },
-  glorious: { color: "#eab308", src: "/brands/generic.svg" },
-  pulsar: { color: "#3b82f6", src: "/brands/generic.svg" },
-  varmilo: { color: "#ec4899", src: "/brands/generic.svg" },
-  bytech: { color: "#06b6d4", src: "/brands/generic.svg" },
-  attackshark: { color: "#ef4444", src: "/brands/generic.svg" },
-  vgn: { color: "#a855f7", src: "/brands/generic.svg" },
-  vxe: { color: "#a855f7", src: "/brands/generic.svg" },
-  lamzu: { color: "#06b6d4", src: "/brands/generic.svg" },
-  darmoshark: { color: "#f97316", src: "/brands/generic.svg" },
-  machenike: { color: "#6366f1", src: "/brands/generic.svg" },
-  fantech: { color: "#dc2626", src: "/brands/generic.svg" },
-  nuphy: { color: "#10b981", src: "/brands/generic.svg" },
-  epomaker: { color: "#f43f5e", src: "/brands/generic.svg" },
-  royalkludge: { color: "#e11d48", src: "/brands/generic.svg" },
-  akko: { color: "#ec4899", src: "/brands/generic.svg" },
-  monsgeek: { color: "#8b5cf6", src: "/brands/generic.svg" },
-  wooting: { color: "#f59e0b", src: "/brands/generic.svg" },
-  ducky: { color: "#3b82f6", src: "/brands/generic.svg" },
-  endgamegear: { color: "#0284c7", src: "/brands/generic.svg" },
-  finalmouse: { color: "#e2e8f0", src: "/brands/generic.svg" },
-  roccat: { color: "#00c0f3", src: "/brands/generic.svg" },
-  turtlebeach: { color: "#0284c7", src: "/brands/generic.svg" },
-};
+const KNOWN = brandLogos as Record<string, { color: string; src: string }>;
+
+export function brandIsKnown(brand: string) {
+  return brand.toLowerCase() in KNOWN;
+}
 
 const FALLBACK = { color: "#8b9bb4", src: "/brands/generic.svg" };
 

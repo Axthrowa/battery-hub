@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 //! User-taught devices.
 //!
 //! Hardware that exposes no standard battery field still tends to publish the

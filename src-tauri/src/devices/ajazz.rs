@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 //! Ajazz 2.4G 8K (VID=0x3151 PID=0x5007) battery via vendor status report.
 //!
 //! 1. Open collection usage_page=0xFFFF usage=0x02 (MI_02)

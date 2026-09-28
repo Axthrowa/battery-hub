@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 //! What a device is, when nobody has given it artwork.
 //!
 //! A receiver reports a generic product string and a brand the app may have no

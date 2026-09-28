@@ -3,6 +3,13 @@
 
 use crate::devices::DeviceSnapshot;
 
+pub fn any_charging(snapshot: &DeviceSnapshot) -> bool {
+    snapshot
+        .devices
+        .iter()
+        .any(|device| device.ok && device.charging && !device.full)
+}
+
 pub fn lowest_percent(snapshot: &DeviceSnapshot) -> Option<u8> {
     snapshot
         .online
@@ -124,17 +131,66 @@ fn paint_digits(rgba: &mut [u8], percent: u8, color: [u8; 4]) {
     }
 }
 
+fn paint_bolt(rgba: &mut [u8], color: [u8; 4]) {
+    let rows: [u8; 10] = [
+        0b00011100,
+        0b00111100,
+        0b01111110,
+        0b11111100,
+        0b00111100,
+        0b01111000,
+        0b11110000,
+        0b01100000,
+        0b01000000,
+        0b00000000,
+    ];
+    let scale = 2;
+    let start_x = 8;
+    let start_y = 7;
+    for (row, bits) in rows.iter().enumerate() {
+        for column in 0..8 {
+            if bits & (0b1000_0000 >> column) == 0 {
+                continue;
+            }
+            rect(
+                rgba,
+                start_x + column * scale,
+                start_y + row as isize * scale,
+                scale,
+                scale,
+                color,
+            );
+        }
+    }
+}
+
+fn battery_frame(rgba: &mut [u8], color: [u8; 4]) {
+    let edge = [214, 226, 236, 255];
+    let well = [16, 24, 34, 255];
+    rect(rgba, 1, 4, 26, 24, edge);
+    rect(rgba, 3, 6, 22, 20, well);
+    rect(rgba, 27, 12, 4, 8, edge);
+    rect(rgba, 28, 14, 2, 4, color);
+}
+
+pub fn charging_icon_rgba() -> Vec<u8> {
+    let color = [242, 206, 64, 255];
+    let mut rgba = vec![0; 32 * 32 * 4];
+    battery_frame(&mut rgba, color);
+    paint_bolt(&mut rgba, color);
+    rgba
+}
+
+pub fn charging_icon() -> tauri::image::Image<'static> {
+    tauri::image::Image::new_owned(charging_icon_rgba(), 32, 32)
+}
+
 pub fn icon_rgba(percent: u8) -> Vec<u8> {
     let percent = percent.min(100);
     let tone = tone(percent);
     let color = ink(tone);
     let mut rgba = vec![0; 32 * 32 * 4];
-    let edge = [214, 226, 236, 255];
-    let well = [16, 24, 34, 255];
-    rect(&mut rgba, 1, 4, 26, 24, edge);
-    rect(&mut rgba, 3, 6, 22, 20, well);
-    rect(&mut rgba, 27, 12, 4, 8, edge);
-    rect(&mut rgba, 28, 14, 2, 4, color);
+    battery_frame(&mut rgba, color);
     let meter = (18 * percent as isize / 100).max(if percent > 0 { 2 } else { 0 });
     rect(&mut rgba, 5, 22, meter, 3, color);
     paint_digits(&mut rgba, percent, color);
@@ -166,5 +222,11 @@ mod tests {
         assert_eq!(count(&low, ink(Tone::Full)), 0);
         assert_eq!(count(&full, ink(Tone::Low)), 0);
         assert_eq!(count(&near, ink(Tone::Low)), 0);
+    }
+
+    #[test]
+    fn charging_icon_uses_the_bolt_color() {
+        let icon = charging_icon_rgba();
+        assert!(count(&icon, [242, 206, 64, 255]) > 30);
     }
 }

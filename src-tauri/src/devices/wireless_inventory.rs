@@ -1,3 +1,4 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
 //! Connected wireless-device inventory.
 //!
 //! Battery readers deliberately return only measurements they trust.  That is
