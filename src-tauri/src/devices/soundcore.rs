@@ -751,11 +751,6 @@ pub fn read() -> DeviceReading {
 }
 
 #[cfg(not(windows))]
-pub fn present() -> bool {
-    false
-}
-
-#[cfg(not(windows))]
 pub fn diagnose_all() -> Vec<String> {
     vec!["  [BT] diagnose_all requires Windows".into()]
 }

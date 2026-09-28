@@ -239,19 +239,6 @@ pub fn read_all() -> Vec<DeviceReading> {
     }
 }
 
-#[allow(dead_code)]
-pub fn read() -> DeviceReading {
-    read_all().into_iter().find(|d| d.ok).unwrap_or_else(|| {
-        DeviceReading::failed(
-            Brand::ajazz(),
-            PRODUCT_FALLBACK,
-            "2.4 GHz",
-            "No response",
-            false,
-        )
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

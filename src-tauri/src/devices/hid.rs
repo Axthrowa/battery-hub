@@ -28,14 +28,6 @@ pub const LOGITECH_VID: u16 = 0x046D;
 // Some(pid) = only that PID (debug). This PC: receiver 0xC54D + mouse 0xC0A8.
 pub const LOGITECH_PID_OVERRIDE: Option<u16> = None;
 
-#[allow(dead_code)]
-pub const LOGITECH_PIDS: &[u16] = &[
-    // Receivers
-    0xC52B, 0xC532, 0xC539, 0xC53A, 0xC53D, 0xC53F, 0xC541, 0xC545, 0xC547, 0xC548, 0xC54D,
-    // Direct / wireless-presented mice (PRO X2 SUPERSTRIKE on this PC)
-    0xC0A8, 0xC077, 0xC08B, 0xC093, 0xC09D,
-];
-
 // ---------------------------------------------------------------------------
 // AJAZZ — 2.4 GHz OEM receivers (Usage Page 0xFF00 / 0xFFFF / Battery 0x85)
 // ---------------------------------------------------------------------------

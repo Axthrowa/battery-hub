@@ -192,7 +192,7 @@ mod tests {
     #[test]
     fn shared_aula_receiver_does_not_claim_f75() {
         let mut reading = DeviceReading::failed(
-            Brand::aula(),
+            Brand::new("aula"),
             "2.4G Wireless Receiver",
             "2.4 GHz",
             "battery unavailable",

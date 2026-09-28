@@ -85,14 +85,6 @@ impl Brand {
     pub fn ajazz() -> Self {
         Self::new("ajazz")
     }
-    #[allow(dead_code)]
-    pub fn aula() -> Self {
-        Self::new("aula")
-    }
-    #[allow(dead_code)]
-    pub fn steelseries() -> Self {
-        Self::new("steelseries")
-    }
     pub fn soundcore() -> Self {
         Self::new("soundcore")
     }

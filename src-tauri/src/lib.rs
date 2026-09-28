@@ -193,50 +193,67 @@ fn generic_product_name(name: &str) -> bool {
         || name.contains("dongle")
 }
 
-/// Model name shared by the cable and the dongle. Two live devices with that
-/// same name keep separate endpoint keys so a pair of identical mice does not
-/// collapse into one history.
-fn charge_history_key(device: &DeviceReading, snapshot: &[DeviceReading]) -> String {
+fn model_history_key(device: &DeviceReading) -> Option<String> {
     let raw = if device.model.trim().is_empty() {
         device.product.as_str()
     } else {
         device.model.as_str()
     };
-    if !generic_product_name(raw) {
-        let name: String = raw
-            .to_ascii_lowercase()
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
-            .collect();
-        if name.len() >= 2 {
-            let brand = device.brand_label.trim().to_ascii_lowercase();
-            let model_key = format!("model:{brand}:{name}");
-            let twins = snapshot
-                .iter()
-                .filter(|other| {
-                    let other_raw = if other.model.trim().is_empty() {
-                        other.product.as_str()
-                    } else {
-                        other.model.as_str()
-                    };
-                    if generic_product_name(other_raw) {
-                        return false;
-                    }
-                    let other_name: String = other_raw
-                        .to_ascii_lowercase()
-                        .chars()
-                        .filter(|c| c.is_ascii_alphanumeric())
-                        .collect();
-                    other.brand_label.trim().eq_ignore_ascii_case(device.brand_label.trim())
-                        && other_name == name
-                })
-                .count();
-            if twins <= 1 {
-                return model_key;
+    if generic_product_name(raw) {
+        return None;
+    }
+    let name: String = raw
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    if name.len() < 2 {
+        return None;
+    }
+    let brand = device.brand_label.trim().to_ascii_lowercase();
+    Some(format!("model:{brand}:{name}"))
+}
+
+/// Model name shared by the cable and the dongle. Two live devices with that
+/// same name keep separate endpoint keys so a pair of identical mice does not
+/// collapse into one history.
+fn charge_history_key(device: &DeviceReading, snapshot: &[DeviceReading]) -> String {
+    let Some(model_key) = model_history_key(device) else {
+        return device_state_key(device);
+    };
+    let twins = snapshot
+        .iter()
+        .filter(|other| other.ok && !other.receiver_only)
+        .filter(|other| model_history_key(other).as_deref() == Some(model_key.as_str()))
+        .count();
+    if twins <= 1 {
+        model_key
+    } else {
+        device_state_key(device)
+    }
+}
+
+/// Prefer this endpoint's own record. A brief second reading of the same model
+/// must not hide the charge already stored under the shared name.
+fn displayed_history<'a>(
+    history: &'a HashMap<String, ChargeHistoryEntry>,
+    key: &str,
+    model_key: Option<&str>,
+) -> Option<&'a ChargeHistoryEntry> {
+    let direct = history.get(key);
+    if direct.and_then(|entry| entry.full_at_ms).is_some() {
+        return direct;
+    }
+    if let Some(model_key) = model_key {
+        if model_key != key {
+            if let Some(shared) = history.get(model_key) {
+                if shared.full_at_ms.is_some() {
+                    return Some(shared);
+                }
             }
         }
     }
-    device_state_key(device)
+    direct
 }
 
 /// Fold a transport-specific record into the model record. A newer full-charge
@@ -331,6 +348,14 @@ fn judge_charge(watch: &mut ChargeWatch, percent: u8, now: u64) -> Charge {
         watch.peak = percent;
         watch.since_ms = now;
         watch.stale = true;
+    }
+
+    // A gauge that has reached 99 while the cable is connected has hit the
+    // ceiling these devices use. Waiting a quarter of an hour, or demanding a
+    // climb that already happened before we were looking, left the card at 99.
+    if percent >= 99 {
+        watch.stale = false;
+        return Charge::Full;
     }
 
     let waited = now.saturating_sub(watch.since_ms);
@@ -580,16 +605,6 @@ fn tray_fingerprint(snapshot: &DeviceSnapshot) -> String {
         .map(|d| format!("{}:{}:{:?}:{}", d.product, d.ok, d.percent, d.charging))
         .collect::<Vec<_>>()
         .join(";")
-}
-
-/// Devices that are reading a battery, or are connected even if the level is missing.
-fn tray_menu_lines(snapshot: &DeviceSnapshot) -> Vec<(String, bool)> {
-    snapshot
-        .devices
-        .iter()
-        .filter(|device| device.ok || device.present)
-        .map(|device| (device.tray_line(), device.ok))
-        .collect()
 }
 
 const TRAY_CARD_LABEL: &str = "tray-card";
@@ -1085,7 +1100,8 @@ fn apply_charge_history(
                 now,
             );
         }
-        if let Some(entry) = history.get(&key) {
+        if let Some(entry) = displayed_history(&history, &key, model_history_key(device).as_deref())
+        {
             // Keep the last recorded charge on screen when a poll misses, so
             // the statistics do not vanish and reappear with the radio.
             device.full_charged_at_ms = entry.full_at_ms;
@@ -1126,9 +1142,16 @@ fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mut DeviceSna
                 previous.entry(key.clone()).or_insert(level);
             }
         }
-        let Some(percent) = device.percent.filter(|_| device.ok) else {
+        let Some(raw) = device.percent.filter(|_| device.ok) else {
             continue;
         };
+        // The same ceiling: show 100 once the hardware stops at 99. A true
+        // step down only starts at 98, so the number does not fall back to 99
+        // the moment the cable flag drops.
+        let percent = if raw >= 99 { 100 } else { raw };
+        if percent != raw {
+            device.percent = Some(percent);
+        }
         let eligible = can_alert_for(device);
         if eligible && note_level(&mut previous, &key, percent) {
             // Some devices report no charging flag at all. Reaching 100%
@@ -1971,37 +1994,6 @@ mod tests {
     const MINUTE: u64 = 60 * 1000;
 
     #[test]
-    fn tray_menu_keeps_live_devices_and_drops_empty_slots() {
-        let online = DeviceReading::ok(devices::Brand::new("ajazz"), "Ajazz AJ159 Apex", "2.4 GHz", 70, false);
-        let missing = DeviceReading::failed(devices::Brand::new("generic"), "Gone", "2.4 GHz", "offline", false);
-        let present = DeviceReading::failed(
-            devices::Brand::new("generic"),
-            "Headset",
-            "Bluetooth",
-            "no battery",
-            true,
-        );
-        let snapshot = DeviceSnapshot {
-            online: vec![online.clone()],
-            devices: vec![online, missing, present],
-            updated_at_ms: 0,
-            primary: BatteryReading::from(&DeviceReading::ok(
-                devices::Brand::new("ajazz"),
-                "Ajazz AJ159 Apex",
-                "2.4 GHz",
-                70,
-                false,
-            )),
-        };
-        let lines = tray_menu_lines(&snapshot);
-        assert_eq!(lines.len(), 2);
-        assert!(lines[0].0.contains("AJ159"));
-        assert!(lines[0].1);
-        assert!(lines[1].0.contains("Headset"));
-        assert!(!lines[1].1);
-    }
-
-    #[test]
     fn open_dashboard_polls_for_cable_handoffs_without_changing_tray_cadence() {
         assert_eq!(effective_poll_seconds(60, true, false, true, true), 5);
         assert_eq!(effective_poll_seconds(60, false, false, true, true), 10);
@@ -2114,18 +2106,29 @@ mod tests {
         );
     }
 
-    /// A gauge that tops out below 100 is why `FULL_ENOUGH` exists: once it has
-    /// been seen to climb, that stall is a finished charge.
+    /// A gauge that tops out below 99 still needs the stall. 99 itself is the
+    /// ceiling and is full as soon as it is reported.
     #[test]
     fn a_stall_near_full_after_a_real_climb_is_a_finished_charge() {
         let start = 10 * MINUTE;
-        let mut watch = watch_at(97, start);
+        let mut watch = watch_at(96, start);
         assert_eq!(
-            judge_charge(&mut watch, 99, start + MINUTE),
+            judge_charge(&mut watch, 97, start + MINUTE),
             Charge::Filling
         );
         let settled = start + MINUTE + FULL_STALL_MS;
-        assert_eq!(judge_charge(&mut watch, 99, settled), Charge::Full);
+        assert_eq!(judge_charge(&mut watch, 97, settled), Charge::Full);
+    }
+
+    /// The BlackShark case: it sits on 99% for the whole end of the charge and
+    /// the old stall never promoted the number, so the card could not say 100.
+    #[test]
+    fn ninety_nine_on_the_cable_is_already_full() {
+        let start = 10 * MINUTE;
+        let mut watch = watch_at(90, start);
+        assert_eq!(judge_charge(&mut watch, 99, start + MINUTE), Charge::Full);
+        assert!(watch.climbed);
+        assert!(claim_full_completion(&mut watch, Charge::Full));
     }
 
     /// The phantom the log shows: 95% sat there claiming the cable, never

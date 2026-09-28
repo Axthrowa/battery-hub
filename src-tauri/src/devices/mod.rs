@@ -446,6 +446,21 @@ fn enrich_identity(target: &mut DeviceReading, source: &DeviceReading) {
     }
 }
 
+/// A fresh reading is built without charge history. Keep the last record on
+/// the card until the completed poll writes the new one, or the statistics
+/// vanish for every reader that answers early.
+fn carry_charge_record(target: &mut DeviceReading, source: &DeviceReading) {
+    if target.full_charged_at_ms.is_some() || source.full_charged_at_ms.is_none() {
+        return;
+    }
+    target.full_charged_at_ms = source.full_charged_at_ms;
+    target.battery_runtime_ms = source.battery_runtime_ms;
+    target.previous_battery_runtime_ms = source.previous_battery_runtime_ms;
+    target.consumed_percent = source.consumed_percent;
+    target.previous_consumed_percent = source.previous_consumed_percent;
+    target.battery_runtime_complete = source.battery_runtime_complete;
+}
+
 /// Backward-compatible single-device shape (primary = first online).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -749,6 +764,7 @@ pub fn overlay_previous(
                 *fresh = retained;
             } else {
                 enrich_identity(fresh, old);
+                carry_charge_record(fresh, old);
             }
         } else {
             readings.push(old.clone());
@@ -1178,6 +1194,28 @@ mod tests {
         )]);
         let displayed = overlay_previous(partial, Some(&previous));
         assert_eq!(displayed.devices[0].percent, Some(79));
+    }
+
+    #[test]
+    fn an_interim_reading_keeps_the_charge_record_already_on_the_card() {
+        let mut previous_device =
+            DeviceReading::ok(Brand::razer(), "Razer Headset", "2.4 GHz", 100, false);
+        previous_device.full_charged_at_ms = Some(5_000);
+        previous_device.battery_runtime_ms = Some(60_000);
+        previous_device.consumed_percent = Some(0);
+        let previous = snapshot_from_readings(vec![previous_device]);
+        let partial = snapshot_from_readings(vec![DeviceReading::ok(
+            Brand::razer(),
+            "Razer Headset",
+            "2.4 GHz",
+            100,
+            false,
+        )]);
+        let displayed = overlay_previous(partial, Some(&previous));
+        assert_eq!(displayed.devices[0].percent, Some(100));
+        assert_eq!(displayed.devices[0].full_charged_at_ms, Some(5_000));
+        assert_eq!(displayed.devices[0].battery_runtime_ms, Some(60_000));
+        assert_eq!(displayed.devices[0].consumed_percent, Some(0));
     }
 
     #[test]

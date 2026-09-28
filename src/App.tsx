@@ -99,6 +99,34 @@ function artworkKey(device: DeviceReading): string {
   return deviceIdentity(device);
 }
 
+type ChargeMemory = Pick<
+  DeviceReading,
+  | "fullChargedAtMs"
+  | "batteryRuntimeMs"
+  | "previousBatteryRuntimeMs"
+  | "consumedPercent"
+  | "previousConsumedPercent"
+  | "batteryRuntimeComplete"
+>;
+
+/** A poll that has not attached history yet must not blank the numbers already shown. */
+function rememberCharge(device: DeviceReading, memory: Map<string, ChargeMemory>): DeviceReading {
+  const id = deviceIdentity(device);
+  if (device.fullChargedAtMs != null) {
+    memory.set(id, {
+      fullChargedAtMs: device.fullChargedAtMs,
+      batteryRuntimeMs: device.batteryRuntimeMs,
+      previousBatteryRuntimeMs: device.previousBatteryRuntimeMs,
+      consumedPercent: device.consumedPercent,
+      previousConsumedPercent: device.previousConsumedPercent,
+      batteryRuntimeComplete: device.batteryRuntimeComplete,
+    });
+    return device;
+  }
+  const saved = memory.get(id);
+  return saved ? { ...device, ...saved } : device;
+}
+
 export default function App() {
   const { t } = useTranslation();
   const { settings, ready } = useSettings();
@@ -136,6 +164,7 @@ export default function App() {
   const latestReadingAtRef = useRef(0);
   const latestDevicesAtRef = useRef(0);
   const devicesFrame = useRef<HTMLElement>(null);
+  const chargeMemory = useRef(new Map<string, ChargeMemory>());
 
   useEffect(() => {
     if (!import.meta.env.DEV || isTauri) return;
@@ -218,7 +247,7 @@ export default function App() {
   useEffect(() => {
     if (!statsId) return;
     const live = visibleDevices(devices).find((device) => deviceIdentity(device) === statsId);
-    if (live) setStatsHold(live);
+    if (live) setStatsHold(rememberCharge(live, chargeMemory.current));
   }, [devices, statsId]);
 
   const finishRefresh = useCallback(() => {
@@ -485,7 +514,8 @@ export default function App() {
         </div>
 
         <div className="device-grid" data-columns={settings.deviceColumns}>
-          {cards.map((device, index) => {
+          {cards.map((raw, index) => {
+            const device = rememberCharge(raw, chargeMemory.current);
             const artwork = deviceIdentity(device);
             const legacyId = device.deviceId.trim();
             const legacyProduct = device.product.trim();
@@ -631,8 +661,10 @@ export default function App() {
       <ChargeStatsModal
         device={
           statsId
-            ? visibleDevices(devices).find((device) => deviceIdentity(device) === statsId) ??
-              statsHold
+            ? (() => {
+                const live = visibleDevices(devices).find((device) => deviceIdentity(device) === statsId);
+                return live ? rememberCharge(live, chargeMemory.current) : statsHold;
+              })()
             : null
         }
         locale={settings.locale}
