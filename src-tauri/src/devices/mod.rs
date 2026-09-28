@@ -24,6 +24,7 @@ pub use brand::Brand;
 pub use kind::DeviceKind;
 
 use serde::Serialize;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -446,6 +447,116 @@ fn enrich_identity(target: &mut DeviceReading, source: &DeviceReading) {
     }
 }
 
+/// Asleep, a receiver still enumerates but only knows its own name: the Aula
+/// dongle answers as plain "Aula", the Logitech one as "USB Receiver". The
+/// card's picture and the charge record are both keyed by the model, so that
+/// name must not replace the one the device gave while it was awake.
+fn sleeping_name(reading: &DeviceReading) -> bool {
+    generic_model(&reading.model)
+        || reading.model.trim().eq_ignore_ascii_case(reading.brand_label.trim())
+}
+
+/// What is written to disk of an awake identity: enough to name the card and
+/// find its picture after a restart that happens while the device sleeps,
+/// which is the usual state of things when the app starts with Windows.
+#[derive(Clone, PartialEq, Serialize, serde::Deserialize)]
+struct KnownName {
+    vendor_id: u16,
+    model: String,
+    product: String,
+    manufacturer: String,
+    kind: DeviceKind,
+}
+
+struct KnownNames {
+    saved: HashMap<String, KnownName>,
+    /// This run's awake readings, for the artwork that is not worth a file.
+    seen: HashMap<String, DeviceReading>,
+}
+
+const KNOWN_NAMES_FILE: &str = "known-names.json";
+
+fn known_names_path() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("APPDATA"))
+        .map(std::path::PathBuf::from)?;
+    let dir = base.join("Battery Hub");
+    let _ = std::fs::create_dir_all(&dir);
+    Some(dir.join(KNOWN_NAMES_FILE))
+}
+
+fn load_known_names() -> HashMap<String, KnownName> {
+    known_names_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+static KNOWN_NAMES: Mutex<Option<KnownNames>> = Mutex::new(None);
+
+/// Keep each receiver's last awake identity and hand it back while it sleeps.
+pub fn keep_known_names(snapshot: &mut DeviceSnapshot) {
+    let mut guard = KNOWN_NAMES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let known = guard.get_or_insert_with(|| KnownNames {
+        saved: load_known_names(),
+        seen: HashMap::new(),
+    });
+    let mut changed = false;
+    for reading in &mut snapshot.devices {
+        let id = reading.device_id.trim().to_string();
+        if id.is_empty() {
+            continue;
+        }
+        if !sleeping_name(reading) {
+            if reading.ok {
+                let name = KnownName {
+                    vendor_id: reading.vendor_id,
+                    model: reading.model.clone(),
+                    product: reading.product.clone(),
+                    manufacturer: reading.manufacturer.clone(),
+                    kind: reading.kind,
+                };
+                if known.saved.get(&id) != Some(&name) {
+                    known.saved.insert(id.clone(), name);
+                    changed = true;
+                }
+                known.seen.insert(id, reading.clone());
+            }
+            continue;
+        }
+        let Some(awake) = known.saved.get(&id) else {
+            continue;
+        };
+        if awake.vendor_id != reading.vendor_id {
+            continue;
+        }
+        reading.model = awake.model.clone();
+        reading.product = awake.product.clone();
+        if reading.kind == DeviceKind::Device || awake.kind != DeviceKind::Device {
+            reading.kind = awake.kind;
+        }
+        if reading.manufacturer.trim().is_empty() {
+            reading.manufacturer = awake.manufacturer.clone();
+        }
+        if let Some(seen) = known.seen.get(&id) {
+            if reading.image.is_none() {
+                reading.image = seen.image.clone();
+            }
+            if reading.catalog_id.is_none() {
+                reading.catalog_id = seen.catalog_id.clone();
+                reading.identity_confidence = seen.identity_confidence.clone();
+                reading.catalog_logo = seen.catalog_logo.clone();
+                reading.catalog_image = seen.catalog_image.clone();
+            }
+        }
+    }
+    if changed {
+        if let (Some(path), Ok(json)) = (known_names_path(), serde_json::to_string_pretty(&known.saved)) {
+            let _ = std::fs::write(path, json);
+        }
+    }
+}
+
 /// A fresh reading is built without charge history. Keep the last record on
 /// the card until the completed poll writes the new one, or the statistics
 /// vanish for every reader that answers early.
@@ -696,8 +807,27 @@ fn merge_batches(batches: &[Option<Vec<DeviceReading>>]) -> Vec<DeviceReading> {
     merged
 }
 
+/// A mouse charging on its cable enumerates under its own wired PID and
+/// answers there, while its dongle is still listed by the USB inventory as an
+/// empty "USB Receiver". That placeholder says nothing the live card does not.
+fn drop_answered_receiver_placeholders(readings: &mut Vec<DeviceReading>) {
+    let answered: Vec<u16> = readings
+        .iter()
+        .filter(|d| d.ok && d.vendor_id != 0)
+        .map(|d| d.vendor_id)
+        .collect();
+    readings.retain(|d| {
+        let placeholder = !d.ok && {
+            let name = d.product.to_ascii_lowercase();
+            name.contains("receiver") || name.contains("dongle")
+        };
+        !(placeholder && answered.contains(&d.vendor_id))
+    });
+}
+
 fn snapshot_from_readings(mut merged: Vec<DeviceReading>) -> DeviceSnapshot {
     drop_superseded_taught(&mut merged);
+    drop_answered_receiver_placeholders(&mut merged);
 
     for reading in &mut merged {
         catalog::enrich(reading);
@@ -748,6 +878,26 @@ fn snapshot_from_readings(mut merged: Vec<DeviceReading>) -> DeviceSnapshot {
 /// A failed interim probe must not erase a previously measured percentage;
 /// the final snapshot is published separately and may remove disconnected
 /// devices once all readers have answered.
+/// A headset or mouse put on its cable while the dongle stays in re-enumerates
+/// under the wired PID of the same vendor. The card left from the dongle poll
+/// is the same device, not a second one to keep on screen.
+fn moved_to_another_link(fresh: &DeviceReading, old: &DeviceReading) -> bool {
+    if !fresh.ok
+        || fresh.vendor_id == 0
+        || fresh.vendor_id != old.vendor_id
+        || fresh.product_id == old.product_id
+    {
+        return false;
+    }
+    if fresh.kind != DeviceKind::Device && old.kind != DeviceKind::Device && fresh.kind != old.kind {
+        return false;
+    }
+    let old_names = comparable_names(old);
+    comparable_names(fresh)
+        .iter()
+        .any(|name| old_names.contains(name))
+}
+
 pub fn overlay_previous(
     partial: DeviceSnapshot,
     previous: Option<&DeviceSnapshot>,
@@ -757,6 +907,11 @@ pub fn overlay_previous(
     };
     let mut readings = partial.devices;
     for old in &previous.devices {
+        if let Some(fresh) = readings.iter_mut().find(|fresh| moved_to_another_link(fresh, old)) {
+            enrich_identity(fresh, old);
+            carry_charge_record(fresh, old);
+            continue;
+        }
         if let Some(fresh) = readings.iter_mut().find(|fresh| same_device(fresh, old)) {
             if !fresh.ok && old.ok {
                 let mut retained = old.clone();
@@ -1216,6 +1371,28 @@ mod tests {
         assert_eq!(displayed.devices[0].full_charged_at_ms, Some(5_000));
         assert_eq!(displayed.devices[0].battery_runtime_ms, Some(60_000));
         assert_eq!(displayed.devices[0].consumed_percent, Some(0));
+    }
+
+    #[test]
+    fn a_headset_moving_from_dongle_to_cable_stays_one_interim_card() {
+        let headset = |pid: u16, charging: bool| {
+            DeviceReading::ok(
+                Brand::new("razer"),
+                "Razer BlackShark V2 HyperSpeed",
+                "2.4 GHz",
+                100,
+                charging,
+            )
+            .ranked(RANK_VENDOR)
+            .measured_on(0x1532, pid)
+            .of_kind(DeviceKind::Headset)
+        };
+        let previous = snapshot_from_readings(vec![headset(0x0565, false)]);
+        let partial = snapshot_from_readings(vec![headset(0x056E, true)]);
+        let shown = overlay_previous(partial, Some(&previous));
+        assert_eq!(shown.devices.len(), 1);
+        assert_eq!(shown.devices[0].product_id, 0x056E);
+        assert!(shown.devices[0].charging);
     }
 
     #[test]
