@@ -62,6 +62,9 @@ interface DeviceCardProps {
   chargingLabel: string;
   fullLabel: string;
   offlineLabel: string;
+  /** Offered on a card kept from an earlier connection. */
+  onForget?: () => void;
+  forgetLabel?: string;
   detectedLabel: string;
   identifiedByHardwareLabel: string;
   identifiedByNameLabel: string;
@@ -95,6 +98,8 @@ export function DeviceCard({
   chargingLabel,
   fullLabel,
   offlineLabel,
+  onForget,
+  forgetLabel,
   detectedLabel,
   identifiedByHardwareLabel,
   identifiedByNameLabel,
@@ -181,7 +186,7 @@ export function DeviceCard({
     <article
       ref={frame}
       className={`device-card card-enter group${image ? " has-image" : ""}${cutout ? " has-cutout" : ""}`}
-      data-state={!online ? "detected" : device.full ? "full" : device.charging ? "charging" : percent !== null && percent <= 20 ? "low" : "normal"}
+      data-state={!online ? (device.present ? "detected" : "offline") : device.full ? "full" : device.charging ? "charging" : percent !== null && percent <= 20 ? "low" : "normal"}
       style={{
         "--device-accent": accent,
         animationDelay: `${index * 55}ms`,
@@ -259,7 +264,7 @@ export function DeviceCard({
           </span>
         ) : online && percent !== null && percent <= 20 ? (
           <span className="device-state-pill is-low">{lowBatteryLabel}</span>
-        ) : <span className="device-state-pill is-neutral">{online && percent !== null ? healthyLabel : detectedLabel}</span>}
+        ) : <span className="device-state-pill is-neutral">{online && percent !== null ? healthyLabel : device.present ? detectedLabel : offlineLabel}</span>}
       </div>
 
       <div className="device-meta">
@@ -296,6 +301,19 @@ export function DeviceCard({
               </button>
             ) : null}
           </span>
+        ) : null}
+        {onForget ? (
+          <button
+            type="button"
+            onClick={onForget}
+            title={forgetLabel}
+            aria-label={forgetLabel}
+            className="device-image-button"
+          >
+            <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+              <path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v5M14 11v5" />
+            </svg>
+          </button>
         ) : null}
       </div>
     </article>

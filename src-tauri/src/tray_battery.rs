@@ -1,5 +1,9 @@
-//! Small, live battery icon for the Windows taskbar and notification area.
+﻿//! Small, live battery icon for the Windows taskbar and notification area.
 // Copyright (c) 2026 AxthrowA. All rights reserved.
+//
+// Layout (32x32): a dark rounded tile so the number reads on any taskbar,
+// large digits across the top two thirds, and a level bar along the bottom.
+// While charging, the bar shortens and a bolt sits at its right end.
 
 use crate::devices::DeviceSnapshot;
 
@@ -43,12 +47,25 @@ fn tone(percent: u8) -> Tone {
 
 fn ink(tone: Tone) -> [u8; 4] {
     match tone {
-        Tone::Low => [235, 74, 88, 255],
-        Tone::NearLow => [242, 186, 64, 255],
-        Tone::Full => [48, 198, 122, 255],
-        Tone::Steady => [236, 242, 248, 255],
+        Tone::Low => [255, 84, 96, 255],
+        Tone::NearLow => [255, 196, 64, 255],
+        Tone::Full => [64, 214, 132, 255],
+        Tone::Steady => [255, 255, 255, 255],
     }
 }
+
+/// Level bar colour: white digits stay neutral, but the bar keeps a hue.
+fn bar_ink(tone: Tone) -> [u8; 4] {
+    match tone {
+        Tone::Steady => [96, 196, 255, 255],
+        other => ink(other),
+    }
+}
+
+const TILE: [u8; 4] = [18, 23, 32, 255];
+const OUTLINE: [u8; 4] = [0, 0, 0, 255];
+const TRACK: [u8; 4] = [58, 68, 84, 255];
+const BOLT: [u8; 4] = [255, 214, 51, 255];
 
 fn digit_rows(digit: char) -> [u8; 7] {
     match digit {
@@ -66,6 +83,17 @@ fn digit_rows(digit: char) -> [u8; 7] {
     }
 }
 
+const BOLT_ROWS: [u8; 8] = [
+    0b0000_1110,
+    0b0001_1100,
+    0b0011_1000,
+    0b0111_1110,
+    0b0001_1100,
+    0b0011_1000,
+    0b0011_0000,
+    0b0010_0000,
+];
+
 fn pixel(rgba: &mut [u8], x: isize, y: isize, color: [u8; 4]) {
     if (0..32).contains(&x) && (0..32).contains(&y) {
         let index = (y as usize * 32 + x as usize) * 4;
@@ -81,103 +109,80 @@ fn rect(rgba: &mut [u8], x: isize, y: isize, width: isize, height: isize, color:
     }
 }
 
-fn paint_digits(rgba: &mut [u8], percent: u8, color: [u8; 4]) {
-    let digits = percent.to_string();
-    let scale: isize = if digits.len() >= 3 { 2 } else { 3 };
-    let glyph = 3 * scale;
-    let gap = if scale >= 3 { 2 } else { 1 };
-    let text_width = digits.len() as isize * glyph + (digits.len() as isize - 1) * gap;
-    let text_height = 7 * scale;
-    let start_x = (32 - text_width) / 2;
-    let start_y = (30 - text_height) / 2;
-    let shadow = [6, 10, 16, 255];
-
-    for (index, digit) in digits.chars().enumerate() {
-        let origin_x = start_x + index as isize * (glyph + gap);
-        for (row, bits) in digit_rows(digit).iter().enumerate() {
-            for column in 0..3 {
-                if bits & (0b100 >> column) == 0 {
-                    continue;
-                }
-                rect(
-                    rgba,
-                    origin_x + column * scale + 1,
-                    start_y + row as isize * scale + 1,
-                    scale,
-                    scale,
-                    shadow,
-                );
-            }
-        }
+/// Dark rounded square behind everything, so light and dark taskbars both
+/// give the digits full contrast.
+fn tile(rgba: &mut [u8]) {
+    rect(rgba, 0, 0, 32, 32, TILE);
+    for (x, y) in [(0, 0), (1, 0), (0, 1), (31, 0), (30, 0), (31, 1)] {
+        pixel(rgba, x, y, [0; 4]);
+        pixel(rgba, x, 31 - y, [0; 4]);
     }
+}
 
-    for (index, digit) in digits.chars().enumerate() {
-        let origin_x = start_x + index as isize * (glyph + gap);
-        for (row, bits) in digit_rows(digit).iter().enumerate() {
-            for column in 0..3 {
-                if bits & (0b100 >> column) == 0 {
-                    continue;
-                }
-                rect(
-                    rgba,
-                    origin_x + column * scale,
-                    start_y + row as isize * scale,
-                    scale,
-                    scale,
-                    color,
-                );
+/// Paints a bitmap glyph; `outline` first grows it by one pixel in black.
+fn blit(
+    rgba: &mut [u8],
+    rows: &[u8],
+    width: isize,
+    origin: (isize, isize),
+    scale: (isize, isize),
+    color: [u8; 4],
+    outline: bool,
+) {
+    for (row, bits) in rows.iter().enumerate() {
+        for column in 0..width {
+            if bits & (1 << (width - 1 - column)) == 0 {
+                continue;
+            }
+            let x = origin.0 + column * scale.0;
+            let y = origin.1 + row as isize * scale.1;
+            if outline {
+                rect(rgba, x - 1, y - 1, scale.0 + 2, scale.1 + 2, OUTLINE);
+            } else {
+                rect(rgba, x, y, scale.0, scale.1, color);
             }
         }
     }
 }
 
-fn paint_bolt(rgba: &mut [u8], color: [u8; 4]) {
-    let rows: [u8; 10] = [
-        0b00011100,
-        0b00111100,
-        0b01111110,
-        0b11111100,
-        0b00111100,
-        0b01111000,
-        0b11110000,
-        0b01100000,
-        0b01000000,
-        0b00000000,
-    ];
-    let scale = 2;
-    let start_x = 8;
-    let start_y = 7;
-    for (row, bits) in rows.iter().enumerate() {
-        for column in 0..8 {
-            if bits & (0b1000_0000 >> column) == 0 {
-                continue;
-            }
-            rect(
+fn paint_digits(rgba: &mut [u8], percent: u8, color: [u8; 4]) {
+    let digits = percent.to_string();
+    // Two digits get extra-wide strokes; "100" narrows to fit the tile.
+    let (scale_x, gap) = if digits.len() >= 3 { (3, 1) } else { (4, 2) };
+    let scale_y = 3;
+    let glyph = 3 * scale_x;
+    let text_width = digits.len() as isize * glyph + (digits.len() as isize - 1) * gap;
+    let start_x = (32 - text_width) / 2;
+    let start_y = 1;
+
+    for outline in [true, false] {
+        for (index, digit) in digits.chars().enumerate() {
+            let origin_x = start_x + index as isize * (glyph + gap);
+            blit(
                 rgba,
-                start_x + column * scale,
-                start_y + row as isize * scale,
-                scale,
-                scale,
+                &digit_rows(digit),
+                3,
+                (origin_x, start_y),
+                (scale_x, scale_y),
                 color,
+                outline,
             );
         }
     }
 }
 
-fn battery_frame(rgba: &mut [u8], color: [u8; 4]) {
-    let edge = [214, 226, 236, 255];
-    let well = [16, 24, 34, 255];
-    rect(rgba, 1, 4, 26, 24, edge);
-    rect(rgba, 3, 6, 22, 20, well);
-    rect(rgba, 27, 12, 4, 8, edge);
-    rect(rgba, 28, 14, 2, 4, color);
+fn paint_bar(rgba: &mut [u8], percent: u8, charging: bool, color: [u8; 4]) {
+    let (x, y, height) = (2, 25, 5);
+    let width = if charging { 20 } else { 28 };
+    rect(rgba, x, y, width, height, TRACK);
+    let fill = (width * percent as isize / 100).max(if percent > 0 { 2 } else { 0 });
+    rect(rgba, x, y, fill, height, color);
 }
 
 pub fn charging_icon_rgba() -> Vec<u8> {
-    let color = [242, 206, 64, 255];
     let mut rgba = vec![0; 32 * 32 * 4];
-    battery_frame(&mut rgba, color);
-    paint_bolt(&mut rgba, color);
+    tile(&mut rgba);
+    blit(&mut rgba, &BOLT_ROWS, 8, (4, 4), (3, 3), BOLT, false);
     rgba
 }
 
@@ -185,20 +190,21 @@ pub fn charging_icon() -> tauri::image::Image<'static> {
     tauri::image::Image::new_owned(charging_icon_rgba(), 32, 32)
 }
 
-pub fn icon_rgba(percent: u8) -> Vec<u8> {
+pub fn icon_rgba(percent: u8, charging: bool) -> Vec<u8> {
     let percent = percent.min(100);
     let tone = tone(percent);
-    let color = ink(tone);
     let mut rgba = vec![0; 32 * 32 * 4];
-    battery_frame(&mut rgba, color);
-    let meter = (18 * percent as isize / 100).max(if percent > 0 { 2 } else { 0 });
-    rect(&mut rgba, 5, 22, meter, 3, color);
-    paint_digits(&mut rgba, percent, color);
+    tile(&mut rgba);
+    paint_digits(&mut rgba, percent, ink(tone));
+    paint_bar(&mut rgba, percent, charging, bar_ink(tone));
+    if charging {
+        blit(&mut rgba, &BOLT_ROWS, 8, (23, 24), (1, 1), BOLT, false);
+    }
     rgba
 }
 
-pub fn icon(percent: u8) -> tauri::image::Image<'static> {
-    tauri::image::Image::new_owned(icon_rgba(percent), 32, 32)
+pub fn icon(percent: u8, charging: bool) -> tauri::image::Image<'static> {
+    tauri::image::Image::new_owned(icon_rgba(percent, charging), 32, 32)
 }
 
 #[cfg(test)]
@@ -211,10 +217,10 @@ mod tests {
 
     #[test]
     fn low_near_and_full_use_distinct_number_colors() {
-        let low = icon_rgba(12);
-        let near = icon_rgba(32);
-        let steady = icon_rgba(70);
-        let full = icon_rgba(100);
+        let low = icon_rgba(12, false);
+        let near = icon_rgba(32, false);
+        let steady = icon_rgba(70, false);
+        let full = icon_rgba(100, false);
         assert!(count(&low, ink(Tone::Low)) > 40);
         assert!(count(&near, ink(Tone::NearLow)) > 40);
         assert!(count(&steady, ink(Tone::Steady)) > 40);
@@ -227,6 +233,15 @@ mod tests {
     #[test]
     fn charging_icon_uses_the_bolt_color() {
         let icon = charging_icon_rgba();
-        assert!(count(&icon, [242, 206, 64, 255]) > 30);
+        assert!(count(&icon, BOLT) > 30);
+    }
+
+    #[test]
+    fn charging_keeps_the_percent_and_adds_a_bolt() {
+        let plain = icon_rgba(55, false);
+        let charging = icon_rgba(55, true);
+        assert_eq!(count(&plain, BOLT), 0);
+        assert!(count(&charging, BOLT) > 10);
+        assert!(count(&charging, ink(Tone::Steady)) > 40);
     }
 }
