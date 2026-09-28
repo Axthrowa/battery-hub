@@ -77,6 +77,51 @@ function RefreshIcon({ active }: { active: boolean }) {
   );
 }
 
+const REMEMBERED_KEY = "bh.rememberedCards";
+
+/** Cards of devices that once gave a battery reading, kept across restarts
+ * so a device that drops off the air stays on screen as "offline" with its
+ * artwork instead of vanishing. */
+function loadRemembered(): Map<string, DeviceReading> {
+  try {
+    const raw = localStorage.getItem(REMEMBERED_KEY);
+    const list = raw ? (JSON.parse(raw) as DeviceReading[]) : [];
+    return new Map(list.map((device) => [deviceIdentity(device), device]));
+  } catch {
+    return new Map();
+  }
+}
+
+function saveRemembered(memory: Map<string, DeviceReading>) {
+  try {
+    localStorage.setItem(REMEMBERED_KEY, JSON.stringify([...memory.values()]));
+  } catch {
+    // Storage unavailable: cards are still remembered for this session.
+  }
+}
+
+/** Live cards first, then remembered ones that are no longer reported. */
+function withRemembered(live: DeviceReading[], memory: Map<string, DeviceReading>): DeviceReading[] {
+  let changed = false;
+  for (const device of live) {
+    if (!device.ok) continue;
+    const id = deviceIdentity(device);
+    const previous = memory.get(id);
+    // Some polls arrive without the Windows thumbnail; keep the last one.
+    const stored = { ...device, image: device.image ?? previous?.image ?? null };
+    if (!previous || previous.updatedAtMs !== stored.updatedAtMs) {
+      memory.set(id, stored);
+      changed = true;
+    }
+  }
+  if (changed) saveRemembered(memory);
+  const liveIds = new Set(live.map(deviceIdentity));
+  const gone = [...memory.entries()]
+    .filter(([id]) => !liveIds.has(id))
+    .map(([, device]) => ({ ...device, ok: false, present: false, charging: false, full: false }));
+  return [...live, ...gone];
+}
+
 function artworkKey(device: DeviceReading): string {
   return deviceIdentity(device);
 }
@@ -147,6 +192,8 @@ export default function App() {
   const latestDevicesAtRef = useRef(0);
   const devicesFrame = useRef<HTMLElement>(null);
   const chargeMemory = useRef(new Map<string, ChargeMemory>());
+  const remembered = useRef(loadRemembered());
+  const [rememberedVersion, setRememberedVersion] = useState(0);
 
   useEffect(() => {
     if (!import.meta.env.DEV || isTauri) return;
@@ -410,7 +457,16 @@ export default function App() {
     [moveLogo, moveCardImage],
   );
 
-  const cards = useMemo(() => visibleDevices(devices), [devices]);
+  const cards = useMemo(
+    () => withRemembered(visibleDevices(devices), remembered.current),
+    [devices, rememberedVersion],
+  );
+  const forgetCard = useCallback((id: string) => {
+    if (remembered.current.delete(id)) {
+      saveRemembered(remembered.current);
+      setRememberedVersion((version) => version + 1);
+    }
+  }, []);
   const onlineCount = cards.filter((device) => device.ok).length;
   const lowCount = cards.filter(
     (device) => device.ok && device.percent !== null && device.percent <= 20,
@@ -524,6 +580,8 @@ export default function App() {
                 chargingLabel={t("charging")}
                 fullLabel={t("fullyCharged")}
                 offlineLabel={t("offline")}
+                onForget={!device.ok && !device.present ? () => forgetCard(artwork) : undefined}
+                forgetLabel={t("forgetDevice")}
                 detectedLabel={t("detected")}
                 identifiedByHardwareLabel={t("identifiedByHardware")}
                 identifiedByNameLabel={t("identifiedByName")}
