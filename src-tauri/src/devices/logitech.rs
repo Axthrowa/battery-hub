@@ -215,6 +215,12 @@ fn read_matching(
 }
 
 fn get_feature_index(dev: &HidDevice, device_index: u8, feature_id: u16) -> Option<u8> {
+    lookup_feature(dev, device_index, feature_id).ok().flatten()
+}
+
+/// `Ok(None)` is the device saying it lacks the feature; `Err` is no answer at
+/// all, which says nothing about what the device carries.
+fn lookup_feature(dev: &HidDevice, device_index: u8, feature_id: u16) -> Result<Option<u8>, ()> {
     let mut msg = [0u8; LONG_LEN];
     msg[0] = LONG_ID;
     msg[1] = device_index;
@@ -225,15 +231,12 @@ fn get_feature_index(dev: &HidDevice, device_index: u8, feature_id: u16) -> Opti
 
     drain(dev);
     if !write_msg(dev, &msg) {
-        return None;
+        return Err(());
     }
-    let body = read_matching(dev, LONG_ID, device_index, 0x00, 0x00, 600)?;
-    let index = *body.get(3)?;
+    let body = read_matching(dev, LONG_ID, device_index, 0x00, 0x00, 600).ok_or(())?;
+    let index = *body.get(3).ok_or(())?;
     // Root is index 0 — a real feature must map elsewhere.
-    if index == 0 {
-        return None;
-    }
-    Some(index)
+    Ok((index != 0).then_some(index))
 }
 
 /// 0x1004 UnifiedBattery.get_battery_info (function 1).
@@ -453,13 +456,18 @@ fn try_device_index(dev: &HidDevice, device_index: u8) -> Option<(u8, bool)> {
     // any more: on a PRO X2 SUPERSTRIKE sitting at 100%, 0x1000 answers "15%,
     // charging". Falling through to it whenever 0x1004 misses a poll turned
     // that into a reading, and into a low-battery toast for a full mouse.
-    if let Some(idx) = get_feature_index(dev, device_index, FEAT_UNIFIED_BATTERY) {
+    let unified = lookup_feature(dev, device_index, FEAT_UNIFIED_BATTERY);
+    if let Ok(Some(idx)) = unified {
         note_unified(device_index);
         return read_unified_battery(dev, device_index, idx)
             .map(|v| remember(device_index, note("unified(0x1004)", v)))
             .or_else(|| recent(device_index));
     }
-    if carries_unified(device_index) {
+    // Only a device that says it lacks 0x1004 is asked the older features. An
+    // unanswered lookup — the first poll after launch, before `carries_unified`
+    // has learned anything, or the mouse moving onto its cable — gave the same
+    // "15%, charging" from 0x1000 on a full PRO X2 SUPERSTRIKE.
+    if unified.is_err() || carries_unified(device_index) {
         // This slot has answered on 0x1004 before and cannot now, which means
         // the mouse is off the link — switched off, or asleep. The receiver
         // will still answer for it on 0x1000, and what it says there describes

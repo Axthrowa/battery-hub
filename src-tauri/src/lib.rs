@@ -330,7 +330,16 @@ enum Charge {
 /// claiming the cable. So the level is the evidence and the flag is only the
 /// question: a charge that is happening gains points, and one that is losing
 /// them is not happening at all.
+#[cfg(test)]
 fn judge_charge(watch: &mut ChargeWatch, percent: u8, now: u64) -> Charge {
+    judge_charge_on(watch, percent, now, false)
+}
+
+/// A reading taken over the cable itself is not a receiver repeating an old
+/// frame, so the level standing still is no reason to doubt it: a headset put
+/// on USB at 99% has nothing to climb, and the three-minute grace turned its
+/// bolt off and on with every poll. Losing charge still counts against it.
+fn judge_charge_on(watch: &mut ChargeWatch, percent: u8, now: u64, wired: bool) -> Charge {
     if percent > watch.peak {
         // It gained: the flag belongs to a charge that is really under way.
         watch.peak = percent;
@@ -350,14 +359,6 @@ fn judge_charge(watch: &mut ChargeWatch, percent: u8, now: u64) -> Charge {
         watch.stale = true;
     }
 
-    // A gauge that has reached 99 while the cable is connected has hit the
-    // ceiling these devices use. Waiting a quarter of an hour, or demanding a
-    // climb that already happened before we were looking, left the card at 99.
-    if percent >= 99 {
-        watch.stale = false;
-        return Charge::Full;
-    }
-
     let waited = now.saturating_sub(watch.since_ms);
     // A level that has stopped moving means one of two things, and which one
     // depends on whether it was ever seen to move at all: at the top of a gauge
@@ -369,7 +370,7 @@ fn judge_charge(watch: &mut ChargeWatch, percent: u8, now: u64) -> Charge {
     } else {
         CHARGE_GRACE_MS
     };
-    if !near_done && waited >= patience {
+    if !near_done && !wired && waited >= patience {
         watch.stale = true;
     }
 
@@ -403,6 +404,13 @@ fn reactivate(watch: &mut ChargeWatch, now: u64) {
 /// evidence a charge was happening, so there is none that one finished.
 fn completed_on_unplug(watch: &ChargeWatch) -> bool {
     watch.climbed && !watch.stale && watch.peak >= FULL_ENOUGH
+}
+
+/// A device put on the cable already full has nothing to climb, so it never
+/// announces a finish — but taking it off full is still the moment the
+/// statistics count the next discharge from.
+fn left_the_cable_full(watch: &ChargeWatch) -> bool {
+    !watch.stale && watch.peak >= FULL_ENOUGH
 }
 
 fn full_level_transition(previous: Option<u8>, current: u8) -> bool {
@@ -608,6 +616,9 @@ fn tray_fingerprint(snapshot: &DeviceSnapshot) -> String {
 }
 
 const TRAY_CARD_LABEL: &str = "tray-card";
+/// Logical pixels; the click that opens the card arrives in physical ones.
+const TRAY_CARD_WIDTH: f64 = 330.0;
+const TRAY_CARD_HEIGHT: f64 = 380.0;
 static TRAY_CARD_ARMED: AtomicBool = AtomicBool::new(false);
 
 fn hide_tray_card(app: &AppHandle) {
@@ -617,25 +628,112 @@ fn hide_tray_card(app: &AppHandle) {
     }
 }
 
+static TRAY_CARD_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// A window raised from the tray is not always given the foreground, and one
+/// that never had it is never told it lost it: the card sat on the desktop
+/// through every click elsewhere. So while it is up, the card watches for
+/// itself — a press outside it, or another window coming forward, puts it away.
+#[cfg(windows)]
+fn watch_tray_card(app: &AppHandle) {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow};
+
+    let generation = TRAY_CARD_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let opened_over = unsafe { GetForegroundWindow() }.0 as isize;
+        let started = Instant::now();
+        loop {
+            std::thread::sleep(Duration::from_millis(100));
+            if TRAY_CARD_GENERATION.load(Ordering::Acquire) != generation {
+                return;
+            }
+            let Some(window) = app.get_webview_window(TRAY_CARD_LABEL) else {
+                return;
+            };
+            if !window.is_visible().unwrap_or(false) {
+                return;
+            }
+            // The press that opened the card must not be what closes it.
+            if started.elapsed() < Duration::from_millis(250) {
+                continue;
+            }
+            let card = window.hwnd().map(|hwnd| hwnd.0 as isize).unwrap_or(0);
+            let foreground = unsafe { GetForegroundWindow() }.0 as isize;
+            let pressed = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
+                .iter()
+                .any(|key| unsafe { GetAsyncKeyState(key.0 as i32) } as u16 & 0x8000 != 0);
+            let outside = pressed && {
+                let mut point = POINT::default();
+                let frame = window.outer_position().ok().zip(window.outer_size().ok());
+                unsafe { GetCursorPos(&mut point) }.is_ok()
+                    && frame.is_some_and(|(at, size)| {
+                        point.x < at.x
+                            || point.y < at.y
+                            || point.x >= at.x + size.width as i32
+                            || point.y >= at.y + size.height as i32
+                    })
+            };
+            let moved_on = foreground != 0 && foreground != card && foreground != opened_over;
+            if outside || moved_on {
+                hide_tray_card(&app);
+                return;
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn watch_tray_card(_app: &AppHandle) {}
+
 fn show_tray_card(app: &AppHandle, position: PhysicalPosition<f64>) {
     TRAY_CARD_ARMED.store(false, Ordering::Release);
-    let x = (position.x as i32 - 160).max(8);
-    let y = (position.y as i32 - 300).max(8);
+    let monitor = app.monitor_from_point(position.x, position.y).ok().flatten();
+    let scale = monitor.as_ref().map(|monitor| monitor.scale_factor()).unwrap_or(1.0);
+    // Centred on the icon, but kept on the icon's own screen: an icon near the
+    // right edge put half the card past it.
+    let (left, top, right, bottom) = monitor
+        .as_ref()
+        .map(|monitor| {
+            let at = monitor.position();
+            let size = monitor.size();
+            (
+                at.x as f64,
+                at.y as f64,
+                at.x as f64 + size.width as f64,
+                at.y as f64 + size.height as f64,
+            )
+        })
+        .unwrap_or((f64::MIN, f64::MIN, f64::MAX, f64::MAX));
+    let margin = 8.0 * scale;
+    let width = (TRAY_CARD_WIDTH + 16.0) * scale;
+    let height = (TRAY_CARD_HEIGHT + 16.0) * scale;
+    let x = (position.x - width / 2.0)
+        .min(right - width - margin)
+        .max(left + margin) as i32;
+    let y = (position.y - height)
+        .min(bottom - height - margin)
+        .max(top + margin) as i32;
     let place = PhysicalPosition::new(x, y);
     if let Some(window) = app.get_webview_window(TRAY_CARD_LABEL) {
         let _ = window.set_position(place);
         let _ = window.show();
         let _ = window.set_focus();
+        watch_tray_card(app);
         return;
     }
-    let _ = WebviewWindowBuilder::new(
+    let built = WebviewWindowBuilder::new(
         app,
         TRAY_CARD_LABEL,
         WebviewUrl::App("index.html#tray".into()),
     )
     .title("Battery Hub")
-    .inner_size(300.0, 280.0)
-    .position(x as f64, y as f64)
+    .inner_size(TRAY_CARD_WIDTH, TRAY_CARD_HEIGHT)
+    .position(x as f64 / scale, y as f64 / scale)
     .decorations(false)
     .always_on_top(true)
     .skip_taskbar(true)
@@ -643,6 +741,9 @@ fn show_tray_card(app: &AppHandle, position: PhysicalPosition<f64>) {
     .visible(true)
     .focused(true)
     .build();
+    if built.is_ok() {
+        watch_tray_card(app);
+    }
 }
 
 fn apply_tray(app: &AppHandle, shared: &Shared) {
@@ -692,9 +793,9 @@ fn show_main_window(app: &AppHandle) {
     let Some(config) = app.config().app.windows.first().cloned() else {
         return;
     };
-    match WebviewWindowBuilder::from_config(app, &config)
-        .and_then(|builder| builder.visible(true).focused(true).build())
-    {
+    let built = WebviewWindowBuilder::from_config(app, &config)
+        .and_then(|builder| builder.visible(true).focused(true).build());
+    match built {
         Ok(window) => {
             let _ = window.set_focus();
             WINDOW_READY.store(true, Ordering::Release);
@@ -1014,6 +1115,7 @@ fn update_charge_history_entry(
     full: bool,
     percent: Option<u8>,
     finished: bool,
+    unplugged: bool,
     now: u64,
 ) -> bool {
     let prior = entry.last_percent;
@@ -1021,10 +1123,12 @@ fn update_charge_history_entry(
         entry.last_percent = Some(level);
     }
     if finished {
-        // Sitting at 100% is one completion. A flickering cable flag, or the
-        // dongle coming back while the gauge is still full, must not move the
-        // time already written down.
-        let already_full = prior.is_some_and(|level| level >= FULL_ENOUGH)
+        // Sitting at 100% on the cable is one completion: a flickering flag or
+        // the dongle coming back while the gauge is still full must not move
+        // the time. The cable coming out is what the charge is dated by, so
+        // that finish always writes the moment down.
+        let already_full = !unplugged
+            && prior.is_some_and(|level| level >= FULL_ENOUGH)
             && percent.is_some_and(|level| level >= FULL_ENOUGH)
             && entry.full_at_ms.is_some()
             && !entry.cycle_complete;
@@ -1071,6 +1175,7 @@ fn apply_charge_history(
     shared: &Shared,
     snapshot: &mut DeviceSnapshot,
     finished: &[String],
+    unplugged: &[String],
     now: u64,
 ) {
     let mut history = shared.charge_history.lock().unwrap();
@@ -1096,7 +1201,8 @@ fn apply_charge_history(
                 device.charging,
                 device.full,
                 device.percent,
-                finished.contains(&key),
+                finished.contains(&key) || unplugged.contains(&key),
+                unplugged.contains(&key),
                 now,
             );
         }
@@ -1123,6 +1229,7 @@ fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mut DeviceSna
     let mut watch = shared.charge_watch.lock().unwrap();
     let mut previous = shared.last_valid_percent.lock().unwrap();
     let mut finished: Vec<String> = Vec::new();
+    let mut unplugged: Vec<String> = Vec::new();
     let keys: Vec<(String, String)> = snapshot
         .devices
         .iter()
@@ -1142,16 +1249,9 @@ fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mut DeviceSna
                 previous.entry(key.clone()).or_insert(level);
             }
         }
-        let Some(raw) = device.percent.filter(|_| device.ok) else {
+        let Some(percent) = device.percent.filter(|_| device.ok) else {
             continue;
         };
-        // The same ceiling: show 100 once the hardware stops at 99. A true
-        // step down only starts at 98, so the number does not fall back to 99
-        // the moment the cable flag drops.
-        let percent = if raw >= 99 { 100 } else { raw };
-        if percent != raw {
-            device.percent = Some(percent);
-        }
         let eligible = can_alert_for(device);
         if eligible && note_level(&mut previous, &key, percent) {
             // Some devices report no charging flag at all. Reaching 100%
@@ -1161,6 +1261,11 @@ fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mut DeviceSna
             finished.push(key.clone());
         }
 
+        let wired = device.transport.eq_ignore_ascii_case("usb");
+        // A headset on its own USB cable drops the charging flag the moment it
+        // tops out, but the cable is still in: that is a finished charge, not
+        // an unplug, and the card should say so until the link changes.
+        let topped_out_on_cable = wired && percent >= 100;
         if device.charging {
             let entry = watch.entry(key.clone()).or_insert(ChargeWatch {
                 peak: percent,
@@ -1173,7 +1278,7 @@ fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mut DeviceSna
             if !entry.active {
                 reactivate(entry, now);
             }
-            let decision = judge_charge(entry, percent, now);
+            let decision = judge_charge_on(entry, percent, now, wired);
             match decision {
                 Charge::Full => {
                     device.full = true;
@@ -1190,7 +1295,7 @@ fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mut DeviceSna
                 }
             }
         } else if let Some(entry) = watch.get_mut(&key) {
-            device.full = false;
+            device.full = topped_out_on_cable;
             if entry.active {
                 entry.active = false;
                 // Off the cable: it finished if it had got near full while on
@@ -1198,6 +1303,9 @@ fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mut DeviceSna
                 // gauge drops the instant the charger stops holding it up.
                 if completed_on_unplug(entry) && eligible {
                     finished.push(key.clone());
+                }
+                if left_the_cable_full(entry) && eligible {
+                    unplugged.push(key.clone());
                 }
             }
             // A watch that was believed is finished business. A disbelieved one
@@ -1207,13 +1315,13 @@ fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mut DeviceSna
                 watch.remove(&key);
             }
         } else {
-            device.full = false;
+            device.full = topped_out_on_cable;
         }
     }
     drop(watch);
     drop(previous);
 
-    apply_charge_history(app, shared, snapshot, &finished, now);
+    apply_charge_history(app, shared, snapshot, &finished, &unplugged, now);
 
     // `online` is a compatibility/tray view of the same records. Keep heavy
     // Windows thumbnails only in `devices`, otherwise every IPC snapshot
@@ -1473,7 +1581,8 @@ fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
             {
                 return;
             }
-            let displayed = devices::overlay_previous(partial, previous.as_ref());
+            let mut displayed = devices::overlay_previous(partial, previous.as_ref());
+            devices::keep_known_names(&mut displayed);
             *shared.last_snapshot.lock().unwrap() = Some(displayed.clone());
             *shared.last.lock().unwrap() = Some(displayed.primary.clone());
             apply_tray(&app, &shared);
@@ -1483,6 +1592,7 @@ fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
             }
         });
         shared.scanning.store(false, Ordering::Release);
+        devices::keep_known_names(&mut snapshot);
         apply_charge_state(&app, &shared, &mut snapshot);
         for d in &snapshot.devices {
             let line = match (d.ok, d.percent) {
@@ -1735,14 +1845,17 @@ async fn lookup_brand_logo(brand: String) -> Result<Option<String>, String> {
         .map_err(|err| err.to_string())
 }
 
+// Async on purpose: these can rebuild the main window, and building a webview
+// from a synchronous command deadlocks on Windows — the window came up black
+// and would not close.
 #[tauri::command]
-fn show_dashboard(app: AppHandle) {
+async fn show_dashboard(app: AppHandle) {
     hide_tray_card(&app);
     show_main_window(&app);
 }
 
 #[tauri::command]
-fn open_dashboard_settings(app: AppHandle) {
+async fn open_dashboard_settings(app: AppHandle) {
     hide_tray_card(&app);
     show_main_window(&app);
     let _ = app.emit(EVENT_OPEN_SETTINGS, ());
@@ -1908,7 +2021,8 @@ pub fn run() {
             let mut tray = TrayIconBuilder::with_id(TRAY_ID)
                 .show_menu_on_left_click(false)
                 .tooltip("Battery Hub")
-                .on_tray_icon_event(|tray, event| match event {
+                .on_tray_icon_event(|tray, event| {
+                    match event {
                     TrayIconEvent::Click {
                         button: MouseButton::Right,
                         button_state: MouseButtonState::Up,
@@ -1930,7 +2044,7 @@ pub fn run() {
                         show_main_window(tray.app_handle());
                     }
                     _ => {}
-                });
+                }});
 
             // The battery artwork is tall, and the tray renders it at 16 px:
             // use the square-cropped variant so it does not shrink to a sliver.
@@ -2120,15 +2234,18 @@ mod tests {
         assert_eq!(judge_charge(&mut watch, 97, settled), Charge::Full);
     }
 
-    /// The BlackShark case: it sits on 99% for the whole end of the charge and
-    /// the old stall never promoted the number, so the card could not say 100.
+    /// 99 is a real gauge reading. Promoting it to 100 made every device near
+    /// the top flicker between the hardware's 99 and a number we invented.
     #[test]
-    fn ninety_nine_on_the_cable_is_already_full() {
+    fn ninety_nine_stays_the_reported_level() {
         let start = 10 * MINUTE;
         let mut watch = watch_at(90, start);
-        assert_eq!(judge_charge(&mut watch, 99, start + MINUTE), Charge::Full);
+        assert_eq!(
+            judge_charge(&mut watch, 99, start + MINUTE),
+            Charge::Filling
+        );
         assert!(watch.climbed);
-        assert!(claim_full_completion(&mut watch, Charge::Full));
+        assert!(!claim_full_completion(&mut watch, Charge::Filling));
     }
 
     /// The phantom the log shows: 95% sat there claiming the cable, never
@@ -2297,12 +2414,31 @@ mod tests {
     fn a_second_full_report_does_not_move_the_recorded_time() {
         let mut history = ChargeHistoryEntry::default();
         assert!(update_charge_history_entry(
-            &mut history, false, true, Some(100), true, 1_000,
+            &mut history, false, true, Some(100), true, false, 1_000,
         ));
         assert!(!update_charge_history_entry(
-            &mut history, false, true, Some(100), true, 9_000,
+            &mut history, false, true, Some(100), true, false, 9_000,
         ));
         assert_eq!(history.full_at_ms, Some(1_000));
+        assert_eq!(history.consumed_percent, Some(0));
+    }
+
+    #[test]
+    fn a_top_up_is_dated_by_the_cable_coming_out() {
+        let mut history = ChargeHistoryEntry {
+            full_at_ms: Some(1_000),
+            full_percent: Some(100),
+            last_percent: Some(99),
+            ..Default::default()
+        };
+        assert!(!update_charge_history_entry(
+            &mut history, true, true, Some(100), true, false, 50_000,
+        ));
+        assert_eq!(history.full_at_ms, Some(1_000));
+        assert!(update_charge_history_entry(
+            &mut history, false, false, Some(100), true, true, 90_000,
+        ));
+        assert_eq!(history.full_at_ms, Some(90_000));
         assert_eq!(history.consumed_percent, Some(0));
     }
 
@@ -2342,6 +2478,26 @@ mod tests {
     }
 
     #[test]
+    fn a_cable_reading_that_stands_still_near_full_keeps_its_bolt() {
+        let mut radio = watch_at(99, 0);
+        assert_eq!(judge_charge_on(&mut radio, 99, CHARGE_GRACE_MS, false), Charge::Disbelieved);
+        let mut cable = watch_at(99, 0);
+        assert_eq!(judge_charge_on(&mut cable, 99, CHARGE_GRACE_MS, true), Charge::Filling);
+        assert_eq!(judge_charge_on(&mut cable, 96, CHARGE_GRACE_MS + 1, true), Charge::Disbelieved);
+    }
+
+    #[test]
+    fn a_device_plugged_in_full_is_dated_when_it_comes_off_but_not_announced() {
+        let mut watch = watch_at(100, 0);
+        assert!(!completed_on_unplug(&watch));
+        assert!(left_the_cable_full(&watch));
+        watch.stale = true;
+        assert!(!left_the_cable_full(&watch));
+        let low = watch_at(60, 0);
+        assert!(!left_the_cable_full(&low));
+    }
+
+    #[test]
     fn unplugging_after_a_disbelieved_claim_announces_nothing() {
         let mut watch = watch_at(97, 0);
         watch.climbed = true;
@@ -2358,6 +2514,7 @@ mod tests {
             true,
             Some(100),
             true,
+            false,
             1_000,
         ));
         assert_eq!(history.full_at_ms, Some(1_000));
@@ -2367,6 +2524,7 @@ mod tests {
             false,
             false,
             Some(80),
+            false,
             false,
             3_601_000,
         ));
@@ -2387,6 +2545,7 @@ mod tests {
             false,
             Some(25),
             false,
+            false,
             172_801_000,
         ));
         assert_eq!(history.last_runtime_ms, Some(172_800_000));
@@ -2405,6 +2564,7 @@ mod tests {
             false,
             Some(88),
             true,
+            true,
             5_000,
         ));
         assert_eq!(history.full_percent, Some(100));
@@ -2414,6 +2574,7 @@ mod tests {
             false,
             false,
             Some(70),
+            false,
             false,
             9_000_000,
         ));

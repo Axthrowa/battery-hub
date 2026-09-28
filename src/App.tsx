@@ -32,6 +32,7 @@ import {
   rememberImageMiss,
 } from "./lib/deviceImage";
 import { pickLogoFile, useLogos } from "./lib/logos";
+import { deviceIdentity } from "./lib/identity";
 import {
   EVENT_BATTERY,
   EVENT_DEVICES,
@@ -74,25 +75,6 @@ function RefreshIcon({ active }: { active: boolean }) {
       <path d="M20 4v7h-7" />
     </svg>
   );
-}
-
-function isGenericModel(model: string): boolean {
-  const value = model.trim().toLowerCase();
-  return (
-    value.length < 2 ||
-    value === "device" ||
-    value === "bluetooth device" ||
-    value === "wireless device" ||
-    value.includes("receiver") ||
-    value.includes("dongle")
-  );
-}
-
-/** Brand and model, so a picture and the charge record survive a new USB identity. */
-function deviceIdentity(device: DeviceReading): string {
-  const model = (device.model || device.product).trim();
-  if (!isGenericModel(model)) return `${device.brandLabel} ${model}`;
-  return device.deviceId || model || device.product.trim();
 }
 
 function artworkKey(device: DeviceReading): string {

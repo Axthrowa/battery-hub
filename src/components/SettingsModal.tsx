@@ -206,6 +206,18 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
   const [soundError, setSoundError] = useState<Partial<Record<SoundKind, string>>>({});
   const [notificationStatus, setNotificationStatus] = useState<NotificationStatus | null>(null);
   const [activeTab, setActiveTab] = useState<SettingsTab>("appearance");
+  const [pollDraft, setPollDraft] = useState(String(settings.pollSeconds));
+  useEffect(() => setPollDraft(String(settings.pollSeconds)), [settings.pollSeconds]);
+  const commitPoll = () => {
+    const seconds = Math.round(Number(pollDraft));
+    if (!Number.isFinite(seconds) || pollDraft.trim() === "") {
+      setPollDraft(String(settings.pollSeconds));
+      return;
+    }
+    const clamped = Math.min(3600, Math.max(5, seconds));
+    setPollDraft(String(clamped));
+    if (clamped !== settings.pollSeconds) void update({ pollSeconds: clamped });
+  };
   const statusRequest = useRef(0);
 
   const refreshNotificationStatus = useCallback(() => {
@@ -463,6 +475,23 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
                 </Choice>
               ))}
             </div>
+            <label className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-white/5 bg-ink-800/60 px-3 py-2 text-xs text-neutral-300">
+              <span>{t("pollCustom")}</span>
+              <input
+                type="number"
+                min={5}
+                max={3600}
+                step={1}
+                inputMode="numeric"
+                className="w-20 rounded-lg border border-white/10 bg-ink-900 px-2 py-1 text-right tabular-nums text-neutral-100 outline-none focus:border-accent/60"
+                value={pollDraft}
+                onChange={(event) => setPollDraft(event.target.value)}
+                onBlur={commitPoll}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") commitPoll();
+                }}
+              />
+            </label>
           </Section>
           </div>
 

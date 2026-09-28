@@ -98,12 +98,12 @@ fn model_cache() -> &'static Mutex<HashMap<(u16, u16), String>> {
 /// A charge level does not move in the seconds a dropped frame costs, so the
 /// last real level is served instead, stamped with when it was measured.
 ///
-/// A minute is enough for that. The five it used to be was sized against the
-/// taught byte taking over, and `hid::covered_by_a_reader` now keeps the taught
-/// reader off this hardware entirely, so there is nothing left to flip to — and
-/// a keyboard that has been switched off leaves the panel while the person who
-/// switched it off is still looking at it.
-const READING_TTL: Duration = Duration::from_secs(60);
+/// An F75 left alone goes to sleep and stops answering for minutes at a time —
+/// watched going quiet for 8, 17 and 35 polls in a row between answers — and a
+/// sleeping keyboard's charge does not move. A minute here made the level come
+/// and go with every nap, so the last one is kept for half an hour, stamped
+/// with when it was measured.
+const READING_TTL: Duration = Duration::from_secs(30 * 60);
 
 /// The level only — never the charging flag that came with it. Pulling the
 /// cable is one of the commonest reasons a keyboard drops a frame, so a cached
@@ -379,9 +379,30 @@ pub fn read_all() -> Vec<DeviceReading> {
                 }
             }
         }
+        fold_cable_into_receiver(&mut out);
         out
     })
     .unwrap_or_default()
+}
+
+/// An F75 on its cable also enumerates as a BY Tech keyboard (258A:010C)
+/// beside its own receiver. That interface only carries the configurator's
+/// settings pipe and never answers the battery frame, so it is the same
+/// keyboard, not a second card.
+fn fold_cable_into_receiver(out: &mut Vec<DeviceReading>) {
+    let cabled = out.iter().any(|r| r.vendor_id == 0x258A && !r.ok);
+    let receiver = out
+        .iter()
+        .position(|r| r.vendor_id != 0x258A && r.transport == "2.4 GHz");
+    let (true, Some(receiver)) = (cabled, receiver) else {
+        return;
+    };
+    if !out[receiver].ok {
+        out[receiver].transport = "USB".to_string();
+        out[receiver].error =
+            Some("On the cable; the keyboard reports its level over the 2.4 GHz link only.".into());
+    }
+    out.retain(|r| !(r.vendor_id == 0x258A && !r.ok));
 }
 
 pub fn receiver_present() -> bool {

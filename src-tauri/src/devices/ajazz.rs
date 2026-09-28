@@ -22,7 +22,20 @@ const PRODUCT_FALLBACK: &str = "AJAZZ 2.4G 8K";
 
 /// The 2.4 GHz receivers all report the same generic OEM product string, so
 /// known models are labelled by VID/PID instead.
-const KNOWN_MODELS: &[(u16, u16, &str)] = &[(0x3151, 0x5007, "Ajazz AJ159 Apex")];
+const KNOWN_MODELS: &[(u16, u16, &str)] = &[
+    (0x3151, 0x5007, "Ajazz AJ159 Apex"),
+    // The same mouse, enumerated by the cable instead of the 2.4 GHz dongle.
+    (0x3151, 0x4026, "Ajazz AJ159 Apex"),
+];
+
+/// PID 0x4026 only appears while the cable is plugged into the mouse. The
+/// dongle's link byte does not apply there: that byte means "not on the
+/// radio", which is true for the whole time the cable is in, and dropping the
+/// level made the mouse vanish for the charge the vendor's own driver still
+/// shows.
+fn cable_mouse(product_id: u16) -> bool {
+    product_id == 0x4026
+}
 
 fn model_label(info: &DeviceInfo) -> String {
     if let Some((_, _, name)) = KNOWN_MODELS
@@ -180,30 +193,43 @@ pub fn read_all() -> Vec<DeviceReading> {
             if let Ok(dev) = api.open_path(path) {
                 if let Some((percent, on_air)) = read_aj_series_battery(&dev) {
                     let brand = Brand::identify(*vid, "Ajazz", product);
-                    if !on_air {
-                        if !out.iter().any(|d: &DeviceReading| d.product == *product) {
+                    let wired = cable_mouse(*pid);
+                    if wired || on_air {
+                        if !out.iter().any(|d: &DeviceReading| d.product == *product && d.ok) {
                             out.push(
-                                DeviceReading::failed(
+                                DeviceReading::ok(
                                     brand,
                                     product,
-                                    "2.4 GHz",
-                                    "Receiver found, but the mouse is not on the 2.4 GHz link.",
-                                    true,
+                                    if wired { "USB" } else { "2.4 GHz" },
+                                    percent,
+                                    wired,
                                 )
+                                .ranked(crate::devices::RANK_VENDOR)
                                 .measured_on(*vid, *pid)
                                 .of_kind(crate::devices::DeviceKind::Mouse),
                             );
                         }
                     } else if !out.iter().any(|d: &DeviceReading| d.product == *product) {
                         out.push(
-                            DeviceReading::ok(brand, product, "2.4 GHz", percent, false)
-                                .ranked(crate::devices::RANK_VENDOR)
-                                .measured_on(*vid, *pid)
-                                .of_kind(crate::devices::DeviceKind::Mouse),
+                            DeviceReading::failed(
+                                brand,
+                                product,
+                                "2.4 GHz",
+                                "Receiver found, but the mouse is not on the 2.4 GHz link.",
+                                true,
+                            )
+                            .measured_on(*vid, *pid)
+                            .of_kind(crate::devices::DeviceKind::Mouse),
                         );
                     }
                 }
             }
+        }
+
+        // The cable reading is the live cell. A dongle frame from the moment
+        // the mouse left the radio must not sit beside it as a second card.
+        if out.iter().any(|d| d.ok && cable_mouse(d.product_id)) {
+            out.retain(|d| cable_mouse(d.product_id) || d.ok);
         }
 
         if out.is_empty() {
@@ -263,6 +289,16 @@ mod tests {
         let with_id = [0x05, 0x00, 0x00, 0x5B, 0x01, 0x00, 0x01, 0x02];
         let without = [0x00, 0x00, 0x5B, 0x01, 0x00, 0x01, 0x02];
         assert_eq!(parse_report05(&with_id), parse_report05(&without));
+    }
+
+    #[test]
+    fn the_cable_keeps_a_level_the_dongle_would_treat_as_asleep() {
+        assert!(cable_mouse(0x4026));
+        assert!(!cable_mouse(0x5007));
+        let asleep = [0x05, 0x00, 0x00, 0x5B, 0x01, 0x01, 0x01, 0x02];
+        let (percent, on_air) = parse_report05(&asleep).unwrap();
+        assert_eq!(percent, 91);
+        assert!(!on_air);
     }
 
     #[test]
