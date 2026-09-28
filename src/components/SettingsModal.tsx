@@ -352,10 +352,14 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
                         : "border-white/10 bg-ink-800 hover:border-white/25"
                     }`}
                   >
-                    <span className={`interface-preview interface-preview-${item.id}`} aria-hidden="true">
+                    <span
+                      className={`interface-preview interface-preview-${item.id}`}
+                      data-columns={settings.deviceColumns}
+                      aria-hidden="true"
+                    >
                       <span className="interface-preview-header" />
                       <span className="interface-preview-card" />
-                      <span className="interface-preview-card" />
+                      {settings.deviceColumns === 2 ? <span className="interface-preview-card" /> : null}
                     </span>
                     <span className={`mt-2 block text-xs font-semibold ${active ? "text-accent" : "text-neutral-200"}`}>
                       {t(item.labelKey)}

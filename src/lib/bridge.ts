@@ -194,7 +194,7 @@ export const removeLearnedDevice = (id: string) =>
 
 export const applyLocalization = (
   locale: string,
-  labels: { show: string; settings: string; quit: string },
+  labels: { show: string; settings: string; quit: string; empty: string },
 ) => safeInvoke<void>("apply_localization", { locale, ...labels });
 
 export async function onEvent<T>(

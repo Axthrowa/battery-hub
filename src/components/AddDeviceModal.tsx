@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BrandLogo } from "./BrandLogo";
-import type { CandidateValue, DeviceCandidate, LearnedDevice } from "../lib/bridge";
+import type { CandidateValue, DeviceCandidate, DeviceReading, LearnedDevice } from "../lib/bridge";
 import {
   addLearnedDevice,
   learnedDevices,
@@ -13,6 +13,7 @@ import {
 interface AddDeviceModalProps {
   open: boolean;
   onClose: () => void;
+  monitored: DeviceReading[];
   logoFor: (name: string) => string | undefined;
   onPickLogo: (name: string) => Promise<void>;
   onClearLogo: (name: string) => Promise<void>;
@@ -30,9 +31,29 @@ function deviceKey(candidate: DeviceCandidate, value: CandidateValue) {
   ].join(":");
 }
 
+function sameHardware(candidate: DeviceCandidate, device: DeviceReading) {
+  if (candidate.vendorId && device.vendorId && candidate.vendorId === device.vendorId) {
+    if (!candidate.productId || !device.productId || candidate.productId === device.productId) {
+      return true;
+    }
+  }
+  const name = candidate.name.trim().toLowerCase();
+  return [device.product, device.model, `${device.brandLabel} ${device.model}`]
+    .some((value) => value.trim().toLowerCase() === name);
+}
+
+function deviceTitle(device: DeviceReading) {
+  const model = device.model.trim();
+  if (model && device.brandLabel && !model.toLowerCase().includes(device.brandLabel.toLowerCase())) {
+    return `${device.brandLabel} ${model}`;
+  }
+  return model || device.product.trim() || device.brandLabel;
+}
+
 export function AddDeviceModal({
   open,
   onClose,
+  monitored,
   logoFor,
   onPickLogo,
   onClearLogo,
@@ -101,6 +122,9 @@ export function AddDeviceModal({
   if (!open) return null;
 
   const addable = candidates.filter((item) => !item.automatic && item.values.length > 0);
+  const automatic = candidates.filter(
+    (item) => item.automatic && !monitored.some((device) => sameHardware(item, device)),
+  );
 
   return (
     <div
@@ -135,11 +159,37 @@ export function AddDeviceModal({
         </button>
 
         <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
-          {scanned && addable.length === 0 ? (
+          {monitored.length > 0 ? (
+            <section className="mb-4">
+              <p className="mb-2 text-xs font-medium tracking-wide text-neutral-400 uppercase">
+                {t("watchedNow")}
+              </p>
+              {monitored.map((device) => (
+                <div
+                  key={device.deviceId || `${device.vendorId}-${device.product}`}
+                  className="mb-2 rounded-xl border border-white/10 bg-ink-850/60 px-3 py-2"
+                >
+                  <p className="text-sm text-neutral-100">{deviceTitle(device)}</p>
+                  <p className="text-[10px] text-neutral-500">
+                    {device.ok ? t("alreadyWatched") : t("receiverNoBattery")}
+                  </p>
+                </div>
+              ))}
+            </section>
+          ) : null}
+
+          {scanned && addable.length === 0 && automatic.length === 0 ? (
             <p className="rounded-xl border border-white/8 bg-ink-850/50 px-3 py-3 text-center text-xs text-neutral-500">
               {t("scanEmpty")}
             </p>
           ) : null}
+
+          {automatic.map((candidate) => (
+            <section key={candidate.id} className="mb-3 rounded-xl border border-white/10 bg-ink-850/60 px-3 py-2">
+              <p className="text-sm text-neutral-100">{names[candidate.id] ?? candidate.name}</p>
+              <p className="text-[10px] text-neutral-500">{t("receiverNoBattery")}</p>
+            </section>
+          ))}
 
           {addable.map((candidate) => {
             const chosen = picked[candidate.id] ?? 0;

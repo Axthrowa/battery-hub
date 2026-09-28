@@ -44,7 +44,10 @@ function writeLocal(storeKey: string, map: ImageMap) {
 
 export function useImageMap(storeFile: AppStoreFile, storeKey: string) {
   const [map, setMap] = useState<ImageMap>({});
+  const [ready, setReady] = useState(false);
+  const mapRef = useRef<ImageMap>({});
   const storeRef = useRef<StoreHandle | null>(null);
+  const saveQueue = useRef(Promise.resolve());
 
   useEffect(() => {
     let cancelled = false;
@@ -61,7 +64,11 @@ export function useImageMap(storeFile: AppStoreFile, storeKey: string) {
           console.error(`${storeFile} load failed`, err);
         }
       }
-      if (!cancelled) setMap(loaded);
+      if (!cancelled) {
+        mapRef.current = loaded;
+        setMap(loaded);
+        setReady(true);
+      }
     })();
 
     return () => {
@@ -71,34 +78,53 @@ export function useImageMap(storeFile: AppStoreFile, storeKey: string) {
 
   const persist = useCallback(
     async (next: ImageMap) => {
+      mapRef.current = next;
       setMap(next);
       writeLocal(storeKey, next);
-      const store = storeRef.current;
-      if (!store) return;
-      try {
-        await store.set(storeKey, next);
-        await store.save();
-      } catch (err) {
-        console.error(`${storeFile} save failed`, err);
-      }
+      const run = saveQueue.current.then(async () => {
+        const store = storeRef.current;
+        if (!store) return;
+        try {
+          await store.set(storeKey, mapRef.current);
+          await store.save();
+        } catch (err) {
+          console.error(`${storeFile} save failed`, err);
+        }
+      });
+      saveQueue.current = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      await run;
     },
     [storeFile, storeKey],
   );
 
   const setImage = useCallback(
     async (name: string, dataUri: string) => {
-      await persist({ ...map, [imageKey(name)]: dataUri });
+      await persist({ ...mapRef.current, [imageKey(name)]: dataUri });
     },
-    [map, persist],
+    [persist],
+  );
+
+  /** Leave a picture the user already chose where it is. */
+  const setImageIfAbsent = useCallback(
+    async (name: string, dataUri: string) => {
+      const key = imageKey(name);
+      if (mapRef.current[key]) return false;
+      await persist({ ...mapRef.current, [key]: dataUri });
+      return true;
+    },
+    [persist],
   );
 
   const clearImage = useCallback(
     async (name: string) => {
-      const next = { ...map };
+      const next = { ...mapRef.current };
       delete next[imageKey(name)];
       await persist(next);
     },
-    [map, persist],
+    [persist],
   );
 
   /** Keep the picture attached when a device is renamed. */
@@ -106,15 +132,15 @@ export function useImageMap(storeFile: AppStoreFile, storeKey: string) {
     async (fromName: string, toName: string) => {
       const from = imageKey(fromName);
       const to = imageKey(toName);
-      if (from === to || !map[from]) return;
-      const next = { ...map, [to]: map[from] };
+      if (from === to || !mapRef.current[from]) return;
+      const next = { ...mapRef.current, [to]: mapRef.current[from] };
       delete next[from];
       await persist(next);
     },
-    [map, persist],
+    [persist],
   );
 
   const imageFor = useCallback((name: string) => map[imageKey(name)], [map]);
 
-  return { map, imageFor, setImage, clearImage, moveImage };
+  return { map, ready, imageFor, setImage, setImageIfAbsent, clearImage, moveImage };
 }

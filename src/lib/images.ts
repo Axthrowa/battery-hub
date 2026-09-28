@@ -62,13 +62,15 @@ export const BACKDROP_BLUR = 26;
  * losing every card's picture should not be the price of clearing the logos.
  */
 export function useCardImages() {
-  const { imageFor, setImage, clearImage, moveImage } = useImageMap(
+  const { ready, imageFor, setImage, setImageIfAbsent, clearImage, moveImage } = useImageMap(
     "card-images.json",
     "cardImages",
   );
   return {
+    cardImagesReady: ready,
     cardImageFor: imageFor,
     setCardImage: setImage,
+    setCardImageIfAbsent: setImageIfAbsent,
     clearCardImage: clearImage,
     moveCardImage: moveImage,
   };

@@ -245,6 +245,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       show: t("trayShow"),
       settings: t("traySettings"),
       quit: t("trayQuit"),
+      empty: t("trayEmpty"),
     });
   }, [ready, settings.locale, t]);
 

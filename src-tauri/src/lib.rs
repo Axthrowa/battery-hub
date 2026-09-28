@@ -1,5 +1,6 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 mod devices;
+mod images;
 mod tray_battery;
 
 use std::collections::{HashMap, HashSet};
@@ -10,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use devices::discover::DeviceCandidate;
 use devices::learned::LearnedDevice;
 use devices::{BatteryReading, DeviceReading, DeviceSnapshot};
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, Emitter, Manager, RunEvent, State, WebviewWindowBuilder, Window, WindowEvent, Wry,
@@ -327,16 +328,12 @@ fn allowed_app_store(file: &str, key: &str) -> bool {
     )
 }
 
-const DEVICE_ITEM_IDS: &[&str] = &[
-    "dev-0", "dev-1", "dev-2", "dev-3", "dev-4", "dev-5", "dev-6", "dev-7",
-];
-const TRAY_DEVICE_SLOTS: usize = 8;
-
-struct TrayItems {
-    devices: Vec<MenuItem<Wry>>,
-    show: MenuItem<Wry>,
-    settings: MenuItem<Wry>,
-    quit: MenuItem<Wry>,
+#[derive(Clone)]
+struct TrayLabels {
+    show: String,
+    settings: String,
+    quit: String,
+    empty: String,
 }
 
 struct Shared {
@@ -349,7 +346,7 @@ struct Shared {
     last_snapshot: Mutex<Option<DeviceSnapshot>>,
     last_tooltip: Mutex<String>,
     last_tray_fingerprint: Mutex<String>,
-    tray_items: Mutex<Option<TrayItems>>,
+    tray_labels: Mutex<TrayLabels>,
     connected: AtomicBool,
     /// Receivers and paired endpoints still need retries even when no reader
     /// can currently report a percentage (for example, just after unplug).
@@ -393,7 +390,12 @@ impl Shared {
             last_snapshot: Mutex::new(None),
             last_tooltip: Mutex::new(String::new()),
             last_tray_fingerprint: Mutex::new(String::new()),
-            tray_items: Mutex::new(None),
+            tray_labels: Mutex::new(TrayLabels {
+                show: "Göster".into(),
+                settings: "Ayarlar".into(),
+                quit: "Çıkış".into(),
+                empty: "Cihaz yok".into(),
+            }),
             connected: AtomicBool::new(false),
             radio_present: AtomicBool::new(false),
             charging: AtomicBool::new(false),
@@ -488,6 +490,59 @@ fn tray_fingerprint(snapshot: &DeviceSnapshot) -> String {
         .join(";")
 }
 
+/// Devices that are reading a battery, or are connected even if the level is missing.
+fn tray_menu_lines(snapshot: &DeviceSnapshot) -> Vec<(String, bool)> {
+    snapshot
+        .devices
+        .iter()
+        .filter(|device| device.ok || device.present)
+        .map(|device| (device.tray_line(), device.ok))
+        .collect()
+}
+
+fn tray_menu(
+    app: &AppHandle,
+    labels: &TrayLabels,
+    lines: &[(String, bool)],
+) -> tauri::Result<Menu<Wry>> {
+    let mut devices = Vec::new();
+    if lines.is_empty() {
+        devices.push(MenuItem::with_id(
+            app,
+            "dev-empty",
+            &labels.empty,
+            false,
+            None::<&str>,
+        )?);
+    } else {
+        for (index, (text, enabled)) in lines.iter().enumerate() {
+            devices.push(MenuItem::with_id(
+                app,
+                format!("dev-{index}"),
+                text,
+                *enabled,
+                None::<&str>,
+            )?);
+        }
+    }
+    let show = MenuItem::with_id(app, "show", &labels.show, true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", &labels.settings, true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", &labels.quit, true, None::<&str>)?;
+    let head = PredefinedMenuItem::separator(app)?;
+    let sep = PredefinedMenuItem::separator(app)?;
+
+    let mut refs: Vec<&dyn IsMenuItem<Wry>> = Vec::new();
+    for item in &devices {
+        refs.push(item);
+    }
+    refs.push(&head);
+    refs.push(&show);
+    refs.push(&settings);
+    refs.push(&sep);
+    refs.push(&quit);
+    Menu::with_items(app, &refs)
+}
+
 fn apply_tray(app: &AppHandle, shared: &Shared) {
     let snapshot = shared.last_snapshot.lock().unwrap().clone();
     let locale = shared.locale.lock().unwrap().clone();
@@ -508,36 +563,15 @@ fn apply_tray(app: &AppHandle, shared: &Shared) {
         let _ = tray.set_tooltip(Some(&tip));
         if let Some(percent) = snapshot.as_ref().and_then(tray_battery::lowest_percent) {
             let _ = tray.set_icon(Some(tray_battery::icon(percent)));
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_icon(tray_battery::icon(percent));
-            }
         } else if let Ok(icon) =
             tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))
         {
             let _ = tray.set_icon(Some(icon));
         }
-    }
-
-    let Some(ref snap) = snapshot else {
-        return;
-    };
-    if let Some(items) = shared.tray_items.lock().unwrap().as_ref() {
-        let list: Vec<&DeviceReading> = if snap.online.is_empty() {
-            snap.devices.iter().filter(|d| d.present).collect()
-        } else {
-            snap.online.iter().collect()
-        };
-        for (i, item) in items.devices.iter().enumerate() {
-            if let Some(dev) = list.get(i) {
-                let _ = item.set_text(dev.tray_line());
-                let _ = item.set_enabled(dev.ok);
-            } else if i == 0 && list.is_empty() {
-                let _ = item.set_text("No devices");
-                let _ = item.set_enabled(false);
-            } else {
-                let _ = item.set_text("—");
-                let _ = item.set_enabled(false);
-            }
+        let labels = shared.tray_labels.lock().unwrap().clone();
+        let lines = snapshot.as_ref().map(tray_menu_lines).unwrap_or_default();
+        if let Ok(menu) = tray_menu(app, &labels, &lines) {
+            let _ = tray.set_menu(Some(menu));
         }
     }
 }
@@ -1510,14 +1544,25 @@ fn apply_localization(
     show: String,
     settings: String,
     quit: String,
+    empty: String,
 ) {
     *state.locale.lock().unwrap() = locale;
-    if let Some(items) = state.tray_items.lock().unwrap().as_ref() {
-        let _ = items.show.set_text(show);
-        let _ = items.settings.set_text(settings);
-        let _ = items.quit.set_text(quit);
-    }
+    *state.tray_labels.lock().unwrap() = TrayLabels {
+        show,
+        settings,
+        quit,
+        empty,
+    };
+    *state.last_tooltip.lock().unwrap() = String::new();
+    *state.last_tray_fingerprint.lock().unwrap() = String::new();
     apply_tray(&app, &state);
+}
+
+#[tauri::command]
+async fn lookup_device_image(brand: String, model: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || images::lookup(&brand, &model))
+        .await
+        .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -1584,6 +1629,7 @@ pub fn run() {
             app_store_get,
             app_store_set,
             apply_localization,
+            lookup_device_image,
             close_to_tray
         ])
         .on_window_event(|window, event| match event {
@@ -1648,49 +1694,19 @@ pub fn run() {
                 }
             }
 
-            let mut device_items = Vec::with_capacity(TRAY_DEVICE_SLOTS);
-            for id in DEVICE_ITEM_IDS.iter().take(TRAY_DEVICE_SLOTS) {
-                device_items.push(MenuItem::with_id(app, *id, "—", false, None::<&str>)?);
-            }
-            let show = MenuItem::with_id(app, "show", "Göster", true, None::<&str>)?;
-            let settings = MenuItem::with_id(app, "settings", "Ayarlar", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Çıkış", true, None::<&str>)?;
-            let separator = PredefinedMenuItem::separator(app)?;
-            let head_separator = PredefinedMenuItem::separator(app)?;
-
-            let menu = Menu::with_items(
-                app,
-                &[
-                    &device_items[0],
-                    &device_items[1],
-                    &device_items[2],
-                    &device_items[3],
-                    &device_items[4],
-                    &device_items[5],
-                    &device_items[6],
-                    &device_items[7],
-                    &head_separator,
-                    &show,
-                    &settings,
-                    &separator,
-                    &quit,
-                ],
-            )?;
-
             let state = app.state::<Arc<Shared>>().inner().clone();
             load_settings_from_store(app.handle(), &state);
             load_charge_history(app.handle(), &state);
             if !state.locale.lock().unwrap().starts_with("tr") {
-                let _ = show.set_text("Show");
-                let _ = settings.set_text("Settings");
-                let _ = quit.set_text("Quit");
+                *state.tray_labels.lock().unwrap() = TrayLabels {
+                    show: "Show".into(),
+                    settings: "Settings".into(),
+                    quit: "Quit".into(),
+                    empty: "No devices".into(),
+                };
             }
-            *state.tray_items.lock().unwrap() = Some(TrayItems {
-                devices: device_items,
-                show: show.clone(),
-                settings: settings.clone(),
-                quit: quit.clone(),
-            });
+            let labels = state.tray_labels.lock().unwrap().clone();
+            let menu = tray_menu(app.handle(), &labels, &[])?;
 
             let mut tray = TrayIconBuilder::with_id(TRAY_ID)
                 .menu(&menu)
@@ -1780,6 +1796,37 @@ mod tests {
     use super::*;
 
     const MINUTE: u64 = 60 * 1000;
+
+    #[test]
+    fn tray_menu_keeps_live_devices_and_drops_empty_slots() {
+        let online = DeviceReading::ok(devices::Brand::new("ajazz"), "Ajazz AJ159 Apex", "2.4 GHz", 70, false);
+        let missing = DeviceReading::failed(devices::Brand::new("generic"), "Gone", "2.4 GHz", "offline", false);
+        let present = DeviceReading::failed(
+            devices::Brand::new("generic"),
+            "Headset",
+            "Bluetooth",
+            "no battery",
+            true,
+        );
+        let snapshot = DeviceSnapshot {
+            online: vec![online.clone()],
+            devices: vec![online, missing, present],
+            updated_at_ms: 0,
+            primary: BatteryReading::from(&DeviceReading::ok(
+                devices::Brand::new("ajazz"),
+                "Ajazz AJ159 Apex",
+                "2.4 GHz",
+                70,
+                false,
+            )),
+        };
+        let lines = tray_menu_lines(&snapshot);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].0.contains("AJ159"));
+        assert!(lines[0].1);
+        assert!(lines[1].0.contains("Headset"));
+        assert!(!lines[1].1);
+    }
 
     #[test]
     fn open_dashboard_polls_for_cable_handoffs_without_changing_tray_cadence() {

@@ -89,6 +89,8 @@ interface DeviceCardProps {
   dayShortLabel: string;
   hourShortLabel: string;
   minuteShortLabel: string;
+  statsLabel: string;
+  onOpenStats: () => void;
 }
 
 function durationLabel(ms: number, day: string, hour: string, minute: string) {
@@ -134,6 +136,8 @@ export function DeviceCard({
   dayShortLabel,
   hourShortLabel,
   minuteShortLabel,
+  statsLabel,
+  onOpenStats,
 }: DeviceCardProps) {
   const frame = useRef<HTMLElement>(null);
   const online = device.ok;
@@ -233,6 +237,7 @@ export function DeviceCard({
           kind={device.kind}
           image={device.image}
           catalogImage={device.catalogImage}
+          photo={image}
           accent={accent}
           title={displayName}
         />
@@ -293,6 +298,9 @@ export function DeviceCard({
 
       <div className="device-meta">
         <p className="device-time">{updatedLabel} · {timeLabel}</p>
+        <button type="button" className="device-stats-button" onClick={onOpenStats}>
+          {statsLabel}
+        </button>
         {onPickImage ? (
           <span className="device-image-actions">
             <button

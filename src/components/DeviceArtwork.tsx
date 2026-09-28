@@ -5,6 +5,8 @@ interface DeviceArtworkProps {
   kind: DeviceKind;
   image: string | null;
   catalogImage?: string | null;
+  /** A picture saved for this card. It stands in for the type silhouette. */
+  photo?: string | null;
   accent: string;
   title: string;
 }
@@ -84,12 +86,17 @@ function DeviceSilhouette({ kind }: { kind: DeviceKind }) {
   }
 }
 
-/** Catalog artwork, Windows' thumbnail, then a local device-type silhouette. */
-export function DeviceArtwork({ kind, image, catalogImage, accent, title }: DeviceArtworkProps) {
+/**
+ * Catalog artwork, then a saved product picture. Windows' thumbnail is only
+ * used when the device type itself is unknown — a headset with no battery
+ * data should still look like a headset.
+ */
+export function DeviceArtwork({ kind, image, catalogImage, photo, accent, title }: DeviceArtworkProps) {
   const [failedSources, setFailedSources] = useState<string[]>([]);
 
-  useEffect(() => setFailedSources([]), [catalogImage, image]);
-  const sources = [catalogImage, image].filter((source): source is string => !!source);
+  useEffect(() => setFailedSources([]), [catalogImage, image, photo]);
+  const windowsThumb = kind === "device" ? image : null;
+  const sources = [catalogImage, photo, windowsThumb].filter((source): source is string => !!source);
   const activeImage = sources.find((source) => !failedSources.includes(source));
 
   return (

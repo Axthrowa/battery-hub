@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import packageInfo from "../package.json";
+import appIcon from "../src-tauri/icons/128x128.png";
 import { AddDeviceModal } from "./components/AddDeviceModal";
+import { ChargeStatsModal } from "./components/ChargeStatsModal";
 import { DeviceCard } from "./components/DeviceCard";
 import { SettingsModal } from "./components/SettingsModal";
 import { useSettings } from "./context/SettingsContext";
@@ -17,8 +19,16 @@ import {
   useCardImages,
 } from "./lib/images";
 import type { ImageTarget } from "./lib/images";
+import {
+  clearImageLookup,
+  imageAttemptId,
+  imageLookupBusy,
+  lookupDeviceImage,
+  markImageLookup,
+  readImageAttempts,
+  rememberImageAttempt,
+} from "./lib/deviceImage";
 import { pickLogoFile, useLogos } from "./lib/logos";
-import { previewDevices } from "./lib/previewDevices";
 import {
   EVENT_BATTERY,
   EVENT_DEVICES,
@@ -71,13 +81,19 @@ export default function App() {
   const { t } = useTranslation();
   const { settings, ready } = useSettings();
   const { logoFor, setLogo, clearLogo, moveLogo } = useLogos();
-  const { cardImageFor, setCardImage, clearCardImage, moveCardImage } = useCardImages();
+  const {
+    cardImagesReady,
+    cardImageFor,
+    setCardImage,
+    setCardImageIfAbsent,
+    clearCardImage,
+    moveCardImage,
+  } = useCardImages();
   const [reading, setReading] = useState<BatteryReading | null>(null);
-  const [devices, setDevices] = useState<DeviceSnapshot | null>(() =>
-    import.meta.env.DEV && !isTauri && new URLSearchParams(window.location.search).has("preview")
-      ? previewDevices()
-      : null,
-  );
+  const [devices, setDevices] = useState<DeviceSnapshot | null>(null);
+  const [statsId, setStatsId] = useState<string | null>(null);
+  const devicesRef = useRef<DeviceSnapshot | null>(null);
+  devicesRef.current = devices;
   const [refreshing, setRefreshing] = useState(isTauri);
   const [searching, setSearching] = useState(isTauri);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -99,6 +115,51 @@ export default function App() {
   const latestReadingAtRef = useRef(0);
   const latestDevicesAtRef = useRef(0);
   const devicesFrame = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!import.meta.env.DEV || isTauri) return;
+    if (!new URLSearchParams(window.location.search).has("preview")) return;
+    let cancelled = false;
+    void import("./lib/previewDevices").then((mod) => {
+      if (!cancelled) setDevices(mod.previewDevices());
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!cardImagesReady || !isTauri) return;
+    const list = visibleDevices(devices);
+    let cancelled = false;
+    void (async () => {
+      for (const device of list) {
+        if (cancelled) return;
+        const model = (device.model || device.product).trim();
+        const attempt = imageAttemptId(device.brandLabel, model);
+        if (model.length < 3) continue;
+        if (cardImageFor(artworkKey(device))) {
+          if (!readImageAttempts().has(attempt)) rememberImageAttempt(attempt);
+          continue;
+        }
+        if (readImageAttempts().has(attempt) || imageLookupBusy(attempt)) continue;
+        markImageLookup(attempt);
+        const uri = await lookupDeviceImage(device.brandLabel, model);
+        clearImageLookup(attempt);
+        if (uri === undefined) continue;
+        rememberImageAttempt(attempt);
+        if (cancelled || !uri) continue;
+        for (const item of visibleDevices(devicesRef.current)) {
+          const itemModel = (item.model || item.product).trim();
+          if (imageAttemptId(item.brandLabel, itemModel) !== attempt) continue;
+          await setCardImageIfAbsent(artworkKey(item), uri);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [devices, cardImagesReady, cardImageFor, setCardImageIfAbsent]);
 
   const finishRefresh = useCallback(() => {
     refreshPendingRef.current = null;
@@ -290,10 +351,7 @@ export default function App() {
       <header className="app-header">
         <div className="app-brand">
           <span className="app-mark" aria-hidden="true">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="2.5" y="6" width="18" height="12" rx="2.5" />
-              <path d="M22 10v4M6.5 12h4l1.5-2.5L14 15l1.5-3h2" />
-            </svg>
+            <img src={appIcon} alt="" width={43} height={43} draggable={false} />
           </span>
           <div className="app-brand-copy">
             <p className="app-eyebrow">{t("brandKicker")}</p>
@@ -417,6 +475,8 @@ export default function App() {
                 dayShortLabel={t("dayShort")}
                 hourShortLabel={t("hourShort")}
                 minuteShortLabel={t("minuteShort")}
+                statsLabel={t("stats")}
+                onOpenStats={() => setStatsId(device.deviceId || artworkKey(device))}
               />
             );
           })}
@@ -501,10 +561,16 @@ export default function App() {
       <AddDeviceModal
         open={addOpen}
         onClose={() => setAddOpen(false)}
+        monitored={visibleDevices(devices)}
         logoFor={logoFor}
         onPickLogo={pickLogo}
         onClearLogo={clearLogo}
         onRenameLogo={renameArtwork}
+      />
+      <ChargeStatsModal
+        device={visibleDevices(devices).find((device) => (device.deviceId || artworkKey(device)) === statsId) ?? null}
+        locale={settings.locale}
+        onClose={() => setStatsId(null)}
       />
     </div>
   );
