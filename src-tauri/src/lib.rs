@@ -350,14 +350,6 @@ fn judge_charge(watch: &mut ChargeWatch, percent: u8, now: u64) -> Charge {
         watch.stale = true;
     }
 
-    // A gauge that has reached 99 while the cable is connected has hit the
-    // ceiling these devices use. Waiting a quarter of an hour, or demanding a
-    // climb that already happened before we were looking, left the card at 99.
-    if percent >= 99 {
-        watch.stale = false;
-        return Charge::Full;
-    }
-
     let waited = now.saturating_sub(watch.since_ms);
     // A level that has stopped moving means one of two things, and which one
     // depends on whether it was ever seen to move at all: at the top of a gauge
@@ -1142,16 +1134,9 @@ fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mut DeviceSna
                 previous.entry(key.clone()).or_insert(level);
             }
         }
-        let Some(raw) = device.percent.filter(|_| device.ok) else {
+        let Some(percent) = device.percent.filter(|_| device.ok) else {
             continue;
         };
-        // The same ceiling: show 100 once the hardware stops at 99. A true
-        // step down only starts at 98, so the number does not fall back to 99
-        // the moment the cable flag drops.
-        let percent = if raw >= 99 { 100 } else { raw };
-        if percent != raw {
-            device.percent = Some(percent);
-        }
         let eligible = can_alert_for(device);
         if eligible && note_level(&mut previous, &key, percent) {
             // Some devices report no charging flag at all. Reaching 100%
@@ -2120,15 +2105,18 @@ mod tests {
         assert_eq!(judge_charge(&mut watch, 97, settled), Charge::Full);
     }
 
-    /// The BlackShark case: it sits on 99% for the whole end of the charge and
-    /// the old stall never promoted the number, so the card could not say 100.
+    /// 99 is a real gauge reading. Promoting it to 100 made every device near
+    /// the top flicker between the hardware's 99 and a number we invented.
     #[test]
-    fn ninety_nine_on_the_cable_is_already_full() {
+    fn ninety_nine_stays_the_reported_level() {
         let start = 10 * MINUTE;
         let mut watch = watch_at(90, start);
-        assert_eq!(judge_charge(&mut watch, 99, start + MINUTE), Charge::Full);
+        assert_eq!(
+            judge_charge(&mut watch, 99, start + MINUTE),
+            Charge::Filling
+        );
         assert!(watch.climbed);
-        assert!(claim_full_completion(&mut watch, Charge::Full));
+        assert!(!claim_full_completion(&mut watch, Charge::Filling));
     }
 
     /// The phantom the log shows: 95% sat there claiming the cable, never
