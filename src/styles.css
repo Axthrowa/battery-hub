@@ -451,6 +451,15 @@
   transition: border-color 160ms, transform 160ms, box-shadow 160ms;
 }
 .device-card:hover { border-color: color-mix(in srgb, var(--device-accent) 40%, var(--ui-line)); }
+.device-card.has-cutout .device-name,
+.device-card.has-cutout .device-maker,
+.device-card.has-cutout .device-status,
+.device-card.has-cutout .device-number,
+.device-card.has-cutout .device-time,
+.device-card.has-cutout .device-level-caption,
+.device-card.has-cutout .device-stats-button {
+  text-shadow: 0 1px 1px color-mix(in srgb, var(--ui-surface) 92%, black);
+}
 .device-card-top { display: flex; min-width: 0; align-items: flex-start; gap: 10px; }
 .device-identity { min-width: 0; flex: 1; }
 .device-maker {

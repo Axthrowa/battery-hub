@@ -156,10 +156,16 @@ export function DeviceCard({
     ? null
     : cutout
       ? {
-          backgroundImage: `url(${image})`,
+          backgroundImage:
+            "linear-gradient(180deg," +
+            " color-mix(in srgb, var(--ui-surface) 84%, transparent)," +
+            " color-mix(in srgb, var(--ui-surface) 42%, transparent) 36%," +
+            " color-mix(in srgb, var(--ui-surface) 48%, transparent) 64%," +
+            " color-mix(in srgb, var(--ui-surface) 88%, transparent))," +
+            `url(${image})`,
           backgroundRepeat: "no-repeat",
           backgroundPosition: "center",
-          backgroundSize: "contain",
+          backgroundSize: "auto, contain",
         }
       : {
           backgroundImage:
@@ -174,7 +180,7 @@ export function DeviceCard({
   return (
     <article
       ref={frame}
-      className="device-card card-enter group"
+      className={`device-card card-enter group${cutout ? " has-cutout" : ""}`}
       data-state={!online ? "detected" : device.full ? "full" : device.charging ? "charging" : percent !== null && percent <= 20 ? "low" : "normal"}
       style={{
         "--device-accent": accent,
