@@ -764,10 +764,11 @@ fn apply_tray(app: &AppHandle, shared: &Shared) {
 
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let _ = tray.set_tooltip(Some(&tip));
-        if snapshot.as_ref().is_some_and(tray_battery::any_charging) {
+        let charging = snapshot.as_ref().is_some_and(tray_battery::any_charging);
+        if let Some(percent) = snapshot.as_ref().and_then(tray_battery::lowest_percent) {
+            let _ = tray.set_icon(Some(tray_battery::icon(percent, charging)));
+        } else if charging {
             let _ = tray.set_icon(Some(tray_battery::charging_icon()));
-        } else if let Some(percent) = snapshot.as_ref().and_then(tray_battery::lowest_percent) {
-            let _ = tray.set_icon(Some(tray_battery::icon(percent)));
         } else if let Ok(icon) =
             tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))
         {

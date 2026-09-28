@@ -514,6 +514,9 @@
   background: #56d69a;
 }
 .device-card[data-state="detected"] .device-status-dot { background: #e5b462; }
+.device-card[data-state="offline"] .device-status-dot { background: #6b7280; }
+.device-card[data-state="offline"] .device-level,
+.device-card[data-state="offline"] .device-artwork { opacity: 0.6; }
 .device-card[data-state="low"] .device-status-dot { background: #ef7777; }
 .device-artwork { border-color: var(--ui-line); background: var(--ui-raised); }
 .device-level {
