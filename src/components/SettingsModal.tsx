@@ -41,10 +41,11 @@ const INTERFACE_THEMES = [
   { id: "glass", labelKey: "uiGlass", hintKey: "uiGlassHint" },
   { id: "studio", labelKey: "uiStudio", hintKey: "uiStudioHint" },
   { id: "compact", labelKey: "uiCompact", hintKey: "uiCompactHint" },
+  { id: "mosaic", labelKey: "uiMosaic", hintKey: "uiMosaicHint" },
 ] as const satisfies ReadonlyArray<{
   id: InterfaceTheme;
-  labelKey: "uiClassic" | "uiGlass" | "uiStudio" | "uiCompact";
-  hintKey: "uiClassicHint" | "uiGlassHint" | "uiStudioHint" | "uiCompactHint";
+  labelKey: "uiClassic" | "uiGlass" | "uiStudio" | "uiCompact" | "uiMosaic";
+  hintKey: "uiClassicHint" | "uiGlassHint" | "uiStudioHint" | "uiCompactHint" | "uiMosaicHint";
 }>;
 
 type SettingsTab = "appearance" | "general" | "notifications" | "images";
@@ -321,6 +322,17 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
                   {t(item.labelKey)}
                 </Choice>
               ))}
+            </div>
+          </Section>
+
+          <Section title={t("cardsPerRow")} hint={t("cardsPerRowHint")}>
+            <div className="grid grid-cols-2 gap-2" role="group" aria-label={t("cardsPerRow")}>
+              <Choice active={settings.deviceColumns === 1} onClick={() => void update({ deviceColumns: 1 })}>
+                {t("oneCardPerRow")}
+              </Choice>
+              <Choice active={settings.deviceColumns === 2} onClick={() => void update({ deviceColumns: 2 })}>
+                {t("twoCardsPerRow")}
+              </Choice>
             </div>
           </Section>
 

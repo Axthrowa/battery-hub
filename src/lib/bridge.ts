@@ -57,6 +57,17 @@ export interface DeviceReading {
   kind: DeviceKind;
   /** On the cable with nothing left to take. */
   full: boolean;
+  /** When Battery Hub observed the latest completed charge. */
+  fullChargedAtMs?: number | null;
+  /** Current full-to-recharge wall-clock runtime, or its final value. */
+  batteryRuntimeMs?: number | null;
+  /** Previous completed full-to-recharge runtime. */
+  previousBatteryRuntimeMs?: number | null;
+  /** Percentage points used since the recorded full charge. */
+  consumedPercent?: number | null;
+  /** Percentage points used during the previous completed cycle. */
+  previousConsumedPercent?: number | null;
+  batteryRuntimeComplete?: boolean;
   updatedAtMs: number;
 }
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
+import packageInfo from "../package.json";
 import { AddDeviceModal } from "./components/AddDeviceModal";
 import { DeviceCard } from "./components/DeviceCard";
 import { SettingsModal } from "./components/SettingsModal";
@@ -282,7 +283,7 @@ export default function App() {
   const lowCount = cards.filter(
     (device) => device.ok && device.percent !== null && device.percent <= 20,
   ).length;
-  const chargingCount = cards.filter((device) => device.ok && device.charging).length;
+  const chargingCount = cards.filter((device) => device.ok && device.charging && !device.full).length;
 
   return (
     <div className="app-shell">
@@ -365,7 +366,7 @@ export default function App() {
           <span className="device-count" aria-label={`${cards.length} ${t("devicesTitle")}`}>{cards.length}</span>
         </div>
 
-        <div className="device-grid">
+        <div className="device-grid" data-columns={settings.deviceColumns}>
           {cards.map((device, index) => {
             const artwork = artworkKey(device);
             const legacyArtwork = device.product.trim();
@@ -409,6 +410,13 @@ export default function App() {
                 updatedLabel={t("updatedAt")}
                 lowBatteryLabel={t("lowBatteryCount")}
                 healthyLabel={t("batteryNormal")}
+                fullAtLabel={t("fullAt")}
+                usedChargeLabel={t("usedCharge")}
+                currentRuntimeLabel={t("currentRuntime")}
+                previousRuntimeLabel={t("previousRuntime")}
+                dayShortLabel={t("dayShort")}
+                hourShortLabel={t("hourShort")}
+                minuteShortLabel={t("minuteShort")}
               />
             );
           })}
@@ -452,7 +460,9 @@ export default function App() {
         </div>
 
         <div className="app-footnote">
-          <span>Created by AxthrowA</span>
+          <span className="app-credit">Created by AxthrowA</span>
+          <span className="footnote-divider" aria-hidden="true">·</span>
+          <span className="app-version">v{packageInfo.version}</span>
           <span className="footnote-divider" aria-hidden="true">·</span>
           <span>
             {t("minimizeHint")}

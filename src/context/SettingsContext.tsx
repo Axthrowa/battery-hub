@@ -21,7 +21,7 @@ import {
 
 /** `system` follows the Windows light/dark setting. */
 export type Theme = "system" | "dark" | "light";
-export type InterfaceTheme = "classic" | "glass" | "studio" | "compact";
+export type InterfaceTheme = "classic" | "glass" | "studio" | "compact" | "mosaic";
 
 export interface Settings {
   locale: Locale;
@@ -29,6 +29,7 @@ export interface Settings {
   autostart: boolean;
   theme: Theme;
   interfaceTheme: InterfaceTheme;
+  deviceColumns: 1 | 2;
   /** Hex from `ACCENTS`, or any colour previously stored. */
   accent: string;
   /** Which ground the panel is drawn on — see `styles.css`. */
@@ -49,6 +50,7 @@ const DEFAULTS: Settings = {
   autostart: false,
   theme: "dark",
   interfaceTheme: "classic",
+  deviceColumns: 2,
   accent: DEFAULT_ACCENT,
   background: DEFAULT_BACKGROUND,
   notificationSound: true,
@@ -70,6 +72,7 @@ function paint(settings: Settings) {
   root.dataset.theme =
     settings.theme === "system" ? (prefersDark() ? "dark" : "light") : settings.theme;
   root.dataset.ui = settings.interfaceTheme;
+  root.dataset.deviceColumns = String(settings.deviceColumns);
   // A picture wins over the chosen ground; without one the ground stands.
   root.dataset.bg = settings.backgroundImage ? "image" : settings.background;
   root.style.setProperty("--bh-accent", settings.accent);
@@ -131,9 +134,11 @@ function sanitize(raw: unknown): Settings {
     interfaceTheme:
       value.interfaceTheme === "glass" ||
       value.interfaceTheme === "studio" ||
-      value.interfaceTheme === "compact"
+      value.interfaceTheme === "compact" ||
+      value.interfaceTheme === "mosaic"
         ? value.interfaceTheme
         : DEFAULTS.interfaceTheme,
+    deviceColumns: value.deviceColumns === 1 ? 1 : 2,
     accent:
       typeof value.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(value.accent)
         ? value.accent

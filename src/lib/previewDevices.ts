@@ -24,6 +24,12 @@ export function previewDevices(): DeviceSnapshot {
     productId: 0,
     kind: "device",
     full: false,
+    fullChargedAtMs: now - 31 * 60 * 60 * 1000,
+    batteryRuntimeMs: 31 * 60 * 60 * 1000 + 40 * 60 * 1000,
+    previousBatteryRuntimeMs: 52 * 60 * 60 * 1000,
+    consumedPercent: 22,
+    previousConsumedPercent: 61,
+    batteryRuntimeComplete: false,
     updatedAtMs: now,
   };
   const devices: DeviceReading[] = [
@@ -37,7 +43,6 @@ export function previewDevices(): DeviceSnapshot {
       product: "PRO X SUPERLIGHT 2",
       kind: "mouse",
       percent: 78,
-      charging: true,
       catalogImage: "/devices/logitech-pro-x2-superstrike.svg",
     },
     {
@@ -50,6 +55,10 @@ export function previewDevices(): DeviceSnapshot {
       product: "Aula F75",
       kind: "keyboard",
       percent: 16,
+      consumedPercent: 84,
+      batteryRuntimeMs: 46 * 60 * 60 * 1000,
+      previousBatteryRuntimeMs: null,
+      previousConsumedPercent: null,
       catalogImage: "/devices/aula-f75.svg",
     },
     {
@@ -63,6 +72,10 @@ export function previewDevices(): DeviceSnapshot {
       kind: "headset",
       percent: 100,
       full: true,
+      charging: true,
+      fullChargedAtMs: now - 25 * 60 * 1000,
+      batteryRuntimeMs: 0,
+      consumedPercent: 0,
       catalogImage: "/devices/razer-blackshark-v2-hyperspeed.svg",
     },
   ];
@@ -73,7 +86,7 @@ export function previewDevices(): DeviceSnapshot {
     primary: {
       ok: true,
       percent: 78,
-      charging: true,
+      charging: false,
       transport: "2.4 GHz",
       product: "PRO X SUPERLIGHT 2",
       error: null,

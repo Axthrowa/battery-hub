@@ -4,6 +4,7 @@ import type { DeviceReading } from "../lib/bridge";
 import { BrandLogo, brandAccent } from "./BrandLogo";
 import { levelColor } from "./BatteryRing";
 import { DeviceArtwork } from "./DeviceArtwork";
+import { BatteryGlyph } from "./BatteryGlyph";
 
 /** Nothing left to take — the cable can come out. */
 function FullMark({ color, title }: { color: string; title?: string }) {
@@ -81,6 +82,23 @@ interface DeviceCardProps {
   updatedLabel: string;
   lowBatteryLabel: string;
   healthyLabel: string;
+  fullAtLabel: string;
+  usedChargeLabel: string;
+  currentRuntimeLabel: string;
+  previousRuntimeLabel: string;
+  dayShortLabel: string;
+  hourShortLabel: string;
+  minuteShortLabel: string;
+}
+
+function durationLabel(ms: number, day: string, hour: string, minute: string) {
+  const totalMinutes = Math.max(0, Math.floor(ms / 60_000));
+  const days = Math.floor(totalMinutes / 1_440);
+  const hours = Math.floor((totalMinutes % 1_440) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) return hours > 0 ? `${days}${day} ${hours}${hour}` : `${days}${day}`;
+  if (hours > 0) return minutes > 0 ? `${hours}${hour} ${minutes}${minute}` : `${hours}${hour}`;
+  return `${minutes}${minute}`;
 }
 
 export function DeviceCard({
@@ -109,6 +127,13 @@ export function DeviceCard({
   updatedLabel,
   lowBatteryLabel,
   healthyLabel,
+  fullAtLabel,
+  usedChargeLabel,
+  currentRuntimeLabel,
+  previousRuntimeLabel,
+  dayShortLabel,
+  hourShortLabel,
+  minuteShortLabel,
 }: DeviceCardProps) {
   const frame = useRef<HTMLElement>(null);
   const online = device.ok;
@@ -133,8 +158,25 @@ export function DeviceCard({
         second: "2-digit",
       })
     : "--:--:--";
-
-  const barWidth = online && percent !== null ? Math.max(0, Math.min(100, percent)) : 0;
+  const fullAt = device.fullChargedAtMs
+    ? new Date(device.fullChargedAtMs).toLocaleString(locale === "tr" ? "tr-TR" : "en-US", {
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : null;
+  const runtime = device.batteryRuntimeMs ?? null;
+  const runtimeTitle = device.batteryRuntimeComplete ? previousRuntimeLabel : currentRuntimeLabel;
+  const consumed = device.consumedPercent ?? null;
+  const previousConsumed = device.previousConsumedPercent ?? null;
+  const formatDuration = (ms: number) => durationLabel(ms, dayShortLabel, hourShortLabel, minuteShortLabel);
+  const previousSummary = device.previousBatteryRuntimeMs
+    ? `${previousRuntimeLabel} ${formatDuration(device.previousBatteryRuntimeMs)}${
+        previousConsumed ? ` · ${previousConsumed}%` : ""
+      }`
+    : null;
 
   return (
     <article
@@ -199,10 +241,19 @@ export function DeviceCard({
       <div className="device-level">
         <div className="device-level-main">
           <span className="device-level-caption">{batteryLevelLabel}</span>
-          <span className="device-number" style={{ color: online ? color : undefined }}>
-            {online && percent !== null ? percent : "—"}
-            {online && percent !== null ? <small>%</small> : null}
-          </span>
+          <div className="device-battery-reading">
+            <BatteryGlyph
+              percent={percent}
+              online={online}
+              charging={device.charging && !device.full}
+              label={batteryLevelLabel}
+              color={color}
+            />
+            <span className="device-number" style={{ color: online ? color : undefined }}>
+              {online && percent !== null ? percent : "—"}
+              {online && percent !== null ? <small>%</small> : null}
+            </span>
+          </div>
         </div>
         {online && device.unverified ? (
           <span
@@ -221,19 +272,24 @@ export function DeviceCard({
         ) : <span className="device-state-pill is-neutral">{online && percent !== null ? healthyLabel : detectedLabel}</span>}
       </div>
 
-      <div
-        className="device-progress"
-        role={online && percent !== null ? "progressbar" : undefined}
-        aria-label={online && percent !== null ? batteryLevelLabel : undefined}
-        aria-valuemin={online && percent !== null ? 0 : undefined}
-        aria-valuemax={online && percent !== null ? 100 : undefined}
-        aria-valuenow={online && percent !== null ? percent : undefined}
-      >
-        <div
-          className="device-progress-fill"
-          style={{ width: `${barWidth}%`, backgroundColor: color }}
-        />
-      </div>
+      {fullAt ? (
+        <div className="device-charge-history">
+          <span><strong>{fullAtLabel}</strong> {fullAt}</span>
+          {consumed !== null && consumed > 0 ? (
+            <span><strong>{usedChargeLabel}</strong> {consumed}%</span>
+          ) : null}
+          {runtime !== null && runtime >= 60_000 ? (
+            <span>
+              <strong>{runtimeTitle}</strong> {formatDuration(runtime)}
+              {!device.batteryRuntimeComplete && previousSummary ? (
+                <small title={previousRuntimeLabel}>{` · ${previousSummary}`}</small>
+              ) : null}
+            </span>
+          ) : !device.batteryRuntimeComplete && previousSummary ? (
+            <span>{previousSummary}</span>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="device-meta">
         <p className="device-time">{updatedLabel} · {timeLabel}</p>

@@ -7,10 +7,17 @@ notes are in [COPYRIGHT.md](COPYRIGHT.md).
 Build, signature, and public-distribution checks are in [RELEASE.md](RELEASE.md).
 
 The redesigned dashboard puts connection state and battery alerts first, with
-clear device cards, a fixed refresh/add toolbar, and four distinct layouts:
-Classic, Glass, Studio, and Compact. Settings are grouped into Appearance,
+clear device cards, a fixed refresh/add toolbar, and five distinct layouts:
+Classic, Glass, Studio, Compact, and Mosaic. The smaller overview leaves more
+space for device cards. Every style defaults to two devices per row, and the
+Appearance settings can switch to one; Mosaic uses smaller square cards.
+Settings are grouped into Appearance,
 General, Alerts, and Images. Light/dark mode, accent colour, and user-selected
 imagery remain adjustable, and the chosen style is restored on reopen.
+Each card records the day and time a device most recently reached a full
+charge, how many percentage points have been used since then, and the
+full-to-recharge runtime. This history is persisted by
+the tray process, so closing the dashboard does not stop the measurement.
 `?preview=1` loads synthetic devices only in the non-Tauri development browser
 for visual QA; the production bundle does not contain this fixture.
 While the dashboard is open, every device reader uses a faster battery-check

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 mod devices;
+mod tray_battery;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -117,6 +118,21 @@ struct ChargeWatch {
 struct LowBatteryAlert {
     consecutive: u8,
     notified: bool,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[serde(default)]
+struct ChargeHistoryEntry {
+    full_at_ms: Option<u64>,
+    /// Level recorded when the charge completed. Older history has none and
+    /// is treated as a full gauge.
+    full_percent: Option<u8>,
+    last_runtime_ms: Option<u64>,
+    previous_runtime_ms: Option<u64>,
+    consumed_percent: Option<u8>,
+    previous_consumed_percent: Option<u8>,
+    cycle_complete: bool,
 }
 
 /// A failed read must not re-arm an already delivered warning. Only a valid
@@ -294,6 +310,8 @@ const SETTINGS_STORE_FILE: &str = "settings.json";
 const SETTINGS_KEY: &str = "settings";
 const SESSION_STORE_FILE: &str = "session.json";
 const SESSION_KEY: &str = "lastSession";
+const CHARGE_HISTORY_STORE_FILE: &str = "charge-history.json";
+const CHARGE_HISTORY_KEY: &str = "devices";
 /// Only these three user-facing stores may cross the WebView/Rust boundary.
 /// Session state is written by Rust alone.
 const LOGOS_STORE_FILE: &str = "logos.json";
@@ -358,6 +376,9 @@ struct Shared {
     /// Last valid level in the immediately preceding completed snapshot. This
     /// catches 99 -> 100 even when firmware omits the charging flag.
     last_valid_percent: Mutex<HashMap<String, u8>>,
+    /// Full-charge timestamps and measured battery runtimes, persisted across
+    /// tray restarts and application upgrades.
+    charge_history: Mutex<HashMap<String, ChargeHistoryEntry>>,
 }
 
 impl Shared {
@@ -387,6 +408,7 @@ impl Shared {
             full_charge_pending: Mutex::new(HashMap::new()),
             charge_watch: Mutex::new(HashMap::new()),
             last_valid_percent: Mutex::new(HashMap::new()),
+            charge_history: Mutex::new(HashMap::new()),
         }
     }
 
@@ -430,18 +452,31 @@ fn effective_poll_seconds(
     }
 }
 
-fn tooltip_for(snapshot: Option<&DeviceSnapshot>) -> String {
+fn tooltip_for(snapshot: Option<&DeviceSnapshot>, locale: &str) -> String {
     let Some(snap) = snapshot else {
         return "Battery Hub".to_string();
     };
     if snap.online.is_empty() {
         return "Battery Hub: offline".to_string();
     }
-    snap.online
+    let lines = snap
+        .online
         .iter()
         .map(DeviceReading::tray_line)
         .collect::<Vec<_>>()
-        .join(" | ")
+        .join(" | ");
+    let tip = match tray_battery::lowest_percent(snap) {
+        Some(lowest) if locale.starts_with("tr") => format!("En düşük pil %{lowest} | {lines}"),
+        Some(lowest) => format!("Lowest battery {lowest}% | {lines}"),
+        None => lines,
+    };
+    // Windows notification-area tooltips are short. Keep the update valid even
+    // with many long product names; the tray menu keeps per-device entries.
+    if tip.chars().count() > 110 {
+        format!("{}…", tip.chars().take(109).collect::<String>())
+    } else {
+        tip
+    }
 }
 
 fn tray_fingerprint(snapshot: &DeviceSnapshot) -> String {
@@ -455,7 +490,8 @@ fn tray_fingerprint(snapshot: &DeviceSnapshot) -> String {
 
 fn apply_tray(app: &AppHandle, shared: &Shared) {
     let snapshot = shared.last_snapshot.lock().unwrap().clone();
-    let tip = tooltip_for(snapshot.as_ref());
+    let locale = shared.locale.lock().unwrap().clone();
+    let tip = tooltip_for(snapshot.as_ref(), &locale);
     let fingerprint = snapshot.as_ref().map(tray_fingerprint).unwrap_or_default();
 
     {
@@ -470,6 +506,16 @@ fn apply_tray(app: &AppHandle, shared: &Shared) {
 
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let _ = tray.set_tooltip(Some(&tip));
+        if let Some(percent) = snapshot.as_ref().and_then(tray_battery::lowest_percent) {
+            let _ = tray.set_icon(Some(tray_battery::icon(percent)));
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_icon(tray_battery::icon(percent));
+            }
+        } else if let Ok(icon) =
+            tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))
+        {
+            let _ = tray.set_icon(Some(icon));
+        }
     }
 
     let Some(ref snap) = snapshot else {
@@ -780,6 +826,130 @@ fn notification_status(app: AppHandle) -> String {
 /// A charge that is really happening gains points. One that claims the cable
 /// and has not gained a point in ten minutes, while nowhere near full, is not
 /// describing this moment and is not shown as charging.
+fn load_charge_history(app: &AppHandle, shared: &Shared) {
+    let Ok(store) = app.store(CHARGE_HISTORY_STORE_FILE) else {
+        return;
+    };
+    let Some(value) = store.get(CHARGE_HISTORY_KEY) else {
+        return;
+    };
+    match serde_json::from_value::<HashMap<String, ChargeHistoryEntry>>(value) {
+        Ok(history) => *shared.charge_history.lock().unwrap() = history,
+        Err(err) => eprintln!("charge history could not be read: {err}"),
+    }
+}
+
+fn save_charge_history(app: &AppHandle, history: &HashMap<String, ChargeHistoryEntry>) {
+    let Ok(value) = serde_json::to_value(history) else {
+        return;
+    };
+    let Ok(store) = app.store(CHARGE_HISTORY_STORE_FILE) else {
+        return;
+    };
+    store.set(CHARGE_HISTORY_KEY, value);
+    if let Err(err) = store.save() {
+        eprintln!("charge history could not be saved: {err}");
+    }
+}
+
+/// Points left on the gauge since the charge we recorded as full.
+fn points_used(full_percent: u8, current: u8) -> u8 {
+    full_percent.saturating_sub(current.min(100))
+}
+
+/// A finish below `FULL_ENOUGH` is the voltage sag some gauges show the
+/// instant the cable comes out. The charge itself had already reached the top.
+fn recorded_full_percent(percent: Option<u8>) -> u8 {
+    match percent {
+        Some(level) if level >= FULL_ENOUGH => level.min(100),
+        _ => 100,
+    }
+}
+
+fn update_charge_history_entry(
+    entry: &mut ChargeHistoryEntry,
+    charging: bool,
+    full: bool,
+    percent: Option<u8>,
+    finished: bool,
+    now: u64,
+) -> bool {
+    if finished {
+        entry.full_at_ms = Some(now);
+        entry.full_percent = Some(recorded_full_percent(percent));
+        entry.last_runtime_ms = Some(0);
+        entry.consumed_percent = Some(0);
+        entry.cycle_complete = false;
+        return true;
+    }
+    let Some(full_at) = entry.full_at_ms else {
+        return false;
+    };
+    let full_level = entry.full_percent.unwrap_or(100);
+    if !entry.cycle_complete
+        && charging
+        && !full
+        && percent.is_some_and(|level| level < FULL_ENOUGH)
+    {
+        let runtime = now.saturating_sub(full_at);
+        entry.last_runtime_ms = Some(runtime);
+        entry.previous_runtime_ms = Some(runtime);
+        if let Some(level) = percent {
+            let used = points_used(full_level, level);
+            entry.consumed_percent = Some(used);
+            entry.previous_consumed_percent = Some(used);
+        }
+        entry.cycle_complete = true;
+        return true;
+    }
+    if !entry.cycle_complete && !charging {
+        entry.last_runtime_ms = Some(now.saturating_sub(full_at));
+        if let Some(level) = percent {
+            entry.consumed_percent = Some(points_used(full_level, level));
+        }
+    }
+    false
+}
+
+fn apply_charge_history(
+    app: &AppHandle,
+    shared: &Shared,
+    snapshot: &mut DeviceSnapshot,
+    finished: &[String],
+    now: u64,
+) {
+    let mut history = shared.charge_history.lock().unwrap();
+    let mut changed = false;
+
+    for device in &mut snapshot.devices {
+        if !can_alert_for(device) {
+            continue;
+        }
+        let key = device_state_key(device);
+        let entry = history.entry(key.clone()).or_default();
+
+        changed |= update_charge_history_entry(
+            entry,
+            device.charging,
+            device.full,
+            device.percent,
+            finished.contains(&key),
+            now,
+        );
+
+        device.full_charged_at_ms = entry.full_at_ms;
+        device.battery_runtime_ms = entry.last_runtime_ms;
+        device.previous_battery_runtime_ms = entry.previous_runtime_ms;
+        device.consumed_percent = entry.consumed_percent;
+        device.previous_consumed_percent = entry.previous_consumed_percent;
+        device.battery_runtime_complete = entry.cycle_complete;
+    }
+
+    if changed {
+        save_charge_history(app, &history);
+    }
+}
+
 fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mut DeviceSnapshot) {
     let now = now_ms();
     let mut watch = shared.charge_watch.lock().unwrap();
@@ -854,6 +1024,8 @@ fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mut DeviceSna
     drop(watch);
     *previous = current;
     drop(previous);
+
+    apply_charge_history(app, shared, snapshot, &finished, now);
 
     // `online` is a compatibility/tray view of the same records. Keep heavy
     // Windows thumbnails only in `devices`, otherwise every IPC snapshot
@@ -1507,6 +1679,7 @@ pub fn run() {
 
             let state = app.state::<Arc<Shared>>().inner().clone();
             load_settings_from_store(app.handle(), &state);
+            load_charge_history(app.handle(), &state);
             if !state.locale.lock().unwrap().starts_with("tr") {
                 let _ = show.set_text("Show");
                 let _ = settings.set_text("Settings");
@@ -1895,5 +2068,76 @@ mod tests {
         watch.climbed = true;
         watch.stale = true;
         assert!(!completed_on_unplug(&watch));
+    }
+
+    #[test]
+    fn charge_history_tracks_full_time_and_live_runtime() {
+        let mut history = ChargeHistoryEntry::default();
+        assert!(update_charge_history_entry(
+            &mut history,
+            true,
+            true,
+            Some(100),
+            true,
+            1_000,
+        ));
+        assert_eq!(history.full_at_ms, Some(1_000));
+        assert!(!history.cycle_complete);
+        assert!(!update_charge_history_entry(
+            &mut history,
+            false,
+            false,
+            Some(80),
+            false,
+            3_601_000,
+        ));
+        assert_eq!(history.last_runtime_ms, Some(3_600_000));
+        assert_eq!(history.full_percent, Some(100));
+        assert_eq!(history.consumed_percent, Some(20));
+    }
+
+    #[test]
+    fn next_charge_freezes_the_previous_battery_runtime() {
+        let mut history = ChargeHistoryEntry {
+            full_at_ms: Some(1_000),
+            ..Default::default()
+        };
+        assert!(update_charge_history_entry(
+            &mut history,
+            true,
+            false,
+            Some(25),
+            false,
+            172_801_000,
+        ));
+        assert_eq!(history.last_runtime_ms, Some(172_800_000));
+        assert_eq!(history.previous_runtime_ms, Some(172_800_000));
+        assert_eq!(history.consumed_percent, Some(75));
+        assert_eq!(history.previous_consumed_percent, Some(75));
+        assert!(history.cycle_complete);
+    }
+
+    #[test]
+    fn unplug_sag_does_not_lower_the_recorded_full_level() {
+        let mut history = ChargeHistoryEntry::default();
+        assert!(update_charge_history_entry(
+            &mut history,
+            false,
+            false,
+            Some(88),
+            true,
+            5_000,
+        ));
+        assert_eq!(history.full_percent, Some(100));
+        assert_eq!(history.consumed_percent, Some(0));
+        assert!(!update_charge_history_entry(
+            &mut history,
+            false,
+            false,
+            Some(70),
+            false,
+            9_000_000,
+        ));
+        assert_eq!(history.consumed_percent, Some(30));
     }
 }

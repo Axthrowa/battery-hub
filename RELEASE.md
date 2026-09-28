@@ -1,7 +1,8 @@
 # Battery Hub release verification
 
-Maintainer: AxthrowA. The source revision is attested by an SSH-signed Git tag;
-Windows setup and portable executables are signed separately with Authenticode.
+Maintainer: AxthrowA. A published source revision must be attested by an
+SSH-signed Git tag; Windows setup and portable executables are signed
+separately with Authenticode.
 The public Git signing key is in [`signing/allowed_signers`](signing/allowed_signers).
 Private signing material must never be committed or copied into a release.
 
@@ -11,7 +12,7 @@ Private signing material must never be committed or copied into a release.
 2. `npm run build`, `cargo test --manifest-path src-tauri/Cargo.toml`, and
    `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`
    must pass.
-3. `git -c gpg.ssh.allowedSignersFile=signing/allowed_signers tag -v v0.3.1`
+3. `git -c gpg.ssh.allowedSignersFile=signing/allowed_signers tag -v v0.3.5`
    must verify the release source. The tag must point to the tested commit.
 4. Check `Get-AuthenticodeSignature` on both the setup executable and portable
    executable, inspect their signer and version, and compare the portable ZIP's

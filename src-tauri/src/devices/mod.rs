@@ -92,6 +92,21 @@ pub struct DeviceReading {
     /// are charging while they sit at full, so "charging" alone would leave a
     /// finished device looking like it is still filling up.
     pub full: bool,
+    /// When Battery Hub observed this device complete its latest charge.
+    pub full_charged_at_ms: Option<u64>,
+    /// Wall-clock time from that full charge until the next charge began.
+    /// While the cycle is still open this is refreshed on every poll.
+    pub battery_runtime_ms: Option<u64>,
+    /// Duration of the most recently completed full-to-recharge cycle.
+    pub previous_battery_runtime_ms: Option<u64>,
+    /// Percentage points used since the recorded full charge.
+    /// While the cycle is open this follows the live level; once the next
+    /// charge starts it stays at the amount that cycle actually used.
+    pub consumed_percent: Option<u8>,
+    /// Percentage points used during the previous completed cycle.
+    pub previous_consumed_percent: Option<u8>,
+    /// True once the device has begun its next charge and the runtime is final.
+    pub battery_runtime_complete: bool,
     pub updated_at_ms: u64,
 }
 
@@ -121,6 +136,12 @@ impl DeviceReading {
             percent: Some(percent.min(100)),
             charging,
             full: charging && percent >= 100,
+            full_charged_at_ms: None,
+            battery_runtime_ms: None,
+            previous_battery_runtime_ms: None,
+            consumed_percent: None,
+            previous_consumed_percent: None,
+            battery_runtime_complete: false,
             transport: transport.into(),
             product,
             error: None,
@@ -233,6 +254,12 @@ impl DeviceReading {
             percent: None,
             charging: false,
             full: false,
+            full_charged_at_ms: None,
+            battery_runtime_ms: None,
+            previous_battery_runtime_ms: None,
+            consumed_percent: None,
+            previous_consumed_percent: None,
+            battery_runtime_complete: false,
             transport: transport.into(),
             product,
             error: Some(error.into()),
