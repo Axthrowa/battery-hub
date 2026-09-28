@@ -95,8 +95,6 @@ export default function App() {
   const [reading, setReading] = useState<BatteryReading | null>(null);
   const [devices, setDevices] = useState<DeviceSnapshot | null>(null);
   const [statsId, setStatsId] = useState<string | null>(null);
-  const devicesRef = useRef<DeviceSnapshot | null>(null);
-  devicesRef.current = devices;
   const [refreshing, setRefreshing] = useState(isTauri);
   const [searching, setSearching] = useState(isTauri);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -151,12 +149,7 @@ export default function App() {
           rememberImageMiss(attempt);
           continue;
         }
-        if (cancelled) continue;
-        for (const item of visibleDevices(devicesRef.current)) {
-          const itemModel = (item.model || item.product).trim();
-          if (imageAttemptId(item.brandLabel, itemModel) !== attempt) continue;
-          await setCardImageIfAbsent(artworkKey(item), uri);
-        }
+        if (!cancelled) await setCardImageIfAbsent(artworkKey(device), uri);
       }
     })();
     return () => {

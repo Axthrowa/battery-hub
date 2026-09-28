@@ -1,7 +1,7 @@
 //! One product picture per brand and model, fetched when the card has none.
 //!
-//! Wikimedia Commons is searched first, then a Wikipedia article found by
-//! search, then Openverse. The bytes are checked before they are kept.
+//! The picture has to come from that brand's own site. A search that does not
+//! match the model, or a host that is not the brand's, is dropped.
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -203,46 +203,6 @@ fn summary_thumbnail(client: &reqwest::blocking::Client, title: &str) -> Vec<Str
     .collect()
 }
 
-fn openverse_candidates(client: &reqwest::blocking::Client, query: &str) -> Vec<String> {
-    let Ok(url) = reqwest::Url::parse_with_params(
-        "https://api.openverse.org/v1/images/",
-        &[("q", query), ("page_size", "8")],
-    ) else {
-        return Vec::new();
-    };
-    let Ok(response) = client.get(url).send() else {
-        return Vec::new();
-    };
-    if !response.status().is_success() {
-        return Vec::new();
-    }
-    let Ok(body) = response.json::<serde_json::Value>() else {
-        return Vec::new();
-    };
-    let Some(results) = body.get("results").and_then(|value| value.as_array()) else {
-        return Vec::new();
-    };
-    let mut urls = Vec::new();
-    for result in results {
-        let filetype = result
-            .get("filetype")
-            .and_then(|value| value.as_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if !matches!(filetype.as_str(), "jpg" | "jpeg" | "png" | "webp" | "") {
-            continue;
-        }
-        for key in ["thumbnail", "url"] {
-            if let Some(found) = result.get(key).and_then(|value| value.as_str()) {
-                if found.starts_with("https://") {
-                    urls.push(found.to_string());
-                }
-            }
-        }
-    }
-    urls
-}
-
 fn download_image(client: &reqwest::blocking::Client, url: &str) -> Option<String> {
     use std::io::Read;
     let mut response = client.get(url).send().ok()?;
@@ -269,7 +229,7 @@ fn download_image(client: &reqwest::blocking::Client, url: &str) -> Option<Strin
 
 fn client() -> Option<reqwest::blocking::Client> {
     reqwest::blocking::Client::builder()
-        .user_agent("BatteryHub/0.3.6 (desktop battery monitor; device image lookup)")
+        .user_agent("BatteryHub/0.3.7 (desktop battery monitor; device image lookup)")
         .timeout(std::time::Duration::from_secs(12))
         .build()
         .ok()
@@ -284,16 +244,223 @@ fn first_image(client: &reqwest::blocking::Client, urls: Vec<String>) -> Option<
     None
 }
 
+fn model_tokens(model: &str) -> Vec<String> {
+    model
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .filter(|word| word.len() >= 2 || word.chars().all(|c| c.is_ascii_digit()))
+        .filter(|word| {
+            !matches!(
+                *word,
+                "device" | "mouse" | "keyboard" | "headset" | "speaker" | "gamepad" | "wireless"
+                    | "bluetooth"
+            )
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+fn covers_model(text: &str, tokens: &[String]) -> bool {
+    if tokens.is_empty() {
+        return false;
+    }
+    let text = text.to_ascii_lowercase();
+    tokens.iter().all(|token| text.contains(token.as_str()))
+}
+
+fn host_allowed(url: &str, suffixes: &[&str]) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let host = host.to_ascii_lowercase();
+    suffixes.iter().any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
+}
+
+fn read_text(response: reqwest::blocking::Response) -> Option<String> {
+    use std::io::Read;
+    if !response.status().is_success() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    let mut chunk = [0_u8; 8192];
+    let mut response = response;
+    loop {
+        let read = response.read(&mut chunk).ok()?;
+        if read == 0 {
+            break;
+        }
+        if bytes.len() + read > 2_500_000 {
+            break;
+        }
+        bytes.extend_from_slice(&chunk[..read]);
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn get_text(client: &reqwest::blocking::Client, url: &str, referer: Option<&str>) -> Option<String> {
+    let mut request = client.get(url);
+    if let Some(referer) = referer {
+        request = request.header(reqwest::header::REFERER, referer);
+    }
+    read_text(request.send().ok()?)
+}
+
+fn razer_image(client: &reqwest::blocking::Client, model: &str) -> Option<String> {
+    let home = get_text(client, "https://www.razer.com/", None)?;
+    let api_key = between(&home, "\"algoliaApiKey\":\"", '"')?;
+    let app_id = between(&home, "\"algoliaApplicationId\":\"", '"')?;
+    let site = between(&home, "data-site=\"", '"')?;
+    let tokens = model_tokens(model);
+    let endpoint = format!(
+        "https://{app_id}-dsn.algolia.net/1/indexes/{site}AlgoliaProductIndex/query"
+    );
+    let response = client
+        .post(endpoint)
+        .header(reqwest::header::REFERER, "https://www.razer.com/")
+        .header("X-Algolia-Application-Id", app_id)
+        .header("X-Algolia-API-Key", api_key)
+        .json(&serde_json::json!({ "query": model, "hitsPerPage": 8 }))
+        .send()
+        .ok()?;
+    let body: serde_json::Value = response.json().ok()?;
+    let hits = body.get("hits")?.as_array()?;
+    let page = hits.iter().find_map(|hit| {
+        let name = hit.get("Name_en_us")?.as_str()?;
+        let path = hit.get("Url_en_us")?.as_str()?;
+        if !covers_model(name, &tokens) || !path.starts_with('/') {
+            return None;
+        }
+        Some(format!("https://www.razer.com{path}"))
+    })?;
+    let html = get_text(client, &page, Some("https://www.razer.com/"))?;
+    let image = between(&html, "property=\"og:image\" content=\"", '"')?;
+    let image = image.replace("&amp;", "&");
+    if image.contains("logo") || !host_allowed(&image, &["razerzone.com", "phoenix.razer.com", "razer.com"]) {
+        return None;
+    }
+    download_image(client, &image)
+}
+
+fn logitech_asset_score(path: &str, tokens: &[String]) -> i32 {
+    let lower = path.to_ascii_lowercase();
+    if !covers_model(&lower, tokens) {
+        return -1;
+    }
+    if lower.ends_with(".mp4") || lower.contains("banner") || lower.contains("thumbnail") {
+        return -1;
+    }
+    let mut score = 1;
+    if lower.contains("gallery") {
+        score += 12;
+    }
+    if lower.contains("profile") || lower.contains("top-angle") {
+        score += 4;
+    }
+    if lower.contains("lifestyle") || lower.contains("in-the-box") || lower.contains("bottom") || lower.contains("feature") {
+        score -= 16;
+    }
+    if lower.ends_with(".png") {
+        score += 2;
+    }
+    score
+}
+
+fn logitech_image(client: &reqwest::blocking::Client, model: &str) -> Option<String> {
+    let tokens = model_tokens(model);
+    let sitemap = get_text(client, "https://www.logitechg.com/sitemap.xml", None)?;
+    let mut pages: Vec<&str> = sitemap
+        .split("<loc>")
+        .filter_map(|part| part.split("</loc>").next())
+        .filter(|url| url.contains("/shop/p/") && covers_model(url, &tokens))
+        .collect();
+    pages.sort_by_key(|url| (url.contains("refurb"), url.len()));
+    let page = *pages.first()?;
+    let html = get_text(client, page, Some("https://www.logitechg.com/"))?;
+    let mut best: Option<(i32, String)> = None;
+    for part in html.split("content/dam/") {
+        let end = part
+            .find(|c: char| c == '"' || c == '\\' || c == ',' || c == ' ' || c == ')')
+            .unwrap_or(part.len());
+        let path = format!("content/dam/{}", &part[..end]);
+        let score = logitech_asset_score(&path, &tokens);
+        if score <= 0 {
+            continue;
+        }
+        if best.as_ref().is_none_or(|(current, _)| score > *current) {
+            best = Some((score, path));
+        }
+    }
+    let (_, path) = best?;
+    let image = format!(
+        "https://resource.logitechg.com/w_1000,c_limit,q_auto,f_auto/d_transparent.gif/{path}"
+    );
+    if !host_allowed(&image, &["logitechg.com", "logitech.com"]) {
+        return None;
+    }
+    download_image(client, &image)
+}
+
+fn soundcore_image(client: &reqwest::blocking::Client, model: &str) -> Option<String> {
+    let tokens = model_tokens(model);
+    let url = reqwest::Url::parse_with_params("https://www.soundcore.com/search", &[("q", model)]).ok()?;
+    let html = get_text(client, url.as_str(), Some("https://www.soundcore.com/"))?;
+    let mut best: Option<(usize, String)> = None;
+    for (title, image) in soundcore_pictures(&html) {
+        if !covers_model(&title, &tokens) {
+            continue;
+        }
+        if !host_allowed(&image, &["shopify.com", "shopifycdn.com", "soundcore.com"]) {
+            continue;
+        }
+        let extra = title.len();
+        if best.as_ref().is_none_or(|(current, _)| extra < *current) {
+            best = Some((extra, image));
+        }
+    }
+    download_image(client, &best?.1)
+}
+
+fn soundcore_pictures(html: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let marker = "\"title\":\"";
+    let mut rest = html;
+    while let Some(start) = rest.find(marker) {
+        rest = &rest[start + marker.len()..];
+        let Some(title_end) = rest.find('"') else { break };
+        let title = rest[..title_end].to_string();
+        let Some(image_at) = rest.find("\"imageUrl\":\"") else { break };
+        let image_rest = &rest[image_at + "\"imageUrl\":\"".len()..];
+        let Some(image_end) = image_rest.find('"') else { break };
+        let image = image_rest[..image_end].replace("\\u0026", "&").replace("\\/", "/");
+        if image.starts_with("https://") {
+            found.push((title, image));
+        }
+        rest = image_rest;
+    }
+    found
+}
+
+fn between<'a>(text: &'a str, start: &str, end: char) -> Option<&'a str> {
+    let rest = text.get(text.find(start)? + start.len()..)?;
+    let stop = rest.find(end)?;
+    Some(&rest[..stop])
+}
+
 pub fn lookup(brand: &str, model: &str) -> Option<String> {
-    let query = searchable_query(brand, model)?;
+    if searchable_query(brand, model).is_none() {
+        return None;
+    }
     let client = client()?;
-    if let Some(uri) = first_image(&client, commons_candidates(&client, &query)) {
-        return Some(uri);
+    match brand.trim().to_ascii_lowercase().as_str() {
+        "razer" => razer_image(&client, model),
+        "logitech" | "logitech g" => logitech_image(&client, model),
+        "soundcore" | "anker" => soundcore_image(&client, model),
+        _ => None,
     }
-    if let Some(uri) = first_image(&client, wikipedia_candidates(&client, &query)) {
-        return Some(uri);
-    }
-    first_image(&client, openverse_candidates(&client, &query))
 }
 
 /// A mark for a brand that is not in the bundled logo set.
@@ -334,5 +501,33 @@ mod tests {
         assert!(data_uri(&webp).unwrap().starts_with("data:image/webp"));
         assert!(data_uri(b"not an image").is_none());
         assert!(data_uri(&vec![0xFF; MAX_BYTES + 1]).is_none());
+    }
+
+    #[test]
+    fn only_the_matching_model_on_the_brand_host_is_kept() {
+        let tokens = model_tokens("PRO X2 SUPERSTRIKE");
+        assert!(covers_model(
+            "https://www.logitechg.com/en-us/shop/p/pro-x2-superstrike-mouse",
+            &tokens
+        ));
+        assert!(!covers_model(
+            "https://www.logitechg.com/en-us/shop/p/pro-x3-superstrike-mouse",
+            &tokens
+        ));
+        let gallery = "content/dam/gaming/en/products/pro-x2-superstrike-pdp/pro-x2-superstrike-profile-angle-gallery-4.png";
+        let banner = "content/dam/gaming/en/products/pro-x2-superstrike-pdp/editors-pick-banner.jpg";
+        assert!(logitech_asset_score(gallery, &tokens) > logitech_asset_score(banner, &tokens));
+        assert!(host_allowed(
+            "https://assets3.razerzone.com/image.png",
+            &["razerzone.com"]
+        ));
+        assert!(!host_allowed(
+            "https://upload.wikimedia.org/wikipedia/commons/a.jpg",
+            &["razerzone.com", "logitechg.com", "soundcore.com"]
+        ));
+        let page = r#"{"title":"Select 4 Go","price":"$34.99","tag":"","to":"/products/a31x1021","imageUrl":"https://cdn.shopify.com/s/files/select.png"}"#;
+        let pictures = soundcore_pictures(page);
+        assert_eq!(pictures.len(), 1);
+        assert!(covers_model(&pictures[0].0, &model_tokens("Select 4 Go")));
     }
 }

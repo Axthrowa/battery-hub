@@ -34,16 +34,6 @@ export function clearImageLookup(id: string) {
  * A data URI when a picture was found, null when the search finished empty,
  * and undefined when the request itself failed and can be tried again later.
  */
-export async function lookupBrandLogo(brand: string): Promise<string | null | undefined> {
-  if (!isTauri) return null;
-  try {
-    return await invoke<string | null>("lookup_brand_logo", { brand });
-  } catch (err) {
-    console.error("lookup_brand_logo failed", err);
-    return undefined;
-  }
-}
-
 export async function lookupDeviceImage(
   brand: string,
   model: string,
@@ -53,6 +43,16 @@ export async function lookupDeviceImage(
     return await invoke<string | null>("lookup_device_image", { brand, model });
   } catch (err) {
     console.error("lookup_device_image failed", err);
+    return undefined;
+  }
+}
+
+export async function lookupBrandLogo(brand: string): Promise<string | null | undefined> {
+  if (!isTauri) return null;
+  try {
+    return await invoke<string | null>("lookup_brand_logo", { brand });
+  } catch (err) {
+    console.error("lookup_brand_logo failed", err);
     return undefined;
   }
 }
