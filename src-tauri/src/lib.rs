@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use devices::discover::DeviceCandidate;
 use devices::learned::LearnedDevice;
-use devices::{BatteryReading, DeviceReading, DeviceSnapshot};
+use devices::{BatteryReading, DeviceReading, DeviceSnapshot, MouseChange, MouseConfig};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, State, WebviewUrl, WebviewWindowBuilder,
@@ -1768,6 +1768,40 @@ fn last_devices(state: State<'_, Arc<Shared>>) -> Option<DeviceSnapshot> {
     state.last_snapshot.lock().unwrap().clone()
 }
 
+/// Change a mouse's DPI, stage or report rate. The reply is what the mouse
+/// holds afterwards, read back from it; the published snapshot is patched at
+/// once so every window shows it without waiting for the next poll.
+#[tauri::command(async)]
+fn set_mouse_setting(
+    app: AppHandle,
+    state: State<'_, Arc<Shared>>,
+    target: String,
+    change: MouseChange,
+) -> Result<MouseConfig, String> {
+    let config = devices::apply_mouse_change(&target, &change)?;
+    devices::diagnostics::emit_line(&format!(
+        "[mouse] {target} set {change:?} -> dpi {:?} stage {:?} rate {:?}",
+        config.dpi, config.stage, config.polling_hz
+    ));
+    let patched = {
+        let mut guard = state.last_snapshot.lock().unwrap();
+        guard.as_mut().map(|snapshot| {
+            for device in snapshot.devices.iter_mut() {
+                if device.mouse_config.as_ref().is_some_and(|c| c.target == config.target) {
+                    device.mouse_config = Some(config.clone());
+                }
+            }
+            snapshot.clone()
+        })
+    };
+    if let Some(snapshot) = patched {
+        if listener_alive(&app) {
+            let _ = app.emit(EVENT_DEVICES, &snapshot);
+        }
+    }
+    Ok(config)
+}
+
 #[tauri::command]
 fn refresh_now(state: State<'_, Arc<Shared>>) {
     // A scan that started before a cable was unplugged may contain the old
@@ -1946,6 +1980,7 @@ pub fn run() {
             last_reading,
             last_devices,
             refresh_now,
+            set_mouse_setting,
             set_poll_seconds,
             set_notification_sound,
             set_notification_sound_file,

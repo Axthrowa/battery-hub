@@ -3,7 +3,7 @@
   "author": "AxthrowA",
   "license": "UNLICENSED",
   "private": true,
-  "version": "0.3.18",
+  "version": "0.3.19",
   "type": "module",
   "scripts": {
     "dev": "vite",

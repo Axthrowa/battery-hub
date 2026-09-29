@@ -7,6 +7,7 @@ import appIcon from "../src-tauri/icons/128x128.png";
 import { AddDeviceModal } from "./components/AddDeviceModal";
 import { brandHasMark } from "./components/BrandLogo";
 import { ChargeStatsModal } from "./components/ChargeStatsModal";
+import { MouseSettingsModal } from "./components/MouseSettingsModal";
 import { DeviceCard } from "./components/DeviceCard";
 import { SettingsModal } from "./components/SettingsModal";
 import { useSettings } from "./context/SettingsContext";
@@ -125,6 +126,7 @@ export default function App() {
   const [reading, setReading] = useState<BatteryReading | null>(null);
   const [devices, setDevices] = useState<DeviceSnapshot | null>(null);
   const [statsId, setStatsId] = useState<string | null>(null);
+  const [mouseTarget, setMouseTarget] = useState<string | null>(null);
   const [statsHold, setStatsHold] = useState<DeviceReading | null>(null);
   const [refreshing, setRefreshing] = useState(isTauri);
   const [searching, setSearching] = useState(isTauri);
@@ -568,6 +570,12 @@ export default function App() {
                 healthyLabel={t("batteryNormal")}
                 fullAtLabel={t("fullAt")}
                 statsLabel={t("stats")}
+                onOpenMouse={
+                  device.ok && device.mouseConfig
+                    ? () => setMouseTarget(device.mouseConfig?.target ?? null)
+                    : undefined
+                }
+                mouseSettingsLabel={t("mouseSettings")}
                 onOpenStats={() => {
                   setStatsId(artwork);
                   setStatsHold(device);
@@ -661,6 +669,14 @@ export default function App() {
         onPickLogo={pickLogo}
         onClearLogo={clearLogo}
         onRenameLogo={renameArtwork}
+      />
+      <MouseSettingsModal
+        device={
+          mouseTarget
+            ? visibleDevices(devices).find((device) => device.ok && device.mouseConfig?.target === mouseTarget) ?? null
+            : null
+        }
+        onClose={() => setMouseTarget(null)}
       />
       <ChargeStatsModal
         device={
