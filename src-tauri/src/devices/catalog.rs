@@ -150,8 +150,8 @@ pub(super) fn enrich(reading: &mut DeviceReading) {
     let brand = Brand::new(entry.brand.as_str());
     let brand_label = brand.label();
     reading.brand = brand;
-    reading.brand_label = brand_label.clone();
     reading.manufacturer = brand_label.clone();
+    reading.brand_label = brand_label;
     reading.model = entry.model.clone();
     reading.kind = entry.kind;
     reading.catalog_id = Some(entry.id.clone());

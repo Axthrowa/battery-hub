@@ -64,13 +64,17 @@ export function TrayPopover() {
     reload();
     window.addEventListener("focus", reload);
     document.addEventListener("visibilitychange", onVisible);
+    let cancelled = false;
     let unlisten = () => {};
     void onEvent<DeviceSnapshot>(EVENT_DEVICES, (snapshot) => setDevices(visible(snapshot))).then(
       (stop) => {
-        unlisten = stop;
+        // Unmounted before the listener was registered: drop it straight away.
+        if (cancelled) stop();
+        else unlisten = stop;
       },
     );
     return () => {
+      cancelled = true;
       unlisten();
       window.removeEventListener("focus", reload);
       document.removeEventListener("visibilitychange", onVisible);
