@@ -29,6 +29,7 @@ mod winbt {
 
     const DEVPROP_TYPE_BYTE: u32 = 0x0000_0003;
     const DEVPROP_TYPE_UINT32: u32 = 0x0000_0007;
+    const DEVPROP_TYPE_BOOLEAN: u32 = 0x0000_0011;
     const DEVPROP_TYPE_BYTE_MASK: u32 = 0x0000_0FFF;
 
     #[repr(C)]
@@ -69,6 +70,18 @@ mod winbt {
             data4: [0xBD, 0x47, 0x8D, 0xDB, 0xF4, 0x25, 0xBB, 0xE5],
         },
         pid: 2,
+    };
+
+    /// `DEVPKEY_Device_IsConnected`: a paired device is listed whether or not
+    /// it is switched on, and only this says which.
+    const DEVPKEY_IS_CONNECTED: Devpropkey = Devpropkey {
+        fmtid: Guid {
+            data1: 0x83DA_6326,
+            data2: 0x97A6,
+            data3: 0x4088,
+            data4: [0x94, 0x53, 0xA1, 0x92, 0x3F, 0x57, 0x3B, 0x29],
+        },
+        pid: 15,
     };
 
     const DEVPKEY_AEP_BATTERY: Devpropkey = Devpropkey {
@@ -168,6 +181,24 @@ mod winbt {
             }
             Some(wide_to_string(&wide))
         }
+    }
+
+    fn read_connected(set: DevInfo, data: &SpDevinfoData) -> Option<bool> {
+        let mut prop_type = 0u32;
+        let mut value = 0u8;
+        let ok = unsafe {
+            SetupDiGetDevicePropertyW(
+                set,
+                data,
+                &DEVPKEY_IS_CONNECTED,
+                &mut prop_type,
+                &mut value,
+                1,
+                ptr::null_mut(),
+                0,
+            )
+        };
+        (ok != 0 && prop_type & DEVPROP_TYPE_BYTE_MASK == DEVPROP_TYPE_BOOLEAN).then_some(value != 0)
     }
 
     fn read_battery_prop(set: DevInfo, data: &SpDevinfoData, key: &Devpropkey) -> Option<u8> {
@@ -281,6 +312,7 @@ mod winbt {
     fn scan(set: DeviceSet) -> DeviceReading {
         let mut index = 0u32;
         let mut saw_named = false;
+        let mut connected = false;
         let mut last_name = String::from("Soundcore");
 
         loop {
@@ -312,6 +344,7 @@ mod winbt {
             }
 
             saw_named = true;
+            connected |= read_connected(set.0, &data).unwrap_or(false);
             if !friendly.is_empty() && !friendly.to_ascii_lowercase().contains("avrcp") {
                 last_name = friendly.trim().to_string();
             }
@@ -323,7 +356,7 @@ mod winbt {
             }
         }
 
-        if saw_named {
+        if saw_named && connected {
             DeviceReading::failed(
                 Brand::soundcore(),
                 &last_name,
@@ -331,6 +364,10 @@ mod winbt {
                 "Connected, but it did not answer the battery query.",
                 true,
             )
+        } else if saw_named {
+            // Paired but switched off (a speaker that powered itself down):
+            // not present, so the card reads as offline rather than detected.
+            DeviceReading::failed(Brand::soundcore(), &last_name, "Bluetooth", "Paired but not connected.", false)
         } else {
             DeviceReading::failed(
                 Brand::soundcore(),

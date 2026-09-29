@@ -649,6 +649,42 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+.app-header-actions { display: flex; align-items: center; gap: 8px; }
+.polling-area {
+  display: grid;
+  place-items: center;
+  height: 170px;
+  padding: 16px;
+  border: 1px dashed var(--ui-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ui-raised) 70%, transparent);
+  color: var(--ui-muted);
+  font-size: 12px;
+  text-align: center;
+  cursor: crosshair;
+  user-select: none;
+  touch-action: none;
+}
+.polling-area.is-keyboard { cursor: default; }
+.polling-results {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 12px 0 0;
+}
+.polling-results div {
+  padding: 8px 10px;
+  border: 1px solid var(--ui-line);
+  border-radius: 10px;
+}
+.polling-results dt { color: var(--ui-subtle); font-size: 10px; font-weight: 700; letter-spacing: 0.04em; }
+.polling-results dd {
+  margin: 3px 0 0;
+  color: var(--ui-text);
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 750;
+}
 .mouse-buttons { display: grid; gap: 8px; }
 .mouse-button {
   display: grid;
