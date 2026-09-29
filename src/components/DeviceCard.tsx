@@ -248,6 +248,8 @@ export function DeviceCard({
           photo={image}
           accent={accent}
           title={displayName}
+          onClick={online ? onOpenMouse : undefined}
+          clickLabel={mouseSettingsLabel}
         />
       </div>
 

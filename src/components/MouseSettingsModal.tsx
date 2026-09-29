@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { setMouseSetting } from "../lib/bridge";
-import type { DeviceReading, MouseChange } from "../lib/bridge";
+import type { AnalogButton, AnalogChange, DeviceReading, MouseChange } from "../lib/bridge";
 import { dpiBounds, snapDpi } from "../lib/mouseDpi";
 
 interface MouseSettingsModalProps {
@@ -16,6 +16,7 @@ export function MouseSettingsModal({ device, onClose }: MouseSettingsModalProps)
   const [stage, setStage] = useState<number | null>(null);
   const [dpi, setDpi] = useState<number | null>(null);
   const [rate, setRate] = useState<number | null>(null);
+  const [buttons, setButtons] = useState<AnalogButton[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -25,6 +26,7 @@ export function MouseSettingsModal({ device, onClose }: MouseSettingsModalProps)
     setStage(config?.stage ?? null);
     setDpi(config?.dpi ?? null);
     setRate(config?.pollingHz ?? null);
+    setButtons(config?.buttons ?? []);
     setMessage(null);
   }, [target]);
 
@@ -46,16 +48,35 @@ export function MouseSettingsModal({ device, onClose }: MouseSettingsModalProps)
   if (hasStages && stage !== config.stage) change.stage = stage;
   const baseline = hasStages ? config.stages[stage] || null : config.dpi;
   if (dpi !== null && dpi !== baseline) change.dpi = dpi;
-  const dirty = Object.keys(change).length > 0;
+  // One change per analog button, again only for what moved.
+  const buttonChanges: AnalogChange[] = buttons.flatMap((button, index) => {
+    const was = config.buttons[index];
+    if (!was) return [];
+    const edit: AnalogChange = { index };
+    if (button.actuation !== was.actuation) edit.actuation = button.actuation;
+    if (button.rapidTrigger !== was.rapidTrigger) edit.rapidTrigger = button.rapidTrigger;
+    if (button.haptics !== was.haptics) edit.haptics = button.haptics;
+    return Object.keys(edit).length > 1 ? [edit] : [];
+  });
+  const sensorDirty = Object.keys(change).length > 0;
+  const dirty = sensorDirty || buttonChanges.length > 0;
+
+  const tune = (index: number, field: "actuation" | "rapidTrigger" | "haptics", value: number) =>
+    setButtons((current) => current.map((button, i) => (i === index ? { ...button, [field]: value } : button)));
 
   const apply = async () => {
     setBusy(true);
     setMessage(null);
     try {
-      const updated = await setMouseSetting(config.target, change);
+      let updated = sensorDirty ? await setMouseSetting(config.target, change) : null;
+      for (const button of buttonChanges) {
+        updated = await setMouseSetting(config.target, { button });
+      }
+      if (!updated) return;
       setStage(updated.stage ?? null);
       setDpi(updated.dpi ?? null);
       setRate(updated.pollingHz ?? null);
+      setButtons(updated.buttons);
       setMessage({ ok: true, text: t("mouseApplied") });
     } catch (error) {
       setMessage({ ok: false, text: `${t("mouseFailed")} ${String(error)}` });
@@ -160,6 +181,41 @@ export function MouseSettingsModal({ device, onClose }: MouseSettingsModalProps)
                   onChange={(event) => setDpi(Number(event.target.value) || bounds.min)}
                   onBlur={() => setDpi(snapDpi(config.dpiRanges, dpi))}
                 />
+              </div>
+            </section>
+          ) : null}
+
+          {buttons.length > 0 ? (
+            <section>
+              <h3>{t("hitsTitle")}</h3>
+              <div className="mouse-buttons">
+                {buttons.map((button, index) => (
+                  <fieldset key={index} className="mouse-button">
+                    <legend>{index === 0 ? t("leftButton") : t("rightButton")}</legend>
+                    {(
+                      [
+                        ["actuation", t("actuationPoint"), 1, button.maxActuation],
+                        ["rapidTrigger", t("rapidTrigger"), 1, button.maxRapidTrigger],
+                        ["haptics", t("clickHaptics"), 0, button.maxHaptics],
+                      ] as const
+                    ).map(([field, label, min, max]) => (
+                      <label key={field} className="mouse-slider">
+                        <span>{label}</span>
+                        <input
+                          type="range"
+                          min={min}
+                          max={max}
+                          step={1}
+                          value={button[field]}
+                          onChange={(event) => tune(index, field, Number(event.target.value))}
+                        />
+                        <output>
+                          {field === "haptics" && button[field] === 0 ? t("off") : `${button[field]}/${max}`}
+                        </output>
+                      </label>
+                    ))}
+                  </fieldset>
+                ))}
               </div>
             </section>
           ) : null}

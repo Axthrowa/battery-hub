@@ -12,14 +12,20 @@
 //! on the mouse, which is why the caller remembers and re-applies them.
 
 use super::logitech::{drain, read_matching_as, write_msg, LONG_ID, LONG_LEN};
-use super::mouse::{compress, MouseChange, MouseConfig};
+use super::mouse::{compress, AnalogButton, AnalogChange, MouseChange, MouseConfig};
 use hidapi::HidDevice;
 
+const FEAT_FEATURE_SET: u16 = 0x0001;
 const FEAT_ADJUSTABLE_DPI: u16 = 0x2201;
 const FEAT_EXTENDED_DPI: u16 = 0x2202;
 const FEAT_REPORT_RATE: u16 = 0x8060;
 const FEAT_EXTENDED_REPORT_RATE: u16 = 0x8061;
 const FEAT_ONBOARD_PROFILES: u16 = 0x8100;
+const FEAT_ANALOG_BUTTONS: u16 = 0x1B0C;
+
+/// The firmware reports three analog buttons; only left and right are the
+/// user's to tune.
+const ANALOG_USER_BUTTONS: u8 = 2;
 
 const ONBOARD_MODE_HOST: u8 = 2;
 
@@ -29,6 +35,17 @@ const SW_ID: u8 = 0x0B;
 
 /// `0x8061` rate indices, in Hz.
 const EXTENDED_RATES: [u16; 7] = [125, 250, 500, 1000, 2000, 4000, 8000];
+
+/// `0x8061` keeps one rate per connection: 0 on the cable, 1 on the receiver.
+/// Reading without naming it returns the cable's rate, which is how a rate
+/// written over the air first seemed not to have taken.
+fn connection(index: u8) -> u8 {
+    if index == 0xFF {
+        0
+    } else {
+        1
+    }
+}
 
 /// How many DPI list pages are read before giving up on a terminator.
 const MAX_DPI_PAGES: u8 = 16;
@@ -45,6 +62,16 @@ enum RateFeature {
     Extended(u8),
 }
 
+/// `0x1B0C` Analog Buttons (HITS): its index and what it reports it can do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Analog {
+    feature: u8,
+    buttons: u8,
+    max_actuation: u8,
+    max_rapid_trigger: u8,
+    max_haptics: u8,
+}
+
 /// Where a mouse keeps each setting and what it accepts. Neither changes while
 /// the mouse is paired, so this is looked up once per device slot.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -52,13 +79,14 @@ pub struct Features {
     dpi: Option<DpiFeature>,
     rate: Option<RateFeature>,
     onboard: Option<u8>,
+    analog: Option<Analog>,
     dpi_ranges: Vec<[u16; 3]>,
     polling_choices: Vec<u16>,
 }
 
 impl Features {
     pub fn is_empty(&self) -> bool {
-        self.dpi.is_none() && self.rate.is_none()
+        self.dpi.is_none() && self.rate.is_none() && self.analog.is_none()
     }
 }
 
@@ -141,7 +169,7 @@ fn dpi_choices(dev: &HidDevice, index: u8, feature: DpiFeature) -> Vec<u16> {
 
 fn rate_choices(dev: &HidDevice, index: u8, feature: RateFeature) -> Vec<u16> {
     match feature {
-        RateFeature::Extended(f) => call(dev, index, f, 1, &[])
+        RateFeature::Extended(f) => call(dev, index, f, 1, &[connection(index)])
             .and_then(|reply| be16(&reply, 0))
             .map(|flags| {
                 EXTENDED_RATES
@@ -169,11 +197,23 @@ fn rate_choices(dev: &HidDevice, index: u8, feature: RateFeature) -> Vec<u16> {
 /// Look up where the settings live. An empty result means the device has no
 /// adjustable sensor (a keyboard, a headset) and is not asked again.
 pub fn features(dev: &HidDevice, index: u8) -> Features {
-    // Root feature (index 0), function 0: which index carries `id`, if any.
-    let find = |id: u16| {
+    // Root feature (index 0), function 0: which index carries `id`. A late
+    // reply to an earlier lookup looks exactly like an answer, so every index
+    // is confirmed against the mouse's own list (FeatureSet 0x0001, function
+    // 1: the ID at an index) before anything is ever written to it.
+    let lookup = |id: u16| {
         call(dev, index, 0x00, 0, &id.to_be_bytes())
             .and_then(|reply| reply.first().copied())
             .filter(|found| *found != 0)
+    };
+    let feature_set = lookup(FEAT_FEATURE_SET).filter(|&set| {
+        call(dev, index, set, 1, &[set]).and_then(|reply| be16(&reply, 0)) == Some(FEAT_FEATURE_SET)
+    });
+    let Some(feature_set) = feature_set else {
+        return Features::default();
+    };
+    let find = |id: u16| {
+        lookup(id).filter(|&found| call(dev, index, feature_set, 1, &[found]).and_then(|reply| be16(&reply, 0)) == Some(id))
     };
     let dpi = find(FEAT_EXTENDED_DPI)
         .map(DpiFeature::Extended)
@@ -181,12 +221,27 @@ pub fn features(dev: &HidDevice, index: u8) -> Features {
     let rate = find(FEAT_EXTENDED_REPORT_RATE)
         .map(RateFeature::Extended)
         .or_else(|| find(FEAT_REPORT_RATE).map(RateFeature::Milliseconds));
-    if dpi.is_none() && rate.is_none() {
+    // Capabilities: [flags, buttons, max actuation << 2, max rapid trigger << 2,
+    // max haptics << 2]. A zero maximum falls back to the documented default.
+    let analog = find(FEAT_ANALOG_BUTTONS).and_then(|feature| {
+        let caps = call(dev, index, feature, 0, &[])?;
+        let max = |at: usize, default: u8| caps.get(at).map(|b| b >> 2).filter(|v| *v > 0).unwrap_or(default);
+        let buttons = (*caps.get(1)?).min(ANALOG_USER_BUTTONS);
+        (buttons > 0).then(|| Analog {
+            feature,
+            buttons,
+            max_actuation: max(2, 10),
+            max_rapid_trigger: max(3, 5),
+            max_haptics: max(4, 5),
+        })
+    });
+    if dpi.is_none() && rate.is_none() && analog.is_none() {
         return Features::default();
     }
     Features {
         dpi,
         rate,
+        analog,
         onboard: find(FEAT_ONBOARD_PROFILES),
         dpi_ranges: dpi.map(|f| compress(&dpi_choices(dev, index, f))).unwrap_or_default(),
         polling_choices: rate.map(|f| rate_choices(dev, index, f)).unwrap_or_default(),
@@ -212,7 +267,7 @@ fn current_dpi(dev: &HidDevice, index: u8, feature: DpiFeature) -> Option<(u16, 
 fn current_rate(dev: &HidDevice, index: u8, feature: RateFeature) -> Option<u16> {
     match feature {
         RateFeature::Extended(f) => {
-            let code = *call(dev, index, f, 2, &[])?.first()?;
+            let code = *call(dev, index, f, 2, &[connection(index)])?.first()?;
             EXTENDED_RATES.get(usize::from(code)).copied()
         }
         RateFeature::Milliseconds(f) => {
@@ -232,7 +287,8 @@ pub fn read_config(dev: &HidDevice, index: u8, product_id: u16, features: &Featu
     }
     let dpi = features.dpi.and_then(|f| current_dpi(dev, index, f)).map(|(x, _, _)| x);
     let polling_hz = features.rate.and_then(|f| current_rate(dev, index, f));
-    if dpi.is_none() && polling_hz.is_none() {
+    let buttons = features.analog.map(|a| analog_buttons(dev, index, &a)).unwrap_or_default();
+    if dpi.is_none() && polling_hz.is_none() && buttons.is_empty() {
         return None;
     }
     Some(MouseConfig {
@@ -245,7 +301,50 @@ pub fn read_config(dev: &HidDevice, index: u8, product_id: u16, features: &Featu
         polling_choices: if polling_hz.is_some() { features.polling_choices.clone() } else { Vec::new() },
         volatile: features.onboard.is_some(),
         verified: true,
+        buttons,
     })
+}
+
+/// One analog button's raw tuning: `[button, actuation, rapid trigger,
+/// haptics]`, each value packed in bits 7..2.
+fn analog_raw(dev: &HidDevice, index: u8, analog: &Analog, button: u8) -> Option<[u8; 3]> {
+    let reply = call(dev, index, analog.feature, 2, &[button])?;
+    if reply.first() != Some(&button) {
+        return None;
+    }
+    Some([*reply.get(1)?, *reply.get(2)?, *reply.get(3)?])
+}
+
+/// All user buttons, or none: a partial read would hide a button from the
+/// window rather than say it could not be read.
+fn analog_buttons(dev: &HidDevice, index: u8, analog: &Analog) -> Vec<AnalogButton> {
+    (0..analog.buttons)
+        .map(|button| {
+            analog_raw(dev, index, analog, button).map(|[act, rt, hap]| AnalogButton {
+                actuation: act >> 2,
+                rapid_trigger: rt >> 2,
+                haptics: hap >> 2,
+                max_actuation: analog.max_actuation,
+                max_rapid_trigger: analog.max_rapid_trigger,
+                max_haptics: analog.max_haptics,
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default()
+}
+
+/// The write frame for one analog button, from its current raw bytes. Bit 0
+/// of the rapid-trigger byte belongs to the firmware and is carried over;
+/// every other low bit must be zero or the mouse rejects the write.
+fn analog_frame(button: u8, current: [u8; 3], change: &AnalogChange) -> [u8; 4] {
+    let pack = |value: u8| (value & 0x3F) << 2;
+    let [act, rt, hap] = current;
+    [
+        button,
+        change.actuation.map(pack).unwrap_or(act & 0xFC),
+        change.rapid_trigger.map(pack).unwrap_or(rt & 0xFC) | (rt & 0x01),
+        change.haptics.map(pack).unwrap_or(hap & 0xFC),
+    ]
 }
 
 /// Move an onboard-profile mouse to host mode, where written values take effect.
@@ -263,6 +362,15 @@ fn ensure_host_mode(dev: &HidDevice, index: u8, features: &Features) -> Result<(
 }
 
 pub fn write(dev: &HidDevice, index: u8, features: &Features, change: &MouseChange) -> Result<(), String> {
+    if let Some(button) = &change.button {
+        let analog = features.analog.ok_or("this mouse has no analog buttons")?;
+        let current = analog_raw(dev, index, &analog, button.index).ok_or("the mouse did not answer")?;
+        call(dev, index, analog.feature, 1, &analog_frame(button.index, current, button))
+            .ok_or("the button setting was refused")?;
+    }
+    if !change.touches_sensor() {
+        return Ok(());
+    }
     ensure_host_mode(dev, index, features)?;
     if let Some(dpi) = change.dpi {
         let feature = features.dpi.ok_or("this mouse has no adjustable DPI")?;
@@ -298,6 +406,24 @@ pub fn write(dev: &HidDevice, index: u8, features: &Features, change: &MouseChan
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn analog_frame_packs_values_and_keeps_the_firmware_bit() {
+        // actuation 5, rapid trigger 3 with the firmware flag set, haptics 2
+        let current = [5 << 2, (3 << 2) | 1, 2 << 2];
+        let change = AnalogChange { index: 1, actuation: Some(7), rapid_trigger: None, haptics: Some(0) };
+        assert_eq!(analog_frame(1, current, &change), [1, 7 << 2, (3 << 2) | 1, 0]);
+        let change = AnalogChange { index: 0, rapid_trigger: Some(4), ..Default::default() };
+        assert_eq!(analog_frame(0, current, &change), [0, 5 << 2, (4 << 2) | 1, 2 << 2]);
+        // Stray low bits in what the mouse reported are not echoed back.
+        assert_eq!(analog_frame(0, [0x17, 0x0E, 0x0B], &AnalogChange::default()), [0, 0x14, 0x0C, 0x08]);
+    }
+
+    #[test]
+    fn connection_follows_the_device_slot() {
+        assert_eq!(connection(0xFF), 0, "cable");
+        assert_eq!(connection(1), 1, "receiver slot");
+    }
 
     #[test]
     fn dpi_list_expands_step_ranges() {

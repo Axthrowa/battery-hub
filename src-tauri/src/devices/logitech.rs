@@ -10,6 +10,8 @@
 use super::hid::{self, LOGITECH_VID};
 use super::logitech_config::{self, Features};
 use super::mouse::{self, MouseChange, MouseConfig};
+#[cfg(test)]
+use super::mouse::AnalogChange;
 use super::{Brand, DeviceReading};
 use hidapi::{DeviceInfo, HidDevice};
 use std::cmp::Reverse;
@@ -212,9 +214,17 @@ pub(super) fn read_matching_as(
         if id != report_id || body.len() < 3 {
             continue;
         }
-        // HID++ error frame
+        // HID++ error frame: [device, 0x8F, feature index, call byte, code].
+        // Only an error about this call ends the wait; one about somebody
+        // else's (another program on the same receiver) is not our answer.
         if body[1] == 0x8F {
-            return None;
+            if body[0] == device_index
+                && body.get(2) == Some(&feature_index)
+                && body.get(3) == Some(&call)
+            {
+                return None;
+            }
+            continue;
         }
         if body[0] != device_index || body[1] != feature_index {
             continue;
@@ -665,6 +675,7 @@ fn drift(config: &MouseConfig, want: &MouseChange) -> MouseChange {
         dpi: want.dpi.filter(|dpi| config.dpi != Some(*dpi)),
         stage: None,
         polling_hz: want.polling_hz.filter(|hz| config.polling_hz != Some(*hz)),
+        button: None,
     }
 }
 
@@ -865,10 +876,8 @@ mod live_tests {
     #[ignore]
     fn logitech_live_write() {
         let (pid, index) = (0xC54D, 1);
-        let before = apply(pid, index, &MouseChange { dpi: None, stage: None, polling_hz: None });
-        // An empty change is refused after the read; use the error path to
-        // learn nothing was written, then read through the cache-free path.
-        assert!(before.is_err());
+        // An empty change is refused after the read, so nothing is written.
+        assert!(apply(pid, index, &MouseChange::default()).is_err());
         let current = hid::with_api(|api| {
             let path = api
                 .device_list()
@@ -889,16 +898,39 @@ mod live_tests {
         let rate = current.polling_hz.unwrap();
         let other_rate = if rate == 1000 { 500 } else { 1000 };
 
-        let changed = apply(pid, index, &MouseChange { dpi: Some(other_dpi), stage: None, polling_hz: Some(other_rate) });
+        let changed = apply(
+            pid,
+            index,
+            &MouseChange { dpi: Some(other_dpi), polling_hz: Some(other_rate), ..Default::default() },
+        );
         println!("changed: {changed:?}");
-        let restored = apply(pid, index, &MouseChange { dpi: Some(dpi), stage: None, polling_hz: Some(rate) });
+        let restored = apply(pid, index, &MouseChange { dpi: Some(dpi), polling_hz: Some(rate), ..Default::default() });
         println!("restored: {restored:?}");
+        // Leave nothing behind for the re-apply logic of a later run.
+        wanted().lock().unwrap().clear();
         let changed = changed.unwrap();
         assert_eq!((changed.dpi, changed.polling_hz), (Some(other_dpi), Some(other_rate)));
         let restored = restored.unwrap();
         assert_eq!((restored.dpi, restored.polling_hz), (Some(dpi), Some(rate)));
-        // Leave nothing behind for the re-apply logic of a later run.
-        wanted().lock().unwrap().clear();
+
+        // HITS on the left button: one actuation step and the haptics level.
+        if let Some(left) = current.buttons.first().cloned() {
+            println!("left before: {left:?}");
+            let act = if left.actuation < left.max_actuation { left.actuation + 1 } else { left.actuation - 1 };
+            let hap = if left.haptics > 0 { 0 } else { 1 };
+            let set = |actuation, haptics| MouseChange {
+                button: Some(AnalogChange { index: 0, actuation: Some(actuation), rapid_trigger: None, haptics: Some(haptics) }),
+                ..Default::default()
+            };
+            let changed = apply(pid, index, &set(act, hap));
+            println!("left changed: {:?}", changed.as_ref().map(|c| c.buttons.first().cloned()));
+            let restored = apply(pid, index, &set(left.actuation, left.haptics));
+            println!("left restored: {:?}", restored.as_ref().map(|c| c.buttons.first().cloned()));
+            let changed = changed.unwrap().buttons[0].clone();
+            assert_eq!((changed.actuation, changed.haptics), (act, hap));
+            assert_eq!(changed.rapid_trigger, left.rapid_trigger, "rapid trigger untouched");
+            assert_eq!(restored.unwrap().buttons[0], left);
+        }
     }
 }
 

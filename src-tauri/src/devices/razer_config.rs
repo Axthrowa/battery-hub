@@ -117,6 +117,7 @@ fn read_config(dev: &HidDevice, product_id: u16) -> Option<MouseConfig> {
             polling_choices: if polling_hz.is_some() { vec![125, 500, 1000] } else { Vec::new() },
             volatile: false,
             verified: false,
+            buttons: Vec::new(),
         });
     }
     None

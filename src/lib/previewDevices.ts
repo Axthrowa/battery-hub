@@ -55,6 +55,14 @@ export function previewDevices(): DeviceSnapshot {
         pollingChoices: [125, 250, 500, 1000, 2000, 4000, 8000],
         volatile: true,
         verified: true,
+        buttons: [0, 1].map(() => ({
+          actuation: 3,
+          rapidTrigger: 2,
+          haptics: 3,
+          maxActuation: 10,
+          maxRapidTrigger: 5,
+          maxHaptics: 5,
+        })),
       },
     },
     {
@@ -77,6 +85,7 @@ export function previewDevices(): DeviceSnapshot {
         pollingChoices: [125, 250, 500, 1000, 2000, 4000, 8000],
         volatile: false,
         verified: true,
+        buttons: [],
       },
     },
     {
