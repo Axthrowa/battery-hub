@@ -91,12 +91,34 @@ export interface MouseConfig {
   volatile: boolean;
   /** Writing has been proven on this vendor's hardware. */
   verified: boolean;
+  /** Analog main buttons (Logitech HITS), left then right. */
+  buttons: AnalogButton[];
+}
+
+export interface AnalogButton {
+  /** Actuation point, 1 = shallowest. */
+  actuation: number;
+  /** Rapid trigger sensitivity, 1 = least sensitive. */
+  rapidTrigger: number;
+  /** Click haptic strength, 0 = off. */
+  haptics: number;
+  maxActuation: number;
+  maxRapidTrigger: number;
+  maxHaptics: number;
+}
+
+export interface AnalogChange {
+  index: number;
+  actuation?: number;
+  rapidTrigger?: number;
+  haptics?: number;
 }
 
 export interface MouseChange {
   dpi?: number;
   stage?: number;
   pollingHz?: number;
+  button?: AnalogChange;
 }
 
 /** Rejects with the mouse's reason, so the window can show it. */

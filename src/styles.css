@@ -591,6 +591,15 @@
   font-weight: 680;
   white-space: nowrap;
 }
+.device-artwork.is-button {
+  cursor: pointer;
+  transition: border-color 0.15s, transform 0.15s;
+}
+.device-artwork.is-button:hover,
+.device-artwork.is-button:focus-visible {
+  border-color: var(--color-accent);
+  transform: translateY(-1px);
+}
 .device-sensor.is-button {
   background: transparent;
   cursor: pointer;
@@ -640,6 +649,26 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+.mouse-buttons { display: grid; gap: 8px; }
+.mouse-button {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--ui-line);
+  border-radius: 10px;
+}
+.mouse-button legend { padding: 0 4px; color: var(--ui-text); font-size: 11px; font-weight: 700; }
+.mouse-slider {
+  display: grid;
+  grid-template-columns: 96px 1fr 44px;
+  align-items: center;
+  gap: 8px;
+  color: var(--ui-muted);
+  font-size: 11px;
+}
+.mouse-slider input { min-width: 0; accent-color: var(--color-accent); }
+.mouse-slider output { color: var(--ui-text); font-variant-numeric: tabular-nums; text-align: right; }
 .mouse-note { margin: 0; color: var(--ui-subtle); font-size: 11px; line-height: 1.45; }
 .mouse-note.is-warning { color: #e5b462; }
 .mouse-note.is-ok { color: #5fd49a; }

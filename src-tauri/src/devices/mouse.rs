@@ -24,6 +24,33 @@ pub struct MouseConfig {
     /// Writing has been proven on this vendor's hardware, not only built
     /// from its documented protocol.
     pub verified: bool,
+    /// Analog (inductive) main buttons, left then right — Logitech HITS.
+    pub buttons: Vec<AnalogButton>,
+}
+
+/// One analog button's tuning, in the mouse's own steps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalogButton {
+    /// Actuation point, 1 = shallowest.
+    pub actuation: u8,
+    /// Rapid trigger sensitivity, 1 = least sensitive.
+    pub rapid_trigger: u8,
+    /// Click haptic strength, 0 = off.
+    pub haptics: u8,
+    pub max_actuation: u8,
+    pub max_rapid_trigger: u8,
+    pub max_haptics: u8,
+}
+
+/// A change to one analog button; absent fields stay as they are.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalogChange {
+    pub index: u8,
+    pub actuation: Option<u8>,
+    pub rapid_trigger: Option<u8>,
+    pub haptics: Option<u8>,
 }
 
 /// What the user asked to change; absent fields stay as they are.
@@ -33,11 +60,17 @@ pub struct MouseChange {
     pub dpi: Option<u16>,
     pub stage: Option<u8>,
     pub polling_hz: Option<u16>,
+    pub button: Option<AnalogChange>,
 }
 
 impl MouseChange {
     pub fn is_empty(&self) -> bool {
-        self.dpi.is_none() && self.stage.is_none() && self.polling_hz.is_none()
+        self.dpi.is_none() && self.stage.is_none() && self.polling_hz.is_none() && self.button.is_none()
+    }
+
+    /// Whether this touches DPI or report rate (as opposed to buttons only).
+    pub fn touches_sensor(&self) -> bool {
+        self.dpi.is_some() || self.stage.is_some() || self.polling_hz.is_some()
     }
 }
 
@@ -100,6 +133,19 @@ pub fn validate(config: &MouseConfig, change: &MouseChange) -> Result<(), String
             return Err(format!("stage {} is switched off", stage + 1));
         }
     }
+    if let Some(button) = &change.button {
+        let limits = config
+            .buttons
+            .get(usize::from(button.index))
+            .ok_or("this mouse has no such analog button")?;
+        let within = |value: Option<u8>, min: u8, max: u8| value.is_none_or(|v| (min..=max).contains(&v));
+        if !within(button.actuation, 1, limits.max_actuation)
+            || !within(button.rapid_trigger, 1, limits.max_rapid_trigger)
+            || !within(button.haptics, 0, limits.max_haptics)
+        {
+            return Err("button setting out of range".into());
+        }
+    }
     Ok(())
 }
 
@@ -140,7 +186,28 @@ mod tests {
             polling_choices: vec![125, 250, 500, 1000],
             volatile: false,
             verified: true,
+            buttons: vec![AnalogButton {
+                actuation: 5,
+                rapid_trigger: 3,
+                haptics: 3,
+                max_actuation: 10,
+                max_rapid_trigger: 5,
+                max_haptics: 5,
+            }],
         }
+    }
+
+    #[test]
+    fn validate_checks_button_ranges() {
+        let c = config();
+        let button = |index, actuation, haptics| MouseChange {
+            button: Some(AnalogChange { index, actuation, rapid_trigger: None, haptics }),
+            ..Default::default()
+        };
+        assert!(validate(&c, &button(0, Some(10), Some(0))).is_ok());
+        assert!(validate(&c, &button(0, Some(11), None)).is_err());
+        assert!(validate(&c, &button(0, Some(0), None)).is_err(), "actuation starts at 1");
+        assert!(validate(&c, &button(1, Some(5), None)).is_err(), "no second button here");
     }
 
     #[test]

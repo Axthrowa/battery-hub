@@ -10,6 +10,9 @@ interface DeviceArtworkProps {
   photo?: string | null;
   accent: string;
   title: string;
+  /** Makes the artwork a button (the mouse settings dialog). */
+  onClick?: () => void;
+  clickLabel?: string;
 }
 
 function DeviceSilhouette({ kind }: { kind: DeviceKind }) {
@@ -92,7 +95,16 @@ function DeviceSilhouette({ kind }: { kind: DeviceKind }) {
  * used when the device type itself is unknown — a headset with no battery
  * data should still look like a headset.
  */
-export function DeviceArtwork({ kind, image, catalogImage, photo, accent, title }: DeviceArtworkProps) {
+export function DeviceArtwork({
+  kind,
+  image,
+  catalogImage,
+  photo,
+  accent,
+  title,
+  onClick,
+  clickLabel,
+}: DeviceArtworkProps) {
   const [failedSources, setFailedSources] = useState<string[]>([]);
 
   useEffect(() => setFailedSources([]), [catalogImage, image, photo]);
@@ -100,13 +112,11 @@ export function DeviceArtwork({ kind, image, catalogImage, photo, accent, title 
   const sources = [photo, catalogImage, windowsThumb].filter((source): source is string => !!source);
   const activeImage = sources.find((source) => !failedSources.includes(source));
 
-  return (
-    <span
-      className="device-artwork relative grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-xl border border-white/10 bg-black/25 p-1.5"
-      style={{ color: accent, boxShadow: `inset 0 0 22px ${accent}12` }}
-      title={title}
-      aria-hidden
-    >
+  const frameClass =
+    "device-artwork relative grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-xl border border-white/10 bg-black/25 p-1.5";
+  const frameStyle = { color: accent, boxShadow: `inset 0 0 22px ${accent}12` };
+  const content = (
+    <>
       {activeImage ? (
         <img
           src={activeImage}
@@ -124,6 +134,26 @@ export function DeviceArtwork({ kind, image, catalogImage, photo, accent, title 
         className="pointer-events-none absolute inset-x-2 bottom-0 h-px opacity-60"
         style={{ backgroundColor: accent }}
       />
+    </>
+  );
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        className={`${frameClass} is-button`}
+        style={frameStyle}
+        title={clickLabel ? `${title} · ${clickLabel}` : title}
+        aria-label={clickLabel ?? title}
+        onClick={onClick}
+      >
+        {content}
+      </button>
+    );
+  }
+  return (
+    <span className={frameClass} style={frameStyle} title={title} aria-hidden>
+      {content}
     </span>
   );
 }

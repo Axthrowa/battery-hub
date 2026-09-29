@@ -253,6 +253,7 @@ pub fn read_config(dev: &HidDevice, via_receiver: bool, product_id: u16) -> Opti
         polling_choices: rates.to_vec(),
         volatile: false,
         verified: true,
+        buttons: Vec::new(),
     })
 }
 
@@ -315,7 +316,16 @@ pub fn write(
             return Err("the DPI could not be sent".into());
         }
     }
-    read_config(dev, via_receiver, product_id).ok_or_else(|| "the mouse did not answer after the change".into())
+    // After a rate change the mouse re-links to its receiver before it answers.
+    for attempt in 0..5 {
+        if attempt > 0 {
+            thread::sleep(Duration::from_millis(800));
+        }
+        if let Some(config) = read_config(dev, via_receiver, product_id) {
+            return Ok(config);
+        }
+    }
+    Err("the mouse did not answer after the change".into())
 }
 
 /// How long a read is trusted before the mouse is asked again. A DPI button
