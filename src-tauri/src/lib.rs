@@ -1,4 +1,6 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
+#[cfg(windows)]
+mod device_watch;
 mod devices;
 mod images;
 mod tray_battery;
@@ -2174,6 +2176,17 @@ pub fn run() {
                 show_main_window(app.handle());
             }
 
+            // A cable going in (to charge) or a headset switching on is seen at
+            // once instead of at the next timed poll.
+            #[cfg(windows)]
+            {
+                let device_wake = Arc::downgrade(&state);
+                let _ = device_watch::start(move || {
+                    if let Some(shared) = device_wake.upgrade() {
+                        shared.nudge(true);
+                    }
+                });
+            }
             let inventory_wake = Arc::downgrade(&state);
             devices::on_bluetooth_inventory_update(move || {
                 if let Some(shared) = inventory_wake.upgrade() {
