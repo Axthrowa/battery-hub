@@ -13,7 +13,7 @@ import type { AppStoreFile } from "./bridge";
  * only there under Tauri. Only the file and the key differ, so that is all the
  * caller passes.
  */
-export type ImageMap = Record<string, string>;
+type ImageMap = Record<string, string>;
 
 type StoreHandle = {
   get: <T>(key: string) => Promise<T | undefined>;
@@ -22,7 +22,7 @@ type StoreHandle = {
 };
 
 /** Names arrive spelled differently by different readers; this is the key. */
-export function imageKey(name: string): string {
+function imageKey(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
@@ -143,5 +143,5 @@ export function useImageMap(storeFile: AppStoreFile, storeKey: string) {
 
   const imageFor = useCallback((name: string) => map[imageKey(name)], [map]);
 
-  return { map, ready, imageFor, setImage, setImageIfAbsent, clearImage, moveImage };
+  return { ready, imageFor, setImage, setImageIfAbsent, clearImage, moveImage };
 }
