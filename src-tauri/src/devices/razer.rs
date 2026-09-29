@@ -317,7 +317,9 @@ pub fn read_all() -> Vec<DeviceReading> {
                     .ranked(crate::devices::RANK_VENDOR)
                     .measured_on(RAZER_VID, *pid)
                     .of_kind(kind);
-                    if kind == crate::devices::DeviceKind::Mouse || kind == crate::devices::DeviceKind::Device {
+                    let may_configure =
+                        kind == crate::devices::DeviceKind::Mouse || kind == crate::devices::DeviceKind::Device;
+                    if may_configure && crate::devices::experimental() {
                         reading.mouse_config = super::razer_config::mouse_config(&dev, *pid);
                     }
                     out.push(reading);
