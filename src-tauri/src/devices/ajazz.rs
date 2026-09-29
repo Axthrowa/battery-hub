@@ -10,13 +10,78 @@
 //! `parse_report05`, which is also where the byte that was long mistaken for a
 //! charging flag is explained.
 
+use super::ajazz_config;
+use super::mouse::{self, MouseChange, MouseConfig};
 use super::hid::{self, AJAZZ_VIDS};
 use super::{Brand, DeviceReading};
 use hidapi::{DeviceInfo, HidDevice};
 use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::ffi::CString;
+use std::sync::{Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// Last sensor settings per product ID, with when they were read.
+fn config_cache() -> &'static Mutex<HashMap<u16, (MouseConfig, Instant)>> {
+    static CACHE: OnceLock<Mutex<HashMap<u16, (MouseConfig, Instant)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The mouse's DPI and report rate, re-read only when the last read is old.
+/// A failed read keeps showing the previous one rather than blanking it.
+fn mouse_config(dev: &HidDevice, product_id: u16) -> Option<MouseConfig> {
+    let mut cache = config_cache().lock().unwrap_or_else(|e| e.into_inner());
+    let cached = cache.get(&product_id).cloned();
+    if !ajazz_config::is_stale(cached.as_ref().map(|(_, at)| *at)) {
+        return cached.map(|(config, _)| config);
+    }
+    match ajazz_config::read_config(dev, !cable_mouse(product_id), product_id) {
+        Some(config) => {
+            cache.insert(product_id, (config.clone(), Instant::now()));
+            Some(config)
+        }
+        None => cached.map(|(config, _)| config),
+    }
+}
+
+const RELINK_ATTEMPTS: u32 = 5;
+const RELINK_WAIT: Duration = Duration::from_millis(800);
+
+/// Change a mouse's DPI or report rate. The mouse is read fresh first, so the
+/// change is checked against what it holds now, and read again afterwards.
+pub fn apply(product_id: u16, change: &MouseChange) -> Result<MouseConfig, String> {
+    hid::with_api(|api| {
+        let path = api
+            .device_list()
+            .filter(|d| name_looks_ajazz(d) && d.product_id() == product_id)
+            .max_by_key(|d| device_score(d))
+            .map(|d| d.path().to_owned())
+            .ok_or("the mouse is not connected")?;
+        let dev = api.open_path(&path).map_err(|e| e.to_string())?;
+        let via_receiver = !cable_mouse(product_id);
+        // A rate change makes the mouse re-link to its receiver, which takes a
+        // few seconds; a second change right after it waits that out.
+        let mut current = None;
+        for attempt in 0..RELINK_ATTEMPTS {
+            if attempt > 0 {
+                thread::sleep(RELINK_WAIT);
+            }
+            current = ajazz_config::read_config(&dev, via_receiver, product_id);
+            if current.is_some() {
+                break;
+            }
+        }
+        let current = current.ok_or("the mouse did not answer; is it awake?")?;
+        mouse::validate(&current, change)?;
+        let updated = ajazz_config::write(&dev, via_receiver, product_id, &current, change)?;
+        config_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(product_id, (updated.clone(), Instant::now()));
+        Ok(updated)
+    })?
+}
 
 const PRODUCT_FALLBACK: &str = "AJAZZ 2.4G 8K";
 
@@ -196,18 +261,18 @@ pub fn read_all() -> Vec<DeviceReading> {
                     let wired = cable_mouse(*pid);
                     if wired || on_air {
                         if !out.iter().any(|d: &DeviceReading| d.product == *product && d.ok) {
-                            out.push(
-                                DeviceReading::ok(
-                                    brand,
-                                    product,
-                                    if wired { "USB" } else { "2.4 GHz" },
-                                    percent,
-                                    wired,
-                                )
-                                .ranked(crate::devices::RANK_VENDOR)
-                                .measured_on(*vid, *pid)
-                                .of_kind(crate::devices::DeviceKind::Mouse),
-                            );
+                            let mut reading = DeviceReading::ok(
+                                brand,
+                                product,
+                                if wired { "USB" } else { "2.4 GHz" },
+                                percent,
+                                wired,
+                            )
+                            .ranked(crate::devices::RANK_VENDOR)
+                            .measured_on(*vid, *pid)
+                            .of_kind(crate::devices::DeviceKind::Mouse);
+                            reading.mouse_config = mouse_config(&dev, *pid);
+                            out.push(reading);
                         }
                     } else if !out.iter().any(|d: &DeviceReading| d.product == *product) {
                         out.push(
@@ -268,6 +333,90 @@ pub fn read_all() -> Vec<DeviceReading> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Put the rate and stage back, allowing for the mouse re-linking to its
+    /// receiver after a rate change.
+    fn restore(pid: u16, before: &MouseConfig) -> Result<MouseConfig, String> {
+        let change = MouseChange { polling_hz: before.polling_hz, stage: before.stage, ..Default::default() };
+        let mut last = Err(String::new());
+        for _ in 0..10 {
+            last = apply(pid, &change);
+            if last.is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        last
+    }
+
+    /// Recovery after an interrupted `ajazz_live_write`: 1000 Hz, third stage.
+    #[test]
+    #[ignore]
+    fn ajazz_live_restore() {
+        let before = MouseConfig {
+            target: String::new(),
+            dpi: None,
+            stage: Some(2),
+            stages: Vec::new(),
+            dpi_ranges: Vec::new(),
+            polling_hz: Some(1000),
+            polling_choices: Vec::new(),
+            volatile: false,
+            verified: true,
+            buttons: Vec::new(),
+        };
+        println!("restored: {:?}", restore(0x5007, &before));
+    }
+
+    /// Against real hardware, and it writes: changes the rate and the active
+    /// stage, checks each by reading back, then restores what was there.
+    /// `cargo test ajazz_live_write -- --ignored --nocapture --test-threads=1`
+    #[test]
+    #[ignore]
+    fn ajazz_live_write() {
+        let pid = 0x5007;
+        let before = hid::with_api(|api| {
+            let path = api
+                .device_list()
+                .filter(|d| name_looks_ajazz(d) && d.product_id() == pid)
+                .max_by_key(|d| device_score(d))
+                .map(|d| d.path().to_owned())
+                .unwrap();
+            ajazz_config::read_config(&api.open_path(&path).unwrap(), true, pid)
+        })
+        .unwrap()
+        .expect("mouse asleep?");
+        println!("before: {before:?}");
+        let other_rate = if before.polling_hz == Some(500) { 1000 } else { 500 };
+        let other_stage = if before.stage == Some(0) { 1 } else { 0 };
+        let stage_dpi = before.stages[usize::from(other_stage)];
+        let new_dpi = stage_dpi + 50;
+
+        // Rate, stage and that stage's value at once, then a second change
+        // straight after (the re-link case), then everything back.
+        let changed = apply(
+            pid,
+            &MouseChange { polling_hz: Some(other_rate), stage: Some(other_stage), dpi: Some(new_dpi), button: None },
+        );
+        println!("changed: {changed:?}");
+        let value_back = apply(pid, &MouseChange { stage: Some(other_stage), dpi: Some(stage_dpi), ..Default::default() });
+        println!("value back: {value_back:?}");
+        let restored = restore(pid, &before);
+        println!("restored: {restored:?}");
+
+        let changed = changed.unwrap();
+        assert_eq!(changed.polling_hz, Some(other_rate));
+        assert_eq!(changed.stage, Some(other_stage));
+        assert_eq!(changed.dpi, Some(new_dpi));
+        let mut expected = before.stages.clone();
+        expected[usize::from(other_stage)] = new_dpi;
+        assert_eq!(changed.stages, expected, "only the chosen stage moved");
+        assert_eq!(value_back.unwrap().stages, before.stages);
+        let restored = restored.unwrap();
+        assert_eq!(restored.polling_hz, before.polling_hz);
+        assert_eq!(restored.stage, before.stage);
+        assert_eq!(restored.stages, before.stages);
+    }
 
     #[test]
     fn a_live_frame_carries_the_level() {

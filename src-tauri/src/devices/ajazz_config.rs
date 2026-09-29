@@ -1,0 +1,458 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
+//! Sensor settings of mice on RongYuan firmware (VID 0x3151): the Ajazz AJ159
+//! APEX and the many other brands the same chip ships under.
+//!
+//! Frames are 64-byte feature reports on the usage page 0xFFFF / usage 2
+//! collection. Mouse commands carry the "Bit7" checksum: bytes 0..=6 summed,
+//! `0xFF - sum` stored at byte 7. A reply echoes the command in byte 0.
+//!
+//! Through the 2.4 GHz receiver a mouse command is relayed:
+//! 1. poll the receiver status `0xF7` until byte 5 says it will relay,
+//! 2. select the mouse with `[0xF6, 5]`,
+//! 3. send the mouse frame,
+//! 4. poll `0xF7` until byte 0 says a reply is waiting,
+//! 5. release it with `0xFC`, and read it.
+//!
+//! On the cable the frame is sent and read directly.
+//!
+//! A mouse is only written after it has answered a GET with the command
+//! echoed, so firmware that does not speak this command set is never sent a
+//! SET. The only SETs are the two option writes (`0x53`, `0x54`), each built
+//! from the mouse's own reply. The firmware also has reset, flash erase and
+//! bootloader opcodes; nothing in this module can produce them.
+
+use super::mouse::{MouseChange, MouseConfig};
+use hidapi::HidDevice;
+use std::thread;
+use std::time::{Duration, Instant};
+
+const FRAME_LEN: usize = 64;
+
+/// `FEA_CMD_MOUSE_GET_OPTIONPARAM0`: profile, report rate, lighting, sleep.
+const CMD_GET_OPTION0: u8 = 0xD3;
+/// `FEA_CMD_MOUSE_GET_OPTIONPARAM1`: DPI stages, active stage, stage colours.
+const CMD_GET_OPTION1: u8 = 0xD4;
+const CMD_SET_OPTION0: u8 = 0x53;
+const CMD_SET_OPTION1: u8 = 0x54;
+
+const RX_STATUS: u8 = 0xF7;
+const RX_SELECT: u8 = 0xF6;
+const RX_RELEASE: u8 = 0xFC;
+const RX_TARGET_MOUSE: u8 = 5;
+
+/// Status byte meanings, from the receiver's `0xF7` reply.
+const STATUS_REPLY_WAITING: usize = 0;
+const STATUS_ACCEPTS_RELAY: usize = 5;
+
+const RELAY_POLLS: u32 = 5;
+const RELAY_POLL_GAP: Duration = Duration::from_millis(100);
+const DIRECT_SETTLE: Duration = Duration::from_millis(20);
+
+/// The firmware keeps eight DPI slots; a zero slot is switched off.
+const DPI_SLOTS: usize = 8;
+
+fn with_checksum(bytes: &[u8]) -> [u8; FRAME_LEN] {
+    let mut frame = [0u8; FRAME_LEN];
+    frame[..bytes.len()].copy_from_slice(bytes);
+    let sum = frame[..7].iter().fold(0u8, |acc, b| acc.wrapping_add(*b));
+    frame[7] = 0xFF - sum;
+    frame
+}
+
+fn send(dev: &HidDevice, frame: &[u8; FRAME_LEN]) -> bool {
+    let mut out = [0u8; FRAME_LEN + 1];
+    out[1..].copy_from_slice(frame);
+    dev.send_feature_report(&out).is_ok()
+}
+
+/// The collection has been seen answering on report ID 0 and 5; the leading
+/// byte hidapi returns is that ID, not part of the frame.
+fn read(dev: &HidDevice) -> Option<[u8; FRAME_LEN]> {
+    for report_id in [0x00, 0x05] {
+        let mut buf = [0u8; FRAME_LEN + 1];
+        buf[0] = report_id;
+        if let Ok(n) = dev.get_feature_report(&mut buf) {
+            if n > 8 {
+                let mut frame = [0u8; FRAME_LEN];
+                frame.copy_from_slice(&buf[1..]);
+                return Some(frame);
+            }
+        }
+    }
+    None
+}
+
+fn receiver_status(dev: &HidDevice) -> Option<[u8; FRAME_LEN]> {
+    if !send(dev, &with_checksum(&[RX_STATUS])) {
+        return None;
+    }
+    thread::sleep(Duration::from_millis(30));
+    read(dev)
+}
+
+fn wait_for_status(dev: &HidDevice, byte: usize) -> bool {
+    for _ in 0..RELAY_POLLS {
+        if receiver_status(dev).is_some_and(|status| status[byte] == 1) {
+            return true;
+        }
+        thread::sleep(RELAY_POLL_GAP);
+    }
+    false
+}
+
+fn relayed(dev: &HidDevice, frame: &[u8; FRAME_LEN]) -> Option<[u8; FRAME_LEN]> {
+    if !wait_for_status(dev, STATUS_ACCEPTS_RELAY) {
+        return None;
+    }
+    if !send(dev, &with_checksum(&[RX_SELECT, RX_TARGET_MOUSE])) || !send(dev, frame) {
+        return None;
+    }
+    if !wait_for_status(dev, STATUS_REPLY_WAITING) {
+        return None;
+    }
+    if !send(dev, &with_checksum(&[RX_RELEASE])) {
+        return None;
+    }
+    thread::sleep(Duration::from_millis(20));
+    read(dev)
+}
+
+/// A SET through the receiver leaves no reply behind.
+fn relayed_set(dev: &HidDevice, frame: &[u8; FRAME_LEN]) -> bool {
+    wait_for_status(dev, STATUS_ACCEPTS_RELAY)
+        && send(dev, &with_checksum(&[RX_SELECT, RX_TARGET_MOUSE]))
+        && send(dev, frame)
+}
+
+fn set(dev: &HidDevice, via_receiver: bool, frame: &[u8; FRAME_LEN]) -> bool {
+    let sent = if via_receiver {
+        relayed_set(dev, frame)
+    } else {
+        send(dev, frame)
+    };
+    // The mouse commits to flash; give it a moment before the read-back.
+    thread::sleep(Duration::from_millis(if via_receiver { 150 } else { 60 }));
+    sent
+}
+
+fn direct(dev: &HidDevice, frame: &[u8; FRAME_LEN]) -> Option<[u8; FRAME_LEN]> {
+    if !send(dev, frame) {
+        return None;
+    }
+    thread::sleep(DIRECT_SETTLE);
+    read(dev)
+}
+
+/// Ask the mouse and accept only its own answer: a dropped relay hands back
+/// the receiver's previous reply, which does not echo the command.
+fn query(dev: &HidDevice, via_receiver: bool, bytes: &[u8]) -> Option<[u8; FRAME_LEN]> {
+    let frame = with_checksum(bytes);
+    let reply = if via_receiver {
+        relayed(dev, &frame)
+    } else {
+        direct(dev, &frame)
+    }?;
+    (reply[0] == frame[0]).then_some(reply)
+}
+
+const RATE_CODES: [(u16, u8); 7] = [
+    (8000, 129),
+    (4000, 130),
+    (2000, 132),
+    (1000, 1),
+    (500, 2),
+    (250, 4),
+    (125, 8),
+];
+
+fn rate_hz(code: u8) -> Option<u16> {
+    RATE_CODES.iter().find(|(_, c)| *c == code).map(|(hz, _)| *hz)
+}
+
+fn rate_code(hz: u16) -> Option<u8> {
+    RATE_CODES.iter().find(|(h, _)| *h == hz).map(|(_, code)| *code)
+}
+
+/// Option 0 carries the active profile at byte 8 and the rate code at byte 9.
+fn parse_option0(reply: &[u8; FRAME_LEN]) -> (u8, Option<u16>) {
+    (reply[8], rate_hz(reply[9]))
+}
+
+/// Option 1: active stage at byte 2, stage count at byte 3, then eight u16 LE
+/// X values from byte 8 (the eight Y values that follow mirror them).
+fn parse_option1(reply: &[u8; FRAME_LEN]) -> Option<(u8, Vec<u16>)> {
+    let count = usize::from(reply[3]).clamp(1, DPI_SLOTS);
+    let stages: Vec<u16> = (0..count)
+        .map(|slot| u16::from_le_bytes([reply[8 + slot * 2], reply[9 + slot * 2]]))
+        .collect();
+    if stages.iter().all(|dpi| *dpi == 0) {
+        return None;
+    }
+    Some((reply[2], stages))
+}
+
+/// What a model accepts. The AJ159 APEX limits come from the vendor's own
+/// device table; anything else gets limits every sensor on this chip handles.
+struct Limits {
+    max_dpi: u16,
+    receiver_rates: &'static [u16],
+    cable_rates: &'static [u16],
+}
+
+const RATES_8K: &[u16] = &[125, 250, 500, 1000, 2000, 4000, 8000];
+const RATES_1K: &[u16] = &[125, 250, 500, 1000];
+
+fn limits(product_id: u16, stages: &[u16]) -> Limits {
+    match product_id {
+        0x5007 | 0x5008 | 0x4026 => Limits {
+            max_dpi: 42_000,
+            receiver_rates: RATES_8K,
+            cable_rates: RATES_1K,
+        },
+        _ => Limits {
+            // A PAW3311 stops at 12 000; allow more only once the mouse itself
+            // is already set higher.
+            max_dpi: if stages.iter().any(|dpi| *dpi > 12_000) { 26_000 } else { 12_000 },
+            receiver_rates: RATES_1K,
+            cable_rates: RATES_1K,
+        },
+    }
+}
+
+fn dpi_ranges(max: u16) -> Vec<[u16; 3]> {
+    // The vendor slider doubles its step past 10 000; both are multiples of 50.
+    if max <= 10_000 {
+        vec![[50, max, 50]]
+    } else {
+        vec![[50, 10_000, 50], [10_100, max, 100]]
+    }
+}
+
+pub fn target(product_id: u16) -> String {
+    format!("ajazz:{product_id:04x}")
+}
+
+pub fn read_config(dev: &HidDevice, via_receiver: bool, product_id: u16) -> Option<MouseConfig> {
+    let (profile, polling_hz) = parse_option0(&query(dev, via_receiver, &[CMD_GET_OPTION0])?);
+    // The vendor's driver falls back to profile 0 when the byte is out of range.
+    let profile = if profile > 8 { 0 } else { profile };
+    let (stage, stages) = parse_option1(&query(dev, via_receiver, &[CMD_GET_OPTION1, profile])?)?;
+    let dpi = stages
+        .get(usize::from(stage))
+        .copied()
+        .filter(|dpi| *dpi != 0);
+    let limits = limits(product_id, &stages);
+    let rates = if via_receiver { limits.receiver_rates } else { limits.cable_rates };
+    Some(MouseConfig {
+        target: target(product_id),
+        dpi,
+        stage: Some(stage),
+        stages,
+        dpi_ranges: dpi_ranges(limits.max_dpi),
+        polling_hz,
+        polling_choices: rates.to_vec(),
+        volatile: false,
+        verified: true,
+        buttons: Vec::new(),
+    })
+}
+
+/// Rebuild option 0 from the mouse's own reply with one byte changed: the
+/// offsets are exactly the ones the vendor's driver writes, so lighting,
+/// sleep, button mapping and lift-off go back as they came.
+fn option0_frame(reply: &[u8; FRAME_LEN], rate: u8) -> [u8; FRAME_LEN] {
+    let mut bytes = [0u8; FRAME_LEN];
+    bytes[0] = CMD_SET_OPTION0;
+    for range in [8..11, 12..17, 24..48, 50..61] {
+        bytes[range.clone()].copy_from_slice(&reply[range]);
+    }
+    bytes[9] = rate;
+    with_checksum(&bytes)
+}
+
+/// Rebuild option 1 with a new active stage and, optionally, a new value for
+/// it on both axes; the other stages and every stage colour are kept.
+fn option1_frame(reply: &[u8; FRAME_LEN], profile: u8, stage: u8, dpi: Option<u16>) -> [u8; FRAME_LEN] {
+    let mut bytes = [0u8; FRAME_LEN];
+    bytes[0] = CMD_SET_OPTION1;
+    bytes[1] = profile;
+    bytes[2] = stage;
+    bytes[3] = reply[3];
+    bytes[8..].copy_from_slice(&reply[8..]);
+    if let Some(dpi) = dpi {
+        let slot = usize::from(stage);
+        let value = dpi.to_le_bytes();
+        bytes[8 + slot * 2..10 + slot * 2].copy_from_slice(&value);
+        bytes[24 + slot * 2..26 + slot * 2].copy_from_slice(&value);
+    }
+    with_checksum(&bytes)
+}
+
+/// Apply a change that `mouse::validate` has accepted against `current`, then
+/// read the mouse back so the caller shows what it actually holds.
+pub fn write(
+    dev: &HidDevice,
+    via_receiver: bool,
+    product_id: u16,
+    current: &MouseConfig,
+    change: &MouseChange,
+) -> Result<MouseConfig, String> {
+    let option0 = query(dev, via_receiver, &[CMD_GET_OPTION0]).ok_or("the mouse did not answer")?;
+    let profile = if option0[8] > 8 { 0 } else { option0[8] };
+
+    if let Some(hz) = change.polling_hz {
+        let code = rate_code(hz).ok_or("unsupported rate")?;
+        if !set(dev, via_receiver, &option0_frame(&option0, code)) {
+            return Err("the rate could not be sent".into());
+        }
+    }
+    if change.dpi.is_some() || change.stage.is_some() {
+        let option1 = query(dev, via_receiver, &[CMD_GET_OPTION1, profile]).ok_or("the mouse did not answer")?;
+        let stage = change.stage.or(current.stage).unwrap_or(0);
+        if usize::from(stage) >= usize::from(option1[3]).clamp(1, DPI_SLOTS) {
+            return Err("no such stage".into());
+        }
+        if !set(dev, via_receiver, &option1_frame(&option1, profile, stage, change.dpi)) {
+            return Err("the DPI could not be sent".into());
+        }
+    }
+    // After a rate change the mouse re-links to its receiver before it answers.
+    for attempt in 0..5 {
+        if attempt > 0 {
+            thread::sleep(Duration::from_millis(800));
+        }
+        if let Some(config) = read_config(dev, via_receiver, product_id) {
+            return Ok(config);
+        }
+    }
+    Err("the mouse did not answer after the change".into())
+}
+
+/// How long a read is trusted before the mouse is asked again. A DPI button
+/// press changes the stage, so this cannot be forever; each read costs a few
+/// hundred milliseconds of relay traffic, so it cannot be every poll either.
+pub const REFRESH_AFTER: Duration = Duration::from_secs(30);
+
+pub fn is_stale(read_at: Option<Instant>) -> bool {
+    read_at.is_none_or(|at| at.elapsed() >= REFRESH_AFTER)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bit7_checksum_covers_the_first_seven_bytes() {
+        let frame = with_checksum(&[CMD_GET_OPTION1, 2]);
+        assert_eq!(frame[7], 0xFF - 0xD4u8.wrapping_add(2));
+        let sum = frame[..8].iter().fold(0u8, |acc, b| acc.wrapping_add(*b));
+        assert_eq!(sum, 0xFF, "bytes 0..=7 always sum to 0xFF");
+        assert!(frame[8..].iter().all(|b| *b == 0));
+    }
+
+    #[test]
+    fn rate_codes_match_the_vendor_table() {
+        assert_eq!(rate_hz(1), Some(1000));
+        assert_eq!(rate_hz(8), Some(125));
+        assert_eq!(rate_hz(129), Some(8000));
+        assert_eq!(rate_hz(132), Some(2000));
+        assert_eq!(rate_hz(0), None);
+    }
+
+    #[test]
+    fn option1_reads_stages_and_the_active_one() {
+        let mut reply = [0u8; FRAME_LEN];
+        reply[0] = CMD_GET_OPTION1;
+        reply[2] = 1;
+        reply[3] = 4;
+        for (slot, dpi) in [800u16, 1600, 3200, 0].iter().enumerate() {
+            reply[8 + slot * 2..10 + slot * 2].copy_from_slice(&dpi.to_le_bytes());
+        }
+        let (stage, stages) = parse_option1(&reply).unwrap();
+        assert_eq!(stage, 1);
+        assert_eq!(stages, vec![800, 1600, 3200, 0]);
+    }
+
+    #[test]
+    fn option0_write_changes_only_the_rate() {
+        let mut reply = [0u8; FRAME_LEN];
+        for (i, b) in reply.iter_mut().enumerate() {
+            *b = i as u8;
+        }
+        reply[0] = CMD_GET_OPTION0;
+        let frame = option0_frame(&reply, 129);
+        assert_eq!(frame[0], CMD_SET_OPTION0);
+        assert_eq!(frame[9], 129);
+        assert_eq!(frame[8], 8, "profile kept");
+        assert_eq!(&frame[24..48], &reply[24..48], "lighting and sleep kept");
+        assert_eq!(&frame[50..61], &reply[50..61]);
+        assert_eq!(frame[11], 0, "the driver always writes 0 here");
+        assert!(frame[1..7].iter().all(|b| *b == 0));
+        assert_eq!(frame[..8].iter().fold(0u8, |a, b| a.wrapping_add(*b)), 0xFF);
+    }
+
+    #[test]
+    fn option1_write_keeps_other_stages_and_colours() {
+        let mut reply = [0u8; FRAME_LEN];
+        reply[0] = CMD_GET_OPTION1;
+        reply[2] = 2;
+        reply[3] = 8;
+        for (slot, dpi) in [800u16, 1200, 1600, 1950].iter().enumerate() {
+            reply[8 + slot * 2..10 + slot * 2].copy_from_slice(&dpi.to_le_bytes());
+            reply[24 + slot * 2..26 + slot * 2].copy_from_slice(&dpi.to_le_bytes());
+        }
+        reply[40..64].fill(0xAB);
+        let frame = option1_frame(&reply, 0, 1, Some(3200));
+        assert_eq!((frame[0], frame[1], frame[2], frame[3]), (CMD_SET_OPTION1, 0, 1, 8));
+        let (stage, stages) = parse_option1(&frame).unwrap();
+        assert_eq!(stage, 1);
+        assert_eq!(stages[..4], [800, 3200, 1600, 1950]);
+        assert_eq!(u16::from_le_bytes([frame[26], frame[27]]), 3200, "Y follows X");
+        assert!(frame[40..64].iter().all(|b| *b == 0xAB));
+    }
+
+    #[test]
+    fn unknown_models_get_conservative_limits() {
+        assert_eq!(limits(0x5007, &[1600]).max_dpi, 42_000);
+        assert_eq!(limits(0x1234, &[1600]).max_dpi, 12_000);
+        assert_eq!(limits(0x1234, &[16_000]).max_dpi, 26_000);
+        assert_eq!(limits(0x1234, &[1600]).receiver_rates, RATES_1K);
+    }
+
+    #[test]
+    fn an_empty_dpi_table_is_not_a_reading() {
+        let mut reply = [0u8; FRAME_LEN];
+        reply[3] = 8;
+        assert_eq!(parse_option1(&reply), None);
+    }
+
+    /// Against real hardware: `cargo test ajazz_live -- --ignored --nocapture`
+    /// with the mouse awake. Sends only GET commands.
+    #[test]
+    #[ignore]
+    fn ajazz_live() {
+        let found = crate::devices::hid::with_api(|api| {
+            let targets: Vec<_> = api
+                .device_list()
+                .filter(|d| d.vendor_id() == 0x3151 && d.usage_page() == 0xFFFF && d.usage() == 2)
+                .map(|d| (d.path().to_owned(), d.product_id()))
+                .collect();
+            targets
+                .into_iter()
+                .map(|(path, pid)| {
+                    let via_receiver = pid != 0x4026;
+                    let config = api
+                        .open_path(&path)
+                        .ok()
+                        .and_then(|dev| read_config(&dev, via_receiver, pid));
+                    (pid, via_receiver, config)
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+        for (pid, via_receiver, config) in &found {
+            println!("PID {pid:#06x} via_receiver={via_receiver}: {config:?}");
+        }
+        assert!(!found.is_empty(), "no 0x3151 control collection found");
+    }
+}
