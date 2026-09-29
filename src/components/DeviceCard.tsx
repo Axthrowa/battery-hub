@@ -90,6 +90,9 @@ interface DeviceCardProps {
   fullAtLabel: string;
   statsLabel: string;
   onOpenStats: () => void;
+  /** Opens the DPI / report rate dialog; absent when the mouse offers none. */
+  onOpenMouse?: () => void;
+  mouseSettingsLabel?: string;
 }
 
 export function DeviceCard({
@@ -123,6 +126,8 @@ export function DeviceCard({
   fullAtLabel,
   statsLabel,
   onOpenStats,
+  onOpenMouse,
+  mouseSettingsLabel,
 }: DeviceCardProps) {
   const frame = useRef<HTMLElement>(null);
   const online = device.ok;
@@ -156,6 +161,19 @@ export function DeviceCard({
         minute: "2-digit",
       })
     : null;
+  const sensor = device.mouseConfig;
+  const sensorLabel = sensor
+    ? [sensor.dpi ? `${sensor.dpi} DPI` : null, sensor.pollingHz ? `${sensor.pollingHz} Hz` : null]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
+  // Every stage, the active one bracketed: "800 · 1200 · [1600] · 1950".
+  const sensorTitle = sensor
+    ? sensor.stages
+        .map((dpi, slot) => (dpi === 0 ? null : slot === sensor.stage ? `[${dpi}]` : `${dpi}`))
+        .filter(Boolean)
+        .join(" · ")
+    : undefined;
   const cutout = keepsCardBackground(image);
   const imageStyle: CSSProperties | null = !image
     ? null
@@ -268,6 +286,22 @@ export function DeviceCard({
       </div>
 
       <div className="device-meta">
+        {online && sensorLabel ? (
+          onOpenMouse ? (
+            <button
+              type="button"
+              className="device-sensor is-button"
+              title={sensorTitle ? `${mouseSettingsLabel} · ${sensorTitle}` : mouseSettingsLabel}
+              onClick={onOpenMouse}
+            >
+              {sensorLabel}
+            </button>
+          ) : (
+            <span className="device-sensor" title={sensorTitle}>
+              {sensorLabel}
+            </span>
+          )
+        ) : null}
         <p
           className="device-time"
           title={fullAt ? `${fullAtLabel} ${fullAt}` : undefined}

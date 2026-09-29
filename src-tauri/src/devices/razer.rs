@@ -307,18 +307,20 @@ pub fn read_all() -> Vec<DeviceReading> {
                 };
                 if !out.iter().any(|d: &DeviceReading| d.product == name) {
                     let kind = crate::devices::DeviceKind::from_name(&name);
-                    out.push(
-                        DeviceReading::ok(
-                            Brand::classify("Razer", &name),
-                            name,
-                            transport.clone(),
-                            percent,
-                            charging,
-                        )
-                        .ranked(crate::devices::RANK_VENDOR)
-                        .measured_on(RAZER_VID, *pid)
-                        .of_kind(kind),
-                    );
+                    let mut reading = DeviceReading::ok(
+                        Brand::classify("Razer", &name),
+                        name,
+                        transport.clone(),
+                        percent,
+                        charging,
+                    )
+                    .ranked(crate::devices::RANK_VENDOR)
+                    .measured_on(RAZER_VID, *pid)
+                    .of_kind(kind);
+                    if kind == crate::devices::DeviceKind::Mouse || kind == crate::devices::DeviceKind::Device {
+                        reading.mouse_config = super::razer_config::mouse_config(&dev, *pid);
+                    }
+                    out.push(reading);
                 }
             }
         }

@@ -2,6 +2,7 @@
 //! Multi-brand battery hub — specialized readers + generic Windows/BLE/HID discovery.
 
 mod ajazz;
+mod ajazz_config;
 mod aula;
 pub mod ble_gatt;
 mod brand;
@@ -14,7 +15,10 @@ mod hid_descriptor;
 mod kind;
 pub mod learned;
 mod logitech;
+mod logitech_config;
+mod mouse;
 mod razer;
+mod razer_config;
 pub mod soundcore;
 mod steelseries;
 mod windows_battery;
@@ -22,6 +26,7 @@ mod wireless_inventory;
 
 pub use brand::Brand;
 pub use kind::DeviceKind;
+pub use mouse::{MouseChange, MouseConfig};
 
 use serde::Serialize;
 use std::collections::HashMap;
@@ -109,6 +114,9 @@ pub struct DeviceReading {
     pub previous_consumed_percent: Option<u8>,
     /// True once the device has begun its next charge and the runtime is final.
     pub battery_runtime_complete: bool,
+    /// Sensor settings read back from a mouse that exposes them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mouse_config: Option<MouseConfig>,
     pub updated_at_ms: u64,
 }
 
@@ -144,6 +152,7 @@ impl DeviceReading {
             consumed_percent: None,
             previous_consumed_percent: None,
             battery_runtime_complete: false,
+            mouse_config: None,
             transport: transport.into(),
             product,
             error: None,
@@ -262,6 +271,7 @@ impl DeviceReading {
             consumed_percent: None,
             previous_consumed_percent: None,
             battery_runtime_complete: false,
+            mouse_config: None,
             transport: transport.into(),
             product,
             error: Some(error.into()),
@@ -930,6 +940,22 @@ pub fn overlay_previous(
 
 pub fn on_bluetooth_inventory_update(callback: impl Fn() + Send + Sync + 'static) {
     wireless_inventory::set_bluetooth_update_notifier(Arc::new(callback));
+}
+
+/// Change a mouse's DPI, stage or report rate. `target` is the one the mouse
+/// reported in its `MouseConfig`; the returned config is read back from it.
+pub fn apply_mouse_change(target: &str, change: &MouseChange) -> Result<MouseConfig, String> {
+    let parts: Vec<&str> = target.split(':').collect();
+    let hex = |s: &str| u16::from_str_radix(s, 16).map_err(|_| format!("bad target {target}"));
+    match parts.as_slice() {
+        ["ajazz", pid] => ajazz::apply(hex(pid)?, change),
+        ["logitech", pid, index] => {
+            let index: u8 = index.parse().map_err(|_| format!("bad target {target}"))?;
+            logitech::apply(hex(pid)?, index, change)
+        }
+        ["razer", pid] => razer_config::apply(hex(pid)?, change),
+        _ => Err(format!("unknown mouse {target}")),
+    }
 }
 
 pub fn any_radio_present() -> bool {
