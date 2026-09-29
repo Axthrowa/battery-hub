@@ -16,6 +16,7 @@ import {
   applyLocalization,
   isTauri,
   openAppStore,
+  setExperimentalDevices,
   setNotificationSound,
   setPollSeconds,
 } from "../lib/bridge";
@@ -43,6 +44,8 @@ export interface Settings {
   /** Which ground the panel is drawn on — see `styles.css`. */
   background: Background;
   notificationSound: boolean;
+  /** Offer settings for devices whose protocol is not proven on hardware. */
+  experimentalDevices: boolean;
   /** Names of the chosen sound files, for showing which is which. The files
    *  themselves live beside the settings, written by Rust. */
   soundFileFull: string | null;
@@ -62,6 +65,7 @@ const DEFAULTS: Settings = {
   accent: DEFAULT_ACCENT,
   background: DEFAULT_BACKGROUND,
   notificationSound: true,
+  experimentalDevices: false,
   soundFileFull: null,
   soundFileLow: null,
   backgroundImage: null,
@@ -157,6 +161,7 @@ function sanitize(raw: unknown): Settings {
       ? (value.background as Background)
       : DEFAULTS.background,
     notificationSound: value.notificationSound !== false,
+    experimentalDevices: value.experimentalDevices === true,
     soundFileFull: fileName(value.soundFileFull),
     soundFileLow: fileName(value.soundFileLow),
     backgroundImage: dataUri(value.backgroundImage),
@@ -234,6 +239,11 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     if (!ready) return;
     void setNotificationSound(settings.notificationSound);
   }, [ready, settings.notificationSound]);
+
+  useEffect(() => {
+    if (!ready) return;
+    void setExperimentalDevices(settings.experimentalDevices);
+  }, [ready, settings.experimentalDevices]);
 
   // Painted before `ready` too, so the first frame is not the wrong theme.
   useEffect(() => {

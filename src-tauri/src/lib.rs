@@ -1508,6 +1508,12 @@ fn load_settings_from_store(app: &AppHandle, shared: &Shared) {
     if let Some(on) = value.get("notificationSound").and_then(|v| v.as_bool()) {
         shared.notify_sound.store(on, Ordering::Relaxed);
     }
+    devices::set_experimental(
+        value
+            .get("experimentalDevices")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+    );
 }
 
 /// Windows keeps the login entry as a full path to the executable, and it is
@@ -1823,6 +1829,39 @@ fn set_notification_sound(state: State<'_, Arc<Shared>>, enabled: bool) {
     state.notify_sound.store(enabled, Ordering::Relaxed);
 }
 
+/// Turn experimental (unverified) device settings on or off, then poll again
+/// so cards gain or lose their settings at once.
+#[tauri::command]
+fn set_experimental_devices(state: State<'_, Arc<Shared>>, enabled: bool) {
+    devices::set_experimental(enabled);
+    state.nudge(true);
+}
+
+/// Write a device report to the desktop and show it in Explorer. It holds
+/// what is needed to add support for a device and nothing that identifies the
+/// person: IDs, HID layouts and what Battery Hub saw, without serial numbers
+/// or device paths.
+#[tauri::command(async)]
+fn create_device_report(app: AppHandle, state: State<'_, Arc<Shared>>) -> Result<String, String> {
+    let snapshot = state.last_snapshot.lock().unwrap().clone();
+    let report = devices::report::build(snapshot.as_ref(), env!("CARGO_PKG_VERSION"));
+    let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+    let dir = app
+        .path()
+        .desktop_dir()
+        .or_else(|_| app.path().document_dir())
+        .map_err(|e| e.to_string())?;
+    let path = dir.join(format!("battery-hub-device-report-{}.json", now_ms() / 1000));
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("explorer")
+            .arg(format!("/select,{}", path.display()))
+            .spawn();
+    }
+    Ok(path.display().to_string())
+}
+
 /// Store a sound the user picked, or clear it when given nothing.
 #[tauri::command]
 fn set_notification_sound_file(kind: SoundKind, data: Option<Vec<u8>>) -> Result<bool, String> {
@@ -1983,6 +2022,8 @@ pub fn run() {
             set_mouse_setting,
             set_poll_seconds,
             set_notification_sound,
+            set_experimental_devices,
+            create_device_report,
             set_notification_sound_file,
             test_notification_sound,
             notification_status,
