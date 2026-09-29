@@ -69,8 +69,61 @@ export interface DeviceReading {
   /** Percentage points used during the previous completed cycle. */
   previousConsumedPercent?: number | null;
   batteryRuntimeComplete?: boolean;
+  /** Sensor settings, for mice that let them be read back. */
+  mouseConfig?: MouseConfig;
   updatedAtMs: number;
 }
+
+export interface MouseConfig {
+  /** Names the mouse to `setMouseSetting`. */
+  target: string;
+  /** DPI currently in effect. */
+  dpi: number | null;
+  /** Zero-based active stage, for mice that keep a stage table. */
+  stage: number | null;
+  /** One value per stage slot; 0 marks a slot that is switched off. */
+  stages: number[];
+  /** Accepted DPI values as [from, to, step] runs. */
+  dpiRanges: [number, number, number][];
+  pollingHz: number | null;
+  pollingChoices: number[];
+  /** Not stored on the mouse; Battery Hub re-applies it. */
+  volatile: boolean;
+  /** Writing has been proven on this vendor's hardware. */
+  verified: boolean;
+  /** Analog main buttons (Logitech HITS), left then right. */
+  buttons: AnalogButton[];
+}
+
+export interface AnalogButton {
+  /** Actuation point, 1 = shallowest. */
+  actuation: number;
+  /** Rapid trigger sensitivity, 1 = least sensitive. */
+  rapidTrigger: number;
+  /** Click haptic strength, 0 = off. */
+  haptics: number;
+  maxActuation: number;
+  maxRapidTrigger: number;
+  maxHaptics: number;
+}
+
+export interface AnalogChange {
+  index: number;
+  actuation?: number;
+  rapidTrigger?: number;
+  haptics?: number;
+}
+
+export interface MouseChange {
+  dpi?: number;
+  stage?: number;
+  pollingHz?: number;
+  button?: AnalogChange;
+}
+
+/** Rejects with the mouse's reason, so the window can show it. */
+export const setMouseSetting = (target: string, change: MouseChange) =>
+  invoke<MouseConfig>("set_mouse_setting", { target, change });
 
 export interface DeviceSnapshot {
   devices: DeviceReading[];

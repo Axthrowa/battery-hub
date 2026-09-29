@@ -8,6 +8,10 @@
 //! previously produced a false ~13% (register echo 0x0D).
 
 use super::hid::{self, LOGITECH_VID};
+use super::logitech_config::{self, Features};
+use super::mouse::{self, MouseChange, MouseConfig};
+#[cfg(test)]
+use super::mouse::AnalogChange;
 use super::{Brand, DeviceReading};
 use hidapi::{DeviceInfo, HidDevice};
 use std::cmp::Reverse;
@@ -16,10 +20,10 @@ use std::ffi::CString;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-const SHORT_ID: u8 = 0x10;
-const LONG_ID: u8 = 0x11;
+pub(super) const SHORT_ID: u8 = 0x10;
+pub(super) const LONG_ID: u8 = 0x11;
 const SHORT_LEN: usize = 7;
-const LONG_LEN: usize = 20;
+pub(super) const LONG_LEN: usize = 20;
 
 const FEAT_BATTERY_STATUS: u16 = 0x1000;
 const FEAT_UNIFIED_BATTERY: u16 = 0x1004;
@@ -59,6 +63,8 @@ fn reset_probe_memory_if_topology_changed(paths: impl IntoIterator<Item = Vec<u8
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
+        // A different device may now sit in a slot; learn its features again.
+        feature_cache().lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 }
 
@@ -93,16 +99,16 @@ fn fallback_label(product: &str) -> String {
     }
 }
 
-fn is_receiver_name(name: &str) -> bool {
+pub(super) fn is_receiver_name(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n.contains("receiver") || n.contains("unifying") || n == "usb receiver"
 }
 
-fn is_hidpp_interface(usage_page: u16, usage: u16) -> bool {
+pub(super) fn is_hidpp_interface(usage_page: u16, usage: u16) -> bool {
     (usage_page == 0xFF00 && (usage == 1 || usage == 2)) || usage_page > VENDOR_PAGE_MIN
 }
 
-fn device_score(info: &DeviceInfo) -> i32 {
+pub(super) fn device_score(info: &DeviceInfo) -> i32 {
     let mut score = 0;
     let product = info.product_string().unwrap_or("");
     // Prefer the peripheral's own HID++ interface over the USB receiver.
@@ -139,7 +145,7 @@ fn pid_allowed(pid: u16) -> bool {
     }
 }
 
-fn drain(dev: &HidDevice) {
+pub(super) fn drain(dev: &HidDevice) {
     let mut buf = [0u8; 64];
     for _ in 0..24 {
         match dev.read_timeout(&mut buf, 5) {
@@ -149,7 +155,7 @@ fn drain(dev: &HidDevice) {
     }
 }
 
-fn write_msg(dev: &HidDevice, data: &[u8]) -> bool {
+pub(super) fn write_msg(dev: &HidDevice, data: &[u8]) -> bool {
     matches!(dev.write(data), Ok(sent) if sent > 0)
 }
 
@@ -166,6 +172,19 @@ fn read_matching(
     device_index: u8,
     feature_index: u8,
     fn_id: u8,
+    timeout_ms: u64,
+) -> Option<Vec<u8>> {
+    read_matching_as(dev, report_id, device_index, feature_index, (fn_id << 4) | SW_ID, timeout_ms)
+}
+
+/// Wait for the reply to one call, identified by its whole third byte
+/// (function and software id), skipping anything else on the pipe.
+pub(super) fn read_matching_as(
+    dev: &HidDevice,
+    report_id: u8,
+    device_index: u8,
+    feature_index: u8,
+    call: u8,
     timeout_ms: u64,
 ) -> Option<Vec<u8>> {
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
@@ -195,9 +214,17 @@ fn read_matching(
         if id != report_id || body.len() < 3 {
             continue;
         }
-        // HID++ error frame
+        // HID++ error frame: [device, 0x8F, feature index, call byte, code].
+        // Only an error about this call ends the wait; one about somebody
+        // else's (another program on the same receiver) is not our answer.
         if body[1] == 0x8F {
-            return None;
+            if body[0] == device_index
+                && body.get(2) == Some(&feature_index)
+                && body.get(3) == Some(&call)
+            {
+                return None;
+            }
+            continue;
         }
         if body[0] != device_index || body[1] != feature_index {
             continue;
@@ -207,7 +234,7 @@ fn read_matching(
         // alone lets those through, and their payload lands in the same places
         // a battery answer would — which is how a mouse sitting at 100% came
         // back as 15% for a few polls after the real answer timed out.
-        if body[2] != call_byte(fn_id & 0x0F) {
+        if body[2] != call {
             continue;
         }
         return Some(body.to_vec());
@@ -584,24 +611,147 @@ fn probe_devices(
                 .unwrap_or_else(|| fallback_label(product));
             let brand = Brand::classify("Logitech", &name);
             let kind = crate::devices::DeviceKind::from_name(&name);
-            out.push(
-                DeviceReading::ok(brand, &name, "2.4 GHz", percent, charging)
-                    .ranked(crate::devices::RANK_VENDOR)
-                    .measured_on(vendor_id, product_id)
-                    .of_kind(kind),
-            );
+            let mut reading = DeviceReading::ok(brand, &name, "2.4 GHz", percent, charging)
+                .ranked(crate::devices::RANK_VENDOR)
+                .measured_on(vendor_id, product_id)
+                .of_kind(kind);
+            reading.mouse_config = mouse_config(dev, product_id, index);
+            out.push(reading);
         }
     }
     (out, answered)
 }
 
-fn all_device_indices(product: &str) -> &'static [u8] {
+pub(super) fn all_device_indices(product: &str) -> &'static [u8] {
     // Direct peripherals answer on 0xFF; receiver-attached slots use 1..6.
     if is_receiver_name(product) {
         &[1, 2, 3, 4, 5, 6, 0xFF]
     } else {
         &[0xFF, 1, 0, 2, 3, 4, 5, 6]
     }
+}
+
+/// Sensor features per (product ID, device slot), looked up once.
+fn feature_cache() -> &'static Mutex<HashMap<(u16, u8), Features>> {
+    static CACHE: OnceLock<Mutex<HashMap<(u16, u8), Features>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Last sensor settings per target, with when they were read.
+fn config_cache() -> &'static Mutex<HashMap<String, (MouseConfig, Instant)>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (MouseConfig, Instant)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Per target: the chosen settings and when they were last written.
+type Wanted = HashMap<String, (MouseChange, Option<Instant>)>;
+
+/// What the user chose, and when it was last pushed back to the mouse.
+/// Host-mode values are gone after a power cycle; these bring them back.
+fn wanted() -> &'static Mutex<Wanted> {
+    static WANTED: OnceLock<Mutex<Wanted>> = OnceLock::new();
+    WANTED.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+const REAPPLY_GAP: Duration = Duration::from_secs(60);
+const CONFIG_TTL: Duration = Duration::from_secs(30);
+
+fn features_for(dev: &HidDevice, product_id: u16, index: u8) -> Features {
+    let key = (product_id, index);
+    if let Some(found) = feature_cache().lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        return found.clone();
+    }
+    let found = logitech_config::features(dev, index);
+    feature_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, found.clone());
+    found
+}
+
+/// The part of `want` the mouse does not currently hold.
+fn drift(config: &MouseConfig, want: &MouseChange) -> MouseChange {
+    MouseChange {
+        dpi: want.dpi.filter(|dpi| config.dpi != Some(*dpi)),
+        stage: None,
+        polling_hz: want.polling_hz.filter(|hz| config.polling_hz != Some(*hz)),
+        button: None,
+    }
+}
+
+fn mouse_config(dev: &HidDevice, product_id: u16, index: u8) -> Option<MouseConfig> {
+    let features = features_for(dev, product_id, index);
+    if features.is_empty() {
+        return None;
+    }
+    let target = logitech_config::target(product_id, index);
+    let cached = config_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&target)
+        .cloned();
+    if let Some((config, at)) = &cached {
+        if at.elapsed() < CONFIG_TTL {
+            return Some(config.clone());
+        }
+    }
+    let mut config = logitech_config::read_config(dev, index, product_id, &features);
+    if let Some(current) = &config {
+        let mut wanted = wanted().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((want, last)) = wanted.get_mut(&target) {
+            let missing = drift(current, want);
+            if !missing.is_empty() && last.is_none_or(|at| at.elapsed() >= REAPPLY_GAP) {
+                *last = Some(Instant::now());
+                if logitech_config::write(dev, index, &features, &missing).is_ok() {
+                    config = logitech_config::read_config(dev, index, product_id, &features).or(config);
+                }
+            }
+        }
+    }
+    match config {
+        Some(config) => {
+            config_cache()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(target, (config.clone(), Instant::now()));
+            Some(config)
+        }
+        None => cached.map(|(config, _)| config),
+    }
+}
+
+/// Change a Logitech mouse's DPI or report rate, addressed by its target.
+pub fn apply(product_id: u16, index: u8, change: &MouseChange) -> Result<MouseConfig, String> {
+    hid::with_api(|api| {
+        let path = api
+            .device_list()
+            .filter(|d| d.vendor_id() == LOGITECH_VID && d.product_id() == product_id)
+            .filter(|d| is_hidpp_interface(d.usage_page(), d.usage()))
+            .max_by_key(|d| device_score(d))
+            .map(|d| d.path().to_owned())
+            .ok_or("the mouse is not connected")?;
+        let dev = api.open_path(&path).map_err(|e| e.to_string())?;
+        let features = features_for(&dev, product_id, index);
+        let current = logitech_config::read_config(&dev, index, product_id, &features)
+            .ok_or("the mouse did not answer; is it awake?")?;
+        mouse::validate(&current, change)?;
+        logitech_config::write(&dev, index, &features, change)?;
+        let target = logitech_config::target(product_id, index);
+        {
+            let mut wanted = wanted().lock().unwrap_or_else(|e| e.into_inner());
+            let entry = wanted.entry(target.clone()).or_insert((MouseChange::default(), None));
+            entry.0.dpi = change.dpi.or(entry.0.dpi);
+            entry.0.polling_hz = change.polling_hz.or(entry.0.polling_hz);
+            entry.1 = Some(Instant::now());
+        }
+        let updated = logitech_config::read_config(&dev, index, product_id, &features)
+            .ok_or("the mouse did not answer after the change")?;
+        config_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(target, (updated.clone(), Instant::now()));
+        Ok(updated)
+    })?
 }
 
 pub fn receiver_present() -> bool {
@@ -712,6 +862,75 @@ pub fn read_all() -> Vec<DeviceReading> {
         .measured_on(*vendor_id, *product_id)]
     } else {
         out
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+
+    /// Against real hardware, and it writes: nudges DPI and report rate,
+    /// checks each by reading back, then restores them.
+    /// `cargo test logitech_live_write -- --ignored --nocapture --test-threads=1`
+    #[test]
+    #[ignore]
+    fn logitech_live_write() {
+        let (pid, index) = (0xC54D, 1);
+        // An empty change is refused after the read, so nothing is written.
+        assert!(apply(pid, index, &MouseChange::default()).is_err());
+        let current = hid::with_api(|api| {
+            let path = api
+                .device_list()
+                .filter(|d| d.vendor_id() == LOGITECH_VID && d.product_id() == pid)
+                .filter(|d| is_hidpp_interface(d.usage_page(), d.usage()))
+                .max_by_key(|d| device_score(d))
+                .map(|d| d.path().to_owned())
+                .unwrap();
+            let dev = api.open_path(&path).unwrap();
+            let features = logitech_config::features(&dev, index);
+            logitech_config::read_config(&dev, index, pid, &features)
+        })
+        .unwrap()
+        .expect("mouse asleep?");
+        println!("before: dpi {:?} rate {:?}", current.dpi, current.polling_hz);
+        let dpi = current.dpi.unwrap();
+        let other_dpi = if dpi == 1650 { 1600 } else { 1650 };
+        let rate = current.polling_hz.unwrap();
+        let other_rate = if rate == 1000 { 500 } else { 1000 };
+
+        let changed = apply(
+            pid,
+            index,
+            &MouseChange { dpi: Some(other_dpi), polling_hz: Some(other_rate), ..Default::default() },
+        );
+        println!("changed: {changed:?}");
+        let restored = apply(pid, index, &MouseChange { dpi: Some(dpi), polling_hz: Some(rate), ..Default::default() });
+        println!("restored: {restored:?}");
+        // Leave nothing behind for the re-apply logic of a later run.
+        wanted().lock().unwrap().clear();
+        let changed = changed.unwrap();
+        assert_eq!((changed.dpi, changed.polling_hz), (Some(other_dpi), Some(other_rate)));
+        let restored = restored.unwrap();
+        assert_eq!((restored.dpi, restored.polling_hz), (Some(dpi), Some(rate)));
+
+        // HITS on the left button: one actuation step and the haptics level.
+        if let Some(left) = current.buttons.first().cloned() {
+            println!("left before: {left:?}");
+            let act = if left.actuation < left.max_actuation { left.actuation + 1 } else { left.actuation - 1 };
+            let hap = if left.haptics > 0 { 0 } else { 1 };
+            let set = |actuation, haptics| MouseChange {
+                button: Some(AnalogChange { index: 0, actuation: Some(actuation), rapid_trigger: None, haptics: Some(haptics) }),
+                ..Default::default()
+            };
+            let changed = apply(pid, index, &set(act, hap));
+            println!("left changed: {:?}", changed.as_ref().map(|c| c.buttons.first().cloned()));
+            let restored = apply(pid, index, &set(left.actuation, left.haptics));
+            println!("left restored: {:?}", restored.as_ref().map(|c| c.buttons.first().cloned()));
+            let changed = changed.unwrap().buttons[0].clone();
+            assert_eq!((changed.actuation, changed.haptics), (act, hap));
+            assert_eq!(changed.rapid_trigger, left.rapid_trigger, "rapid trigger untouched");
+            assert_eq!(restored.unwrap().buttons[0], left);
+        }
     }
 }
 
