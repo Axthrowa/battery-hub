@@ -311,6 +311,29 @@ mod tests {
         assert!(!is_vendor_service(&spp));
     }
 
+    /// Dumps the state reply (`01:01`, read-only) of every connected Soundcore
+    /// device, to see how a model lays out its equalizer.
+    /// `cargo test soundcore_state_live -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn soundcore_state_live() {
+        let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+        let selector =
+            BluetoothDevice::GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus::Connected).unwrap();
+        for info in DeviceInformation::FindAllAsyncAqsFilter(&selector).unwrap().get().unwrap() {
+            let name = info.Name().unwrap().to_string();
+            if !is_soundcore(&name) {
+                continue;
+            }
+            let endpoint = find_endpoint(&info.Id().unwrap()).unwrap().expect("vendor service");
+            let replies = exchange(&endpoint, &[frame(1, 1), frame(1, 5)]).unwrap();
+            for (label, bytes) in ["state 01:01", "info 01:05"].iter().zip(&replies) {
+                let hex: Vec<String> = bytes.iter().map(|b| format!("{b:02X}")).collect();
+                println!("{name} {label} ({} bytes): {}", bytes.len(), hex.join(" "));
+            }
+        }
+    }
+
     /// Reads every connected Soundcore device (read-only `01:03` / `01:04`).
     /// `cargo test soundcore_live -- --ignored --nocapture`
     #[test]
