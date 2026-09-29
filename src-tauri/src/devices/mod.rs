@@ -19,7 +19,10 @@ mod logitech_config;
 mod mouse;
 mod razer;
 mod razer_config;
+pub mod report;
 pub mod soundcore;
+#[cfg(windows)]
+mod soundcore_rfcomm;
 mod steelseries;
 mod windows_battery;
 mod wireless_inventory;
@@ -745,7 +748,7 @@ pub fn read_all_with_partial<F: FnMut(DeviceSnapshot)>(
     spawn_reader!(1, "logitech", logitech::read_all());
     spawn_reader!(2, "ajazz", ajazz::read_all());
     spawn_reader!(3, "steelseries", steelseries::read_all());
-    spawn_reader!(4, "soundcore", vec![soundcore::read()]);
+    spawn_reader!(4, "soundcore", soundcore::read());
     spawn_reader!(5, "windows", windows_battery::read_all());
     spawn_reader!(6, "ble", ble_gatt::read_all_devices());
     spawn_reader!(7, "hid", hid_battery::read_all());
@@ -942,6 +945,18 @@ pub fn on_bluetooth_inventory_update(callback: impl Fn() + Send + Sync + 'static
     wireless_inventory::set_bluetooth_update_notifier(Arc::new(callback));
 }
 
+/// Vendor protocols built from published documentation but not proven on
+/// hardware here (Razer today) stay off until the user opts in.
+static EXPERIMENTAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_experimental(enabled: bool) {
+    EXPERIMENTAL.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn experimental() -> bool {
+    EXPERIMENTAL.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Change a mouse's DPI, stage or report rate. `target` is the one the mouse
 /// reported in its `MouseConfig`; the returned config is read back from it.
 pub fn apply_mouse_change(target: &str, change: &MouseChange) -> Result<MouseConfig, String> {
@@ -953,7 +968,8 @@ pub fn apply_mouse_change(target: &str, change: &MouseChange) -> Result<MouseCon
             let index: u8 = index.parse().map_err(|_| format!("bad target {target}"))?;
             logitech::apply(hex(pid)?, index, change)
         }
-        ["razer", pid] => razer_config::apply(hex(pid)?, change),
+        ["razer", pid] if experimental() => razer_config::apply(hex(pid)?, change),
+        ["razer", _] => Err("experimental device support is off".into()),
         _ => Err(format!("unknown mouse {target}")),
     }
 }
