@@ -8,6 +8,7 @@ import { AddDeviceModal } from "./components/AddDeviceModal";
 import { brandHasMark } from "./components/BrandLogo";
 import { ChargeStatsModal } from "./components/ChargeStatsModal";
 import { MouseSettingsModal } from "./components/MouseSettingsModal";
+import { PollingTestModal } from "./components/PollingTestModal";
 import { DeviceCard } from "./components/DeviceCard";
 import { SettingsModal } from "./components/SettingsModal";
 import { useSettings } from "./context/SettingsContext";
@@ -50,6 +51,16 @@ import {
 // leave the button disabled indefinitely if a receiver fails to answer.
 const REFRESH_TIMEOUT_MS = 30000;
 const AUTO_REFRESH_THROTTLE_MS = 3000;
+
+function GaugeIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+      <path d="M4.5 17a8.5 8.5 0 1 1 15 0" />
+      <path d="m12 13 4-4.5" />
+      <circle cx="12" cy="13" r="1.4" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
 
 function GearIcon() {
   return (
@@ -131,6 +142,7 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(isTauri);
   const [searching, setSearching] = useState(isTauri);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pollingOpen, setPollingOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [cropping, setCropping] = useState<{
     file: File;
@@ -451,15 +463,26 @@ export default function App() {
             <h1 className="app-title">{t("appName")}</h1>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => setSettingsOpen(true)}
-          className="icon-button settings-trigger"
-          aria-label={t("settings")}
-          title={t("settings")}
-        >
-          <GearIcon />
-        </button>
+        <div className="app-header-actions">
+          <button
+            type="button"
+            onClick={() => setPollingOpen(true)}
+            className="icon-button"
+            aria-label={t("pollingTest")}
+            title={t("pollingTest")}
+          >
+            <GaugeIcon />
+          </button>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="icon-button settings-trigger"
+            aria-label={t("settings")}
+            title={t("settings")}
+          >
+            <GearIcon />
+          </button>
+        </div>
       </header>
 
       <section className="hero-panel" aria-label={t("overview")}>
@@ -645,6 +668,7 @@ export default function App() {
         </div>
       </footer>
 
+      <PollingTestModal open={pollingOpen} onClose={() => setPollingOpen(false)} />
       <SettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
