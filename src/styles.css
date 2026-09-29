@@ -765,8 +765,6 @@
 :root[data-ui="studio"] .device-battery-reading { flex-direction: row-reverse; gap: 5px; }
 :root[data-ui="studio"] .battery-glyph { width: 43px; height: 26px; }
 :root[data-ui="studio"] .device-meta { grid-column: 1 / -1; grid-row: 2; }
-:root[data-ui="studio"] .device-card:has(.device-charge-history) .device-charge-history { grid-column: 1 / -1; grid-row: 2; }
-:root[data-ui="studio"] .device-card:has(.device-charge-history) .device-meta { grid-row: 3; }
 :root[data-ui="studio"] .device-maker, :root[data-ui="studio"] .overview-label { letter-spacing: 0.13em; }
 :root[data-ui="studio"] .device-grid[data-columns="2"] .device-card,
 :root[data-ui="compact"] .device-grid[data-columns="2"] .device-card {
@@ -778,9 +776,7 @@
 :root[data-ui="studio"] .device-grid[data-columns="2"] .device-level,
 :root[data-ui="compact"] .device-grid[data-columns="2"] .device-level,
 :root[data-ui="studio"] .device-grid[data-columns="2"] .device-meta,
-:root[data-ui="compact"] .device-grid[data-columns="2"] .device-meta,
-:root[data-ui="studio"] .device-grid[data-columns="2"] .device-charge-history,
-:root[data-ui="compact"] .device-grid[data-columns="2"] .device-charge-history {
+:root[data-ui="compact"] .device-grid[data-columns="2"] .device-meta {
   grid-column: auto;
   grid-row: auto;
 }
@@ -843,8 +839,6 @@
 :root[data-ui="compact"] .device-battery-reading { flex-direction: row-reverse; gap: 4px; margin-top: 0; }
 :root[data-ui="compact"] .battery-glyph { width: 31px; height: 19px; }
 :root[data-ui="compact"] .device-meta { grid-column: 1 / -1; grid-row: 2; min-height: 17px; margin-top: 3px; }
-:root[data-ui="compact"] .device-card:has(.device-charge-history) .device-charge-history { grid-column: 1 / -1; grid-row: 2; }
-:root[data-ui="compact"] .device-card:has(.device-charge-history) .device-meta { grid-row: 3; }
 :root[data-ui="compact"] .device-image-button { width: 18px; height: 18px; }
 :root[data-ui="compact"] .app-bottom { padding-top: 8px; }
 :root[data-ui="compact"] .refresh-button, :root[data-ui="compact"] .add-button { min-height: 36px; border-radius: 7px; }
@@ -872,7 +866,6 @@
 }
 :root[data-ui="mosaic"] .device-card[data-state="low"] { border-color: color-mix(in srgb, #f06472 48%, var(--ui-line)); }
 :root[data-ui="mosaic"] .device-card-top { gap: 7px; }
-:root[data-ui="mosaic"] .device-card-top > .brand-logo { flex: none; }
 :root[data-ui="mosaic"] .device-maker { font-size: 8px; letter-spacing: 0.07em; }
 :root[data-ui="mosaic"] .device-name {
   display: -webkit-box;
@@ -950,28 +943,6 @@
    not restyle the chosen interface. */
 .device-grid[data-columns="1"] .device-card { min-height: 0; }
 
-:root[data-ui="mosaic"] .device-card:has(.device-charge-history) {
-  aspect-ratio: auto;
-  min-height: 0;
-  overflow: visible;
-}
-
-.device-charge-history {
-  display: grid;
-  gap: 3px;
-  margin-top: 8px;
-  padding: 7px 8px;
-  border: 1px solid var(--ui-line);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--ui-raised) 74%, transparent);
-  color: var(--ui-muted);
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.4;
-}
-.device-charge-history span { min-width: 0; }
-.device-charge-history strong { color: var(--ui-text); font-weight: 670; }
-.device-charge-history small { color: var(--ui-subtle); font-size: inherit; }
 
 @media (max-width: 560px) {
   .device-grid[data-columns="2"] { gap: 7px; }
@@ -1044,7 +1015,6 @@
 .ground-preview-grid { background: var(--ground-grid); }
 .ground-preview-plain { background: var(--ground-plain); }
 .peer:checked ~ .knob { background: #fff; }
-.drag-region { -webkit-app-region: drag; }
 
 .tray-card {
   display: flex;

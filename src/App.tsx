@@ -151,6 +151,14 @@ export default function App() {
   const remembered = useRef(loadRemembered());
   const [rememberedVersion, setRememberedVersion] = useState(0);
 
+  // Saves are spaced out while polling; write the latest "last seen" times
+  // when the window goes away.
+  useEffect(() => {
+    const flush = () => saveRemembered(remembered.current);
+    window.addEventListener("pagehide", flush);
+    return () => window.removeEventListener("pagehide", flush);
+  }, []);
+
   useEffect(() => {
     if (!import.meta.env.DEV || isTauri) return;
     if (!new URLSearchParams(window.location.search).has("preview")) return;

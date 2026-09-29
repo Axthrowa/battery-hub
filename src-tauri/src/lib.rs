@@ -620,12 +620,32 @@ const TRAY_CARD_LABEL: &str = "tray-card";
 const TRAY_CARD_WIDTH: f64 = 330.0;
 const TRAY_CARD_HEIGHT: f64 = 380.0;
 static TRAY_CARD_ARMED: AtomicBool = AtomicBool::new(false);
+/// How long a hidden card is kept so a second right-click opens instantly.
+const TRAY_CARD_LINGER: Duration = Duration::from_secs(15);
 
+/// Hide the card, then destroy it once it has stayed hidden a while. A hidden
+/// webview keeps the whole WebView2 process tree (a few hundred MB) resident,
+/// which is exactly what closing the main window avoids.
 fn hide_tray_card(app: &AppHandle) {
     TRAY_CARD_ARMED.store(false, Ordering::Release);
-    if let Some(window) = app.get_webview_window(TRAY_CARD_LABEL) {
-        let _ = window.hide();
-    }
+    let Some(window) = app.get_webview_window(TRAY_CARD_LABEL) else {
+        return;
+    };
+    let _ = window.hide();
+    // Showing the card again bumps the generation and cancels this release.
+    let generation = TRAY_CARD_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(TRAY_CARD_LINGER);
+        if TRAY_CARD_GENERATION.load(Ordering::Acquire) != generation {
+            return;
+        }
+        if let Some(window) = app.get_webview_window(TRAY_CARD_LABEL) {
+            if !window.is_visible().unwrap_or(true) {
+                let _ = window.destroy();
+            }
+        }
+    });
 }
 
 static TRAY_CARD_GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -1917,7 +1937,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
-        .manage(shared.clone())
+        .manage(shared)
         .invoke_handler(tauri::generate_handler![
             scan_devices,
             learned_devices,
@@ -1950,7 +1970,7 @@ pub fn run() {
                     WindowEvent::Focused(false)
                         if TRAY_CARD_ARMED.swap(false, Ordering::AcqRel) =>
                     {
-                        let _ = window.hide();
+                        hide_tray_card(window.app_handle());
                     }
                     _ => {}
                 }
@@ -2389,8 +2409,8 @@ mod tests {
         let wired = DeviceReading::ok(brand.clone(), "Viper V3", "USB", 100, true)
             .identified_as("usb:cable", "Razer", "Viper V3");
         assert_eq!(
-            charge_history_key(&wireless, &[wireless.clone()]),
-            charge_history_key(&wired, &[wired.clone()])
+            charge_history_key(&wireless, std::slice::from_ref(&wireless)),
+            charge_history_key(&wired, std::slice::from_ref(&wired))
         );
         assert_ne!(
             charge_history_key(&wireless, &[wireless.clone(), wired.clone()]),

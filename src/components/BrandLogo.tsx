@@ -37,10 +37,6 @@ interface BrandLogoProps {
 // also dressed correctly the moment it is added — nothing to pick by hand.
 const KNOWN = brandLogos as Record<string, { color: string; src: string }>;
 
-export function brandIsKnown(brand: string) {
-  return brand.toLowerCase() in KNOWN;
-}
-
 /** A bundled file that is the real mark, not the shared placeholder. */
 export function brandHasMark(brand: string) {
   const entry = KNOWN[brand.toLowerCase()];
