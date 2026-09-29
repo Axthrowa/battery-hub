@@ -1,9 +1,7 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
-//! Soundcore Select 4 Go — Windows Bluetooth presence + SPP/COM battery probe.
-//!
-//! Windows does not expose a DEVPROP battery for this classic-BT speaker.
-//! Battery is queried over the paired RFCOMM serial port (COM*) whose PnP
-//! instance contains the Soundcore MAC / Anker VID 0x05D6.
+//! Soundcore — battery from the vendor RFCOMM service (`soundcore_rfcomm`),
+//! with Windows' own Bluetooth battery property as the fallback and as the
+//! presence report for a device that is connected but not answering.
 
 use super::{Brand, DeviceReading};
 
@@ -11,14 +9,9 @@ use super::{Brand, DeviceReading};
 mod winbt {
     use super::{Brand, DeviceReading};
     use std::ffi::OsString;
-    use std::io::{Read, Write};
     use std::mem::{size_of, zeroed};
     use std::os::windows::ffi::OsStringExt;
-    use std::os::windows::io::{FromRawHandle, RawHandle};
     use std::ptr;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::{Mutex, OnceLock};
-    use std::time::{Duration, Instant};
 
     type Handle = *mut std::ffi::c_void;
     type DevInfo = Handle;
@@ -28,11 +21,6 @@ mod winbt {
     const INVALID_HANDLE_VALUE: isize = -1;
     const ERROR_NO_MORE_ITEMS: u32 = 259;
     const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
-    const GENERIC_READ: u32 = 0x8000_0000;
-    const GENERIC_WRITE: u32 = 0x4000_0000;
-    const OPEN_EXISTING: u32 = 3;
-    const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
-    const INVALID_HANDLE: Handle = -1isize as Handle;
 
     const SPDRP_FRIENDLYNAME: u32 = 0x0000_000C;
     const SPDRP_DEVICEDESC: u32 = 0x0000_0000;
@@ -93,34 +81,6 @@ mod winbt {
         pid: 2,
     };
 
-    #[repr(C)]
-    struct Dcb {
-        dc_length: u32,
-        baud_rate: u32,
-        flags: u32,
-        w_reserved: u16,
-        xon_lim: u16,
-        xoff_lim: u16,
-        byte_size: u8,
-        parity: u8,
-        stop_bits: u8,
-        xon_char: i8,
-        xoff_char: i8,
-        error_char: i8,
-        eof_char: i8,
-        evt_char: i8,
-        w_reserved1: u16,
-    }
-
-    #[repr(C)]
-    struct CommTimeouts {
-        read_interval_timeout: u32,
-        read_total_timeout_multiplier: u32,
-        read_total_timeout_constant: u32,
-        write_total_timeout_multiplier: u32,
-        write_total_timeout_constant: u32,
-    }
-
     #[link(name = "setupapi")]
     extern "system" {
         fn SetupDiGetClassDevsW(
@@ -159,20 +119,6 @@ mod winbt {
     #[link(name = "kernel32")]
     extern "system" {
         fn GetLastError() -> u32;
-        fn CreateFileW(
-            name: *const u16,
-            access: u32,
-            share: u32,
-            security: Handle,
-            creation: u32,
-            flags: u32,
-            template: Handle,
-        ) -> Handle;
-        fn CloseHandle(handle: Handle) -> i32;
-        fn GetCommState(handle: Handle, dcb: *mut Dcb) -> i32;
-        fn SetCommState(handle: Handle, dcb: *const Dcb) -> i32;
-        fn SetCommTimeouts(handle: Handle, timeouts: *const CommTimeouts) -> i32;
-        fn PurgeComm(handle: Handle, flags: u32) -> i32;
     }
 
     fn invalid(handle: DevInfo) -> bool {
@@ -184,10 +130,6 @@ mod winbt {
         OsString::from_wide(&buf[..len])
             .to_string_lossy()
             .into_owned()
-    }
-
-    fn to_wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
     fn registry_string(set: DevInfo, data: &SpDevinfoData, prop: u32) -> Option<String> {
@@ -292,270 +234,23 @@ mod winbt {
         }
     }
 
-    /// Find COMx whose PnP id mentions the Soundcore MAC / Anker BT VID.
-    fn find_soundcore_com_port() -> Option<String> {
-        unsafe {
-            let set = SetupDiGetClassDevsW(
-                ptr::null(),
-                ptr::null(),
-                ptr::null_mut(),
-                DIGCF_PRESENT | DIGCF_ALLCLASSES,
-            );
-            if invalid(set) {
-                return None;
-            }
-            let set = DeviceSet(set);
-            let mut index = 0u32;
-            loop {
-                let mut data: SpDevinfoData = zeroed();
-                data.cb_size = size_of::<SpDevinfoData>() as u32;
-                if SetupDiEnumDeviceInfo(set.0, index, &mut data) == 0 {
-                    if GetLastError() == ERROR_NO_MORE_ITEMS {
-                        break;
-                    }
-                    index += 1;
-                    continue;
-                }
-                index += 1;
-                let friendly =
-                    registry_string(set.0, &data, SPDRP_FRIENDLYNAME).unwrap_or_default();
-                let hwid = registry_string(set.0, &data, SPDRP_HARDWAREID).unwrap_or_default();
-                let blob = format!("{friendly} {hwid}").to_ascii_lowercase();
-                if !(blob.contains("f49d8a47d51e")
-                    || (blob.contains("05d6")
-                        && blob.contains("bthenum")
-                        && blob.contains("00001101")))
-                {
-                    continue;
-                }
-                // FriendlyName like: "... (COM3)"
-                if let Some(start) = friendly.find("(COM") {
-                    let rest = &friendly[start + 1..];
-                    if let Some(end) = rest.find(')') {
-                        return Some(rest[..end].to_string());
-                    }
-                }
-            }
+    pub fn read() -> Vec<DeviceReading> {
+        // The vendor RFCOMM service answers for speakers, headphones and
+        // earbuds alike; Windows' own battery property is the fallback, and
+        // also what reports a device that is present but not answering.
+        let answered = crate::devices::soundcore_rfcomm::read_all();
+        if !answered.is_empty() {
+            return answered;
         }
-        None
-    }
-
-    fn extract_battery_from_spp(buf: &[u8]) -> Option<u8> {
-        if buf.is_empty() {
-            return None;
-        }
-        // Prefer Soundcore 08 EE framed replies: scan after header for 1..=100.
-        if buf.len() >= 10 && buf[0] == 0x08 && buf[1] == 0xEE {
-            for &b in buf.iter().skip(9).take(16) {
-                if (1..=100).contains(&b) {
-                    return Some(b);
-                }
-            }
-            // Some speakers report 0..5 bars.
-            if let Some(&bars) = buf.get(10) {
-                if bars <= 5 {
-                    return Some([0, 20, 40, 60, 80, 100][bars as usize]);
-                }
-            }
-        }
-        for &b in buf.iter().take(24) {
-            if (5..=100).contains(&b) {
-                return Some(b);
-            }
-        }
-        None
-    }
-
-    /// An SPP probe costs seconds and never succeeds on devices that do not
-    /// speak Anker's RFCOMM protocol, so a failure backs off instead of being
-    /// paid again on every poll.
-    const SPP_COOLDOWN_MS: u64 = 300_000;
-    const SPP_BUDGET: Duration = Duration::from_secs(3);
-    static SPP_FAILED_AT_MS: AtomicU64 = AtomicU64::new(0);
-
-    fn spp_cooling_down() -> bool {
-        let failed_at = SPP_FAILED_AT_MS.load(Ordering::Relaxed);
-        failed_at > 0 && crate::devices::now_ms().saturating_sub(failed_at) < SPP_COOLDOWN_MS
-    }
-
-    /// Walking the Bluetooth device tree is by far the most expensive thing in
-    /// a poll — five seconds, against under one for every other reader put
-    /// together — and while the SPP probe is cooling down it can only ever
-    /// produce the answer it produced last time. So the answer is kept and the
-    /// walk is skipped.
-    ///
-    /// Kept for much less than the cooldown, though: this is the one reading
-    /// that says whether a radio is still there, and a headset that has been
-    /// switched off should not go on being reported for five minutes.
-    const PRESENCE_TTL_MS: u64 = 45_000;
-
-    fn presence_cache() -> &'static Mutex<Option<(String, String, u64)>> {
-        static CACHE: OnceLock<Mutex<Option<(String, String, u64)>>> = OnceLock::new();
-        CACHE.get_or_init(|| Mutex::new(None))
-    }
-
-    fn remember_presence(product: &str, port: &str) {
-        if let Ok(mut cache) = presence_cache().lock() {
-            *cache = Some((
-                product.to_string(),
-                port.to_string(),
-                crate::devices::now_ms(),
-            ));
-        }
-    }
-
-    fn cached_cooling_reading() -> Option<DeviceReading> {
-        let (product, port, at_ms) = presence_cache().lock().ok()?.clone()?;
-        if crate::devices::now_ms().saturating_sub(at_ms) >= PRESENCE_TTL_MS {
-            return None;
-        }
-        Some(DeviceReading::failed(
-            Brand::soundcore(),
-            product,
-            "Bluetooth",
-            format!("Found on {port}; SPP battery probe backing off after a failure."),
-            true,
-        ))
-    }
-
-    fn spp_query_battery(port: &str) -> Option<u8> {
-        let path = format!(r"\\.\{port}");
-        let wide = to_wide(&path);
-        let frames: [&[u8]; 6] = [
-            &[0x08, 0xEE, 0x00, 0x00, 0x00, 0x01, 0x01, 0x0A, 0x00, 0x01],
-            &[0x08, 0xEE, 0x00, 0x00, 0x00, 0x01, 0x01, 0x0A, 0x00, 0x08],
-            &[0x08, 0xEE, 0x00, 0x00, 0x00, 0x01, 0x01, 0x0A, 0x00, 0x09],
-            &[0x08, 0xEE, 0x00, 0x00, 0x00, 0x01, 0x01, 0x0A, 0x00, 0x18],
-            &[0x08, 0xEE, 0x00, 0x00, 0x00, 0x01, 0x01, 0x0A, 0x00, 0x05],
-            &[
-                0x08, 0xEE, 0x00, 0x00, 0x00, 0x01, 0x01, 0x0B, 0x00, 0x01, 0x00,
-            ],
-        ];
-        let deadline = Instant::now() + SPP_BUDGET;
-        for baud in [9600u32, 115_200, 57_600] {
-            if Instant::now() >= deadline {
-                break;
-            }
-            unsafe {
-                let handle = CreateFileW(
-                    wide.as_ptr(),
-                    GENERIC_READ | GENERIC_WRITE,
-                    0,
-                    ptr::null_mut(),
-                    OPEN_EXISTING,
-                    FILE_ATTRIBUTE_NORMAL,
-                    ptr::null_mut(),
-                );
-                if handle.is_null() || handle == INVALID_HANDLE {
-                    continue;
-                }
-                let mut dcb: Dcb = zeroed();
-                dcb.dc_length = size_of::<Dcb>() as u32;
-                if GetCommState(handle, &mut dcb) == 0 {
-                    CloseHandle(handle);
-                    continue;
-                }
-                dcb.baud_rate = baud;
-                dcb.byte_size = 8;
-                dcb.parity = 0;
-                dcb.stop_bits = 0;
-                let _ = SetCommState(handle, &dcb);
-                let timeouts = CommTimeouts {
-                    read_interval_timeout: 50,
-                    read_total_timeout_multiplier: 0,
-                    read_total_timeout_constant: 400,
-                    write_total_timeout_multiplier: 0,
-                    write_total_timeout_constant: 400,
-                };
-                let _ = SetCommTimeouts(handle, &timeouts);
-                // PURGE_RXCLEAR | PURGE_TXCLEAR
-                let _ = PurgeComm(handle, 0x0008 | 0x0004);
-
-                // Wrap handle in File for Write/Read — duplicate ownership carefully.
-                let mut file = std::fs::File::from_raw_handle(handle as RawHandle);
-                for frame in frames {
-                    if Instant::now() >= deadline {
-                        break;
-                    }
-                    let _ = file.write_all(frame);
-                    let _ = file.flush();
-                    std::thread::sleep(Duration::from_millis(350));
-                    let mut buf = [0u8; 128];
-                    if let Ok(n) = file.read(&mut buf) {
-                        if n > 0 {
-                            if let Some(pct) = extract_battery_from_spp(&buf[..n]) {
-                                // File drop closes handle.
-                                drop(file);
-                                return Some(pct);
-                            }
-                        }
-                    }
-                }
-                drop(file);
-            }
-        }
-        None
-    }
-
-    pub fn read() -> DeviceReading {
-        // Nothing below can produce a new answer while the SPP probe is cooling
-        // down, so do not pay for the Bluetooth walk to arrive at the old one.
-        if spp_cooling_down() {
-            if let Some(cached) = cached_cooling_reading() {
-                return cached;
-            }
-        }
-        // GATT 0x180F is already covered by the generic BLE reader, which runs
-        // in its own poll thread — scanning again here would double the work.
-        // Windows battery property first, then SPP.
-        if let Some(reading) = read_via_setupapi() {
-            if reading.ok {
-                return reading;
-            }
-            // 2) Device present — try SPP/COM.
-            if let Some(port) = find_soundcore_com_port() {
-                if spp_cooling_down() {
-                    remember_presence(&reading.product, &port);
-                    return DeviceReading::failed(
-                        Brand::soundcore(),
-                        reading.product,
-                        "Bluetooth",
-                        format!("Found on {port}; SPP battery probe backing off after a failure."),
-                        true,
-                    );
-                }
-                if let Some(pct) = spp_query_battery(&port) {
-                    SPP_FAILED_AT_MS.store(0, Ordering::Relaxed);
-                    return DeviceReading::ok(
-                        Brand::soundcore(),
-                        reading.product,
-                        "Bluetooth SPP",
-                        pct,
-                        false,
-                    );
-                }
-                SPP_FAILED_AT_MS.store(crate::devices::now_ms(), Ordering::Relaxed);
-                remember_presence(&reading.product, &port);
-                return DeviceReading::failed(
-                    Brand::soundcore(),
-                    reading.product,
-                    "Bluetooth",
-                    format!(
-                        "Found on {port}; GATT/SPP battery unavailable (classic BT may not expose 0x180F)."
-                    ),
-                    true,
-                );
-            }
-            return reading;
-        }
-
-        DeviceReading::failed(
-            Brand::soundcore(),
-            "soundcore Select 4 Go",
-            "Bluetooth",
-            "No connected Soundcore Bluetooth device found.",
-            false,
-        )
+        vec![read_via_setupapi().unwrap_or_else(|| {
+            DeviceReading::failed(
+                Brand::soundcore(),
+                "Soundcore",
+                "Bluetooth",
+                "No connected Soundcore Bluetooth device found.",
+                false,
+            )
+        })]
     }
 
     fn read_via_setupapi() -> Option<DeviceReading> {
@@ -586,7 +281,7 @@ mod winbt {
     fn scan(set: DeviceSet) -> DeviceReading {
         let mut index = 0u32;
         let mut saw_named = false;
-        let mut last_name = String::from("soundcore Select 4 Go");
+        let mut last_name = String::from("Soundcore");
 
         loop {
             let mut data: SpDevinfoData = unsafe { zeroed() };
@@ -611,9 +306,7 @@ mod winbt {
             let blob = format!("{friendly} {hwid} {enumerator}").to_ascii_lowercase();
 
             let name_ok = (!friendly.is_empty() && is_soundcore_name(&friendly))
-                || blob.contains("soundcore")
-                || blob.contains("select 4 go")
-                || blob.contains("f49d8a47d51e");
+                || blob.contains("soundcore");
             if !name_ok {
                 continue;
             }
@@ -635,13 +328,13 @@ mod winbt {
                 Brand::soundcore(),
                 &last_name,
                 "Bluetooth",
-                "soundcore Select 4 Go found; Windows battery property unavailable — trying SPP.",
+                "Connected, but it did not answer the battery query.",
                 true,
             )
         } else {
             DeviceReading::failed(
                 Brand::soundcore(),
-                "soundcore Select 4 Go",
+                "Soundcore",
                 "Bluetooth",
                 "No connected Soundcore Bluetooth device found.",
                 false,
@@ -651,11 +344,6 @@ mod winbt {
 
     pub fn diagnose_all() -> Vec<String> {
         let mut lines = Vec::new();
-        if let Some(port) = find_soundcore_com_port() {
-            lines.push(format!("  [BT] Soundcore SPP serial port: {port}"));
-        } else {
-            lines.push("  [BT] Soundcore SPP serial port: (not found)".into());
-        }
         unsafe {
             let set = SetupDiGetClassDevsW(
                 &GUID_DEVCLASS_BLUETOOTH,
@@ -703,7 +391,6 @@ mod winbt {
                     || blob.contains("bluetooth")
                     || blob.contains("soundcore")
                     || blob.contains("select")
-                    || blob.contains("f49d8a")
                     || blob.contains("05d6");
                 if !keep {
                     continue;
@@ -730,7 +417,7 @@ mod winbt {
 }
 
 #[cfg(windows)]
-pub fn read() -> DeviceReading {
+pub fn read() -> Vec<DeviceReading> {
     winbt::read()
 }
 
@@ -740,14 +427,14 @@ pub fn diagnose_all() -> Vec<String> {
 }
 
 #[cfg(not(windows))]
-pub fn read() -> DeviceReading {
-    DeviceReading::failed(
+pub fn read() -> Vec<DeviceReading> {
+    vec![DeviceReading::failed(
         Brand::soundcore(),
         "Soundcore",
         "Bluetooth",
         "Soundcore Bluetooth battery requires Windows.",
         false,
-    )
+    )]
 }
 
 #[cfg(not(windows))]

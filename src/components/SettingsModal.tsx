@@ -5,7 +5,12 @@ import { useTranslation } from "react-i18next";
 import { ACCENTS, BACKGROUNDS, POLL_OPTIONS } from "../i18n/resources";
 import type { Background, Locale } from "../i18n/resources";
 import { useSettings } from "../context/SettingsContext";
-import { getNotificationStatus, setNotificationSoundFile, testNotificationSound } from "../lib/bridge";
+import {
+  createDeviceReport,
+  getNotificationStatus,
+  setNotificationSoundFile,
+  testNotificationSound,
+} from "../lib/bridge";
 import type { NotificationStatus, SoundKind } from "../lib/bridge";
 
 import type { InterfaceTheme, Theme } from "../context/SettingsContext";
@@ -206,6 +211,21 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
   const [soundError, setSoundError] = useState<Partial<Record<SoundKind, string>>>({});
   const [notificationStatus, setNotificationStatus] = useState<NotificationStatus | null>(null);
   const [activeTab, setActiveTab] = useState<SettingsTab>("appearance");
+  const [reportBusy, setReportBusy] = useState(false);
+  const [reportResult, setReportResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const makeReport = async () => {
+    setReportBusy(true);
+    setReportResult(null);
+    try {
+      const path = await createDeviceReport();
+      setReportResult({ ok: true, text: t("deviceReportSaved", { path }) });
+    } catch (error) {
+      setReportResult({ ok: false, text: String(error) });
+    } finally {
+      setReportBusy(false);
+    }
+  };
   const [pollDraft, setPollDraft] = useState(String(settings.pollSeconds));
   useEffect(() => setPollDraft(String(settings.pollSeconds)), [settings.pollSeconds]);
   const commitPoll = () => {
@@ -600,6 +620,34 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
             checked={settings.autostart}
             onChange={(value) => void update({ autostart: value })}
           />
+
+          <div className="mt-5">
+          <Section title={t("deviceSupport")} hint={t("deviceSupportHint")}>
+            <Toggle
+              label={t("experimentalDevices")}
+              hint={t("experimentalDevicesHint")}
+              checked={settings.experimentalDevices}
+              onChange={(value) => void update({ experimentalDevices: value })}
+            />
+            <div className="mt-3 rounded-xl border border-white/10 bg-ink-800 p-3.5">
+              <p className="text-sm text-neutral-200">{t("deviceReport")}</p>
+              <p className="mt-1 text-xs text-neutral-500">{t("deviceReportHint")}</p>
+              <button
+                type="button"
+                disabled={reportBusy}
+                onClick={() => void makeReport()}
+                className="mt-2.5 rounded-lg border border-current/30 px-2.5 py-1 text-xs text-neutral-300 transition hover:border-current/60 disabled:opacity-50"
+              >
+                {reportBusy ? t("deviceReportBusy") : t("deviceReportCreate")}
+              </button>
+              {reportResult ? (
+                <p className={`mt-2 text-xs ${reportResult.ok ? "text-emerald-400" : "text-red-400"}`} role="status">
+                  {reportResult.text}
+                </p>
+              ) : null}
+            </div>
+          </Section>
+          </div>
           </div>
         </div>
 

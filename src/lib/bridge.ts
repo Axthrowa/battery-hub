@@ -121,6 +121,13 @@ export interface MouseChange {
   button?: AnalogChange;
 }
 
+/** Settings for vendors whose protocol is documented but untested here. */
+export const setExperimentalDevices = (enabled: boolean) =>
+  safeInvoke<void>("set_experimental_devices", { enabled });
+
+/** Writes the device report to the desktop; resolves to its path. */
+export const createDeviceReport = () => invoke<string>("create_device_report");
+
 /** Rejects with the mouse's reason, so the window can show it. */
 export const setMouseSetting = (target: string, change: MouseChange) =>
   invoke<MouseConfig>("set_mouse_setting", { target, change });
