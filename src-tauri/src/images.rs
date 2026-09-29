@@ -229,7 +229,11 @@ fn download_image(client: &reqwest::blocking::Client, url: &str) -> Option<Strin
 
 fn client() -> Option<reqwest::blocking::Client> {
     reqwest::blocking::Client::builder()
-        .user_agent("BatteryHub/0.3.12 (desktop battery monitor; device image lookup)")
+        .user_agent(concat!(
+            "BatteryHub/",
+            env!("CARGO_PKG_VERSION"),
+            " (desktop battery monitor; device image lookup)"
+        ))
         .timeout(std::time::Duration::from_secs(12))
         .build()
         .ok()
@@ -383,7 +387,7 @@ fn logitech_image(client: &reqwest::blocking::Client, model: &str) -> Option<Str
     let mut best: Option<(i32, String)> = None;
     for part in html.split("content/dam/") {
         let end = part
-            .find(|c: char| c == '"' || c == '\\' || c == ',' || c == ' ' || c == ')')
+            .find(['"', '\\', ',', ' ', ')'])
             .unwrap_or(part.len());
         let path = format!("content/dam/{}", &part[..end]);
         let score = logitech_asset_score(&path, &tokens);
@@ -451,9 +455,7 @@ fn between<'a>(text: &'a str, start: &str, end: char) -> Option<&'a str> {
 }
 
 pub fn lookup(brand: &str, model: &str) -> Option<String> {
-    if searchable_query(brand, model).is_none() {
-        return None;
-    }
+    searchable_query(brand, model)?;
     let client = client()?;
     match brand.trim().to_ascii_lowercase().as_str() {
         "razer" => razer_image(&client, model),

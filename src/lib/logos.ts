@@ -1,17 +1,10 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
-import { imageKey, useImageMap } from "./imageMap";
-import type { ImageMap } from "./imageMap";
-
-/** Device name (normalised) -> PNG data URI. */
-export type LogoMap = ImageMap;
+import { useImageMap } from "./imageMap";
 
 const STORE_FILE = "logos.json";
 const STORE_KEY = "logos";
 /** Logos live inside a JSON store, so they are downscaled before saving. */
 const LOGO_SIZE = 128;
-
-/** Keyed by name so a logo survives reconnects and follows a rename. */
-export const logoKey = imageKey;
 
 /** Scale the chosen image into a square PNG small enough to store as text. */
 function toLogoDataUri(file: File): Promise<string> {
@@ -75,13 +68,12 @@ export function pickLogoFile(): Promise<string | null> {
 }
 
 export function useLogos() {
-  const { ready, map, imageFor, setImage, setImageIfAbsent, clearImage, moveImage } = useImageMap(
+  const { ready, imageFor, setImage, setImageIfAbsent, clearImage, moveImage } = useImageMap(
     STORE_FILE,
     STORE_KEY,
   );
   return {
     logosReady: ready,
-    logos: map,
     logoFor: imageFor,
     setLogo: setImage,
     setLogoIfAbsent: setImageIfAbsent,

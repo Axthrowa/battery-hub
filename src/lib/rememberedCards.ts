@@ -25,9 +25,15 @@ export function saveRemembered(memory: Map<string, DeviceReading>) {
   }
 }
 
+/** A fresh reading only moves the "last seen" time; storing that on every
+ * poll rewrote the whole list every few seconds. */
+const SAVE_INTERVAL_MS = 60_000;
+let lastSavedAtMs = 0;
+
 /** Live cards first, then remembered ones that are no longer reported. */
 export function withRemembered(live: DeviceReading[], memory: Map<string, DeviceReading>): DeviceReading[] {
   let changed = false;
+  let urgent = false;
   for (const device of live) {
     if (!device.ok) continue;
     const id = deviceIdentity(device);
@@ -37,9 +43,14 @@ export function withRemembered(live: DeviceReading[], memory: Map<string, Device
     if (!previous || previous.updatedAtMs !== stored.updatedAtMs) {
       memory.set(id, stored);
       changed = true;
+      urgent ||= !previous || previous.image !== stored.image;
     }
   }
-  if (changed) saveRemembered(memory);
+  const now = Date.now();
+  if (changed && (urgent || now - lastSavedAtMs >= SAVE_INTERVAL_MS)) {
+    lastSavedAtMs = now;
+    saveRemembered(memory);
+  }
   const claimed = new Set(live.map(deviceIdentity));
   // A receiver whose device is off is reported under the receiver's own name.
   // When it is plainly the same hardware as a remembered card, show that card
@@ -63,7 +74,7 @@ export function withRemembered(live: DeviceReading[], memory: Map<string, Device
 /** Works for any reader, including ones added later: matching hardware ids
  * decide when both sides carry them; otherwise a lone remembered card of the
  * same brand and a compatible kind is taken to be the device behind it. */
-export function receiverMatch(
+function receiverMatch(
   placeholder: DeviceReading,
   remembered: [string, DeviceReading][],
 ): [string, DeviceReading] | undefined {

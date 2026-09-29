@@ -4,7 +4,6 @@ export const resources = {
     translation: {
       appName: "Battery Hub",
       brandKicker: "KABLOSUZ KONTROL",
-      subtitle: "Kablosuz cihaz pil takibi",
       dashboard: "Cihaz Paneli",
       devicesTitle: "Cihazlarınız",
       heroTitle: "Pil durumunuz",
@@ -17,7 +16,6 @@ export const resources = {
       fullAt: "%100 olduğu zaman:",
       usedCharge: "Kullanılan şarj:",
       currentRuntime: "Geçen süre:",
-      previousRuntime: "Önceki kullanım:",
       dayShort: "g",
       hourShort: "sa",
       minuteShort: "dk",
@@ -150,7 +148,6 @@ export const resources = {
     translation: {
       appName: "Battery Hub",
       brandKicker: "WIRELESS CONTROL",
-      subtitle: "Wireless battery monitor",
       dashboard: "Device Dashboard",
       devicesTitle: "Your devices",
       heroTitle: "Battery overview",
@@ -163,7 +160,6 @@ export const resources = {
       fullAt: "Reached 100%:",
       usedCharge: "Charge used:",
       currentRuntime: "Time elapsed:",
-      previousRuntime: "Previous runtime:",
       dayShort: "d",
       hourShort: "h",
       minuteShort: "m",
