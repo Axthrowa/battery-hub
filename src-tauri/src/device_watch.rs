@@ -1,0 +1,102 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
+//! Poll as soon as hardware comes or goes, instead of waiting for the timer.
+//!
+//! Plugging in a cable to charge makes most wireless mice, keyboards and
+//! headsets enumerate as their own USB device, and switching on a Bluetooth
+//! headset or speaker adds its audio interfaces. Either shows up here within
+//! milliseconds; the poll timer could take twenty seconds. One plug-in fires a
+//! burst of notifications (one per interface), so they are folded into a poll
+//! now and one shortly after, when a freshly enumerated device has settled.
+
+#![cfg(windows)]
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
+use std::time::Duration;
+use windows::Win32::Devices::DeviceAndDriverInstallation::{
+    CM_Register_Notification, CM_NOTIFY_ACTION, CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL,
+    CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL, CM_NOTIFY_EVENT_DATA, CM_NOTIFY_FILTER,
+    CM_NOTIFY_FILTER_FLAG_ALL_INTERFACE_CLASSES, CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE, CR_SUCCESS,
+    HCMNOTIFICATION,
+};
+
+/// A device that has just enumerated often needs a moment before it answers.
+const SETTLE: Duration = Duration::from_millis(2500);
+/// Notifications closer together than this belong to the same plug-in.
+const BURST_MS: u64 = 1500;
+
+type Nudge = Box<dyn Fn() + Send + Sync>;
+
+fn nudge() -> &'static OnceLock<Nudge> {
+    static NUDGE: OnceLock<Nudge> = OnceLock::new();
+    &NUDGE
+}
+
+static LAST_BURST_MS: AtomicU64 = AtomicU64::new(0);
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+unsafe extern "system" fn on_change(
+    _notify: HCMNOTIFICATION,
+    _context: *const core::ffi::c_void,
+    action: CM_NOTIFY_ACTION,
+    _data: *const CM_NOTIFY_EVENT_DATA,
+    _size: u32,
+) -> u32 {
+    if action != CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL && action != CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL {
+        return 0;
+    }
+    let Some(poll) = nudge().get() else {
+        return 0;
+    };
+    // Always ask for a poll; the flag it sets is idempotent. Only the first
+    // notification of a burst schedules the follow-up.
+    poll();
+    let now = now_ms();
+    let last = LAST_BURST_MS.swap(now, Ordering::AcqRel);
+    if now.saturating_sub(last) > BURST_MS {
+        std::thread::spawn(|| {
+            std::thread::sleep(SETTLE);
+            if let Some(poll) = nudge().get() {
+                poll();
+            }
+        });
+    }
+    0
+}
+
+/// Start watching; `poll` asks the poll loop for an immediate pass. The
+/// registration lives as long as the process. Returns whether Windows took it.
+pub fn start(poll: impl Fn() + Send + Sync + 'static) -> bool {
+    if nudge().set(Box::new(poll)).is_err() {
+        return false;
+    }
+    let filter = CM_NOTIFY_FILTER {
+        cbSize: std::mem::size_of::<CM_NOTIFY_FILTER>() as u32,
+        Flags: CM_NOTIFY_FILTER_FLAG_ALL_INTERFACE_CLASSES,
+        FilterType: CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE,
+        ..Default::default()
+    };
+    let mut handle = HCMNOTIFICATION::default();
+    let result = unsafe { CM_Register_Notification(&filter, None, Some(on_change), &mut handle) };
+    if result != CR_SUCCESS {
+        crate::devices::diagnostics::emit_line(&format!("[watch] device notifications unavailable: {result:?}"));
+        return false;
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_accepts_the_registration() {
+        assert!(start(|| {}), "CM_Register_Notification refused the filter");
+    }
+}
