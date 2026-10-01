@@ -170,6 +170,17 @@ impl DeviceReading {
         }
     }
 
+    /// A connected device with no battery to report — a wired mouse — shown
+    /// for its settings rather than a level.
+    pub fn without_battery(brand: Brand, product: impl Into<String>, transport: impl Into<String>) -> Self {
+        Self {
+            percent: None,
+            charging: false,
+            full: false,
+            ..Self::ok(brand, product, transport, 0, false)
+        }
+    }
+
     /// Raise a reading above the generic default — see the `RANK_*` constants.
     pub fn ranked(mut self, rank: u8) -> Self {
         self.rank = rank;
@@ -984,6 +995,27 @@ pub fn any_radio_present() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the vendor readers report on this machine, read-only.
+    /// `cargo test readers_live -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn readers_live() {
+        for reading in logitech::read_all().into_iter().chain(ajazz::read_all()) {
+            println!(
+                "{:<26} ok={} percent={:?} transport={} config={}",
+                reading.product,
+                reading.ok,
+                reading.percent,
+                reading.transport,
+                reading
+                    .mouse_config
+                    .as_ref()
+                    .map(|c| format!("{:?} DPI {:?} Hz", c.dpi, c.polling_hz))
+                    .unwrap_or_else(|| "-".into())
+            );
+        }
+    }
 
     fn taught_reading(percent: u8, verified: bool) -> DeviceReading {
         DeviceReading::taught(Brand::new("aula"), "Aula F75", "2.4 GHz", percent, verified)
