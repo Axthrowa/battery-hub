@@ -6,12 +6,14 @@ mod ajazz_config;
 mod aula;
 pub mod ble_gatt;
 mod brand;
+mod corsair;
 mod catalog;
 pub mod diagnostics;
 pub mod discover;
 pub mod hid;
 mod hid_battery;
 mod hid_descriptor;
+mod hyperx;
 mod kind;
 pub mod learned;
 mod logitech;
@@ -737,7 +739,8 @@ pub fn read_all_with_partial<F: FnMut(DeviceSnapshot)>(
 ) -> DeviceSnapshot {
     let poll_started = Instant::now();
     let timings: Timings = Arc::new(Mutex::new(Vec::new()));
-    const READER_COUNT: usize = 12;
+    const READER_COUNT: usize = 14;
+    const BLUETOOTH_INVENTORY: usize = READER_COUNT - 1;
     let (tx, rx) = std::sync::mpsc::channel::<(usize, Vec<DeviceReading>)>();
     let mut handles = Vec::with_capacity(READER_COUNT);
 
@@ -760,19 +763,21 @@ pub fn read_all_with_partial<F: FnMut(DeviceSnapshot)>(
     spawn_reader!(1, "logitech", logitech::read_all());
     spawn_reader!(2, "ajazz", ajazz::read_all());
     spawn_reader!(3, "steelseries", steelseries::read_all());
-    spawn_reader!(4, "soundcore", soundcore::read());
-    spawn_reader!(5, "windows", windows_battery::read_all());
-    spawn_reader!(6, "ble", ble_gatt::read_all_devices());
-    spawn_reader!(7, "hid", hid_battery::read_all());
-    spawn_reader!(8, "aula", aula::read_all());
-    spawn_reader!(9, "learned", learned::read_all());
+    spawn_reader!(4, "corsair", corsair::read_all());
+    spawn_reader!(5, "hyperx", hyperx::read_all());
+    spawn_reader!(6, "soundcore", soundcore::read());
+    spawn_reader!(7, "windows", windows_battery::read_all());
+    spawn_reader!(8, "ble", ble_gatt::read_all_devices());
+    spawn_reader!(9, "hid", hid_battery::read_all());
+    spawn_reader!(10, "aula", aula::read_all());
+    spawn_reader!(11, "learned", learned::read_all());
     spawn_reader!(
-        10,
+        12,
         "usb_inventory",
         wireless_inventory::read_usb_receivers()
     );
     spawn_reader!(
-        11,
+        BLUETOOTH_INVENTORY,
         "bluetooth_inventory",
         wireless_inventory::read_bluetooth()
     );
@@ -784,7 +789,7 @@ pub fn read_all_with_partial<F: FnMut(DeviceSnapshot)>(
         // Bluetooth inventory is a cached presence list, not a new battery
         // measurement. Do not let that old cache alone complete a manual
         // refresh before any live reader has answered.
-        let useful = !readings.is_empty() && index != 11;
+        let useful = !readings.is_empty() && index != BLUETOOTH_INVENTORY;
         batches[index] = Some(readings);
         if emit_partials && useful {
             let snapshot = snapshot_from_readings(merge_batches(&batches));
