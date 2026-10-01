@@ -123,6 +123,7 @@ const fn headset(
         usage_page,
         exchanges,
         decode,
+        custom: None,
     }
 }
 

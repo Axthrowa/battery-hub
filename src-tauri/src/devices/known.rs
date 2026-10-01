@@ -20,6 +20,8 @@ use hidapi::{DeviceInfo, HidApi, HidDevice};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Level { percent: u8, charging: bool },
+    /// On the charger, and the device does not say how full while it charges.
+    Charging,
     /// The base station answered: the headset itself is off or out of range.
     Offline,
 }
@@ -46,6 +48,14 @@ pub struct Model {
     pub exchanges: &'static [Exchange],
     /// Reads the replies (one per exchange) for this product ID.
     pub decode: fn(product_id: u16, replies: &[Vec<u8>]) -> Option<Outcome>,
+    /// For a query that is not a fixed list of exchanges (a handshake, a
+    /// retry, unrelated reports to skip): replaces `exchanges` and `decode`.
+    pub custom: Option<fn(dev: &HidDevice, product_id: u16) -> Option<Outcome>>,
+}
+
+/// For models whose query is a `custom` procedure.
+pub fn no_decode(_: u16, _: &[Vec<u8>]) -> Option<Outcome> {
+    None
 }
 
 /// Linear rescale of `value` from `[min, max]` to percent, clamped.
@@ -57,23 +67,37 @@ pub fn scale(value: u8, min: u8, max: u8) -> u8 {
     ((u32::from(value - min) * 100) / u32::from(max - min)) as u8
 }
 
-const READ_TIMEOUT_MS: i32 = 600;
+pub const READ_TIMEOUT_MS: i32 = 600;
 
-fn run(dev: &HidDevice, exchange: &Exchange) -> Option<Vec<u8>> {
-    let mut out = exchange.request.to_vec();
-    if out.len() < exchange.pad_to {
-        out.resize(exchange.pad_to, 0);
-    }
-    // Drop anything already queued so the reply read is ours.
+/// Drop anything already queued so the next reply read is ours.
+pub fn flush(dev: &HidDevice) {
     let mut scratch = [0u8; 256];
     while matches!(dev.read_timeout(&mut scratch, 0), Ok(n) if n > 0) {}
-    dev.write(&out).ok()?;
-    let mut reply = vec![0u8; exchange.reply_len.max(1)];
+}
+
+/// Write `request` padded to `pad_to` as an output report.
+pub fn send(dev: &HidDevice, request: &[u8], pad_to: usize) -> Option<()> {
+    let mut out = request.to_vec();
+    if out.len() < pad_to {
+        out.resize(pad_to, 0);
+    }
+    dev.write(&out).ok().map(|_| ())
+}
+
+/// One input report of up to `len` bytes, or nothing within the timeout.
+pub fn receive(dev: &HidDevice, len: usize) -> Option<Vec<u8>> {
+    let mut reply = vec![0u8; len.max(1)];
     let n = dev.read_timeout(&mut reply, READ_TIMEOUT_MS).ok()?;
     (n > 0).then(|| {
         reply.truncate(n);
         reply
     })
+}
+
+fn run(dev: &HidDevice, exchange: &Exchange) -> Option<Vec<u8>> {
+    flush(dev);
+    send(dev, exchange.request, exchange.pad_to)?;
+    receive(dev, exchange.reply_len)
 }
 
 fn matches(model: &Model, info: &DeviceInfo) -> bool {
@@ -85,6 +109,9 @@ fn matches(model: &Model, info: &DeviceInfo) -> bool {
 
 fn read_one(api: &HidApi, model: &Model, info: &DeviceInfo) -> Option<Outcome> {
     let dev = api.open_path(info.path()).ok()?;
+    if let Some(custom) = model.custom {
+        return custom(&dev, info.product_id());
+    }
     let mut replies = Vec::with_capacity(model.exchanges.len());
     for exchange in model.exchanges {
         replies.push(run(&dev, exchange)?);
@@ -109,6 +136,11 @@ pub fn read(models: &[Model]) -> Vec<DeviceReading> {
                     DeviceReading::ok(Brand::new(model.brand), model.name, "2.4 GHz", percent.min(100), charging)
                         .ranked(RANK_VENDOR)
                 }
+                Some(Outcome::Charging) => DeviceReading {
+                    charging: true,
+                    ..DeviceReading::without_battery(Brand::new(model.brand), model.name, "2.4 GHz")
+                }
+                .ranked(RANK_VENDOR),
                 Some(Outcome::Offline) => DeviceReading::failed(
                     Brand::new(model.brand),
                     model.name,
