@@ -23,6 +23,7 @@ pub mod report;
 pub mod soundcore;
 #[cfg(windows)]
 mod soundcore_rfcomm;
+mod known;
 mod steelseries;
 mod windows_battery;
 mod wireless_inventory;
