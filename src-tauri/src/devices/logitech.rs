@@ -617,10 +617,33 @@ fn probe_devices(
                 .of_kind(kind);
             reading.mouse_config = mouse_config(dev, product_id, index);
             out.push(reading);
+        } else if index == DIRECT_INDEX && !is_receiver_name(product) {
+            // A wired mouse with no battery still has settings worth a card.
+            // Only the device's own interface is asked: an empty receiver slot
+            // would cost a timeout per feature lookup on every poll.
+            if let Some(config) = mouse_config(dev, product_id, index) {
+                answered.push(index);
+                let name = cached_name(index)
+                    .or_else(|| read_device_name(dev, index).inspect(|found| remember_name(index, found)))
+                    .unwrap_or_else(|| fallback_label(product));
+                let kind = match crate::devices::DeviceKind::from_name(&name) {
+                    crate::devices::DeviceKind::Device if config.dpi.is_some() => crate::devices::DeviceKind::Mouse,
+                    other => other,
+                };
+                let mut reading = DeviceReading::without_battery(Brand::classify("Logitech", &name), &name, "USB")
+                    .ranked(crate::devices::RANK_VENDOR)
+                    .measured_on(vendor_id, product_id)
+                    .of_kind(kind);
+                reading.mouse_config = Some(config);
+                out.push(reading);
+            }
         }
     }
     (out, answered)
 }
+
+/// The HID++ device index of a peripheral on its own cable or interface.
+const DIRECT_INDEX: u8 = 0xFF;
 
 pub(super) fn all_device_indices(product: &str) -> &'static [u8] {
     // Direct peripherals answer on 0xFF; receiver-attached slots use 1..6.
