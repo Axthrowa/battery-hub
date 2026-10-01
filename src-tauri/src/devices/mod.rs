@@ -18,6 +18,7 @@ mod kind;
 pub mod learned;
 mod logitech;
 mod logitech_config;
+mod logitech_headset;
 mod mouse;
 mod razer;
 mod razer_config;
@@ -739,7 +740,7 @@ pub fn read_all_with_partial<F: FnMut(DeviceSnapshot)>(
 ) -> DeviceSnapshot {
     let poll_started = Instant::now();
     let timings: Timings = Arc::new(Mutex::new(Vec::new()));
-    const READER_COUNT: usize = 14;
+    const READER_COUNT: usize = 15;
     const BLUETOOTH_INVENTORY: usize = READER_COUNT - 1;
     let (tx, rx) = std::sync::mpsc::channel::<(usize, Vec<DeviceReading>)>();
     let mut handles = Vec::with_capacity(READER_COUNT);
@@ -765,14 +766,15 @@ pub fn read_all_with_partial<F: FnMut(DeviceSnapshot)>(
     spawn_reader!(3, "steelseries", steelseries::read_all());
     spawn_reader!(4, "corsair", corsair::read_all());
     spawn_reader!(5, "hyperx", hyperx::read_all());
-    spawn_reader!(6, "soundcore", soundcore::read());
-    spawn_reader!(7, "windows", windows_battery::read_all());
-    spawn_reader!(8, "ble", ble_gatt::read_all_devices());
-    spawn_reader!(9, "hid", hid_battery::read_all());
-    spawn_reader!(10, "aula", aula::read_all());
-    spawn_reader!(11, "learned", learned::read_all());
+    spawn_reader!(6, "logitech_headset", logitech_headset::read_all());
+    spawn_reader!(7, "soundcore", soundcore::read());
+    spawn_reader!(8, "windows", windows_battery::read_all());
+    spawn_reader!(9, "ble", ble_gatt::read_all_devices());
+    spawn_reader!(10, "hid", hid_battery::read_all());
+    spawn_reader!(11, "aula", aula::read_all());
+    spawn_reader!(12, "learned", learned::read_all());
     spawn_reader!(
-        12,
+        13,
         "usb_inventory",
         wireless_inventory::read_usb_receivers()
     );
