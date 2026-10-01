@@ -13,7 +13,7 @@
 
 use super::known::{self, flush, no_decode, receive, send, Model, Outcome};
 use super::{DeviceKind, DeviceReading};
-use hidapi::HidDevice;
+use hidapi::{DeviceInfo, HidDevice};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -96,7 +96,8 @@ fn decode_voltage(index: u8, curve: &Curve, reply: &[u8]) -> Option<Option<Outco
     Some(curve.percent(mv).map(|percent| Outcome::Level { percent, charging: reply[6] == 0x03 }))
 }
 
-fn hidpp_voltage(dev: &HidDevice, product_id: u16) -> Option<Outcome> {
+fn hidpp_voltage(dev: &HidDevice, info: &DeviceInfo) -> Option<Outcome> {
+    let product_id = info.product_id();
     let (index, function, curve) = hidpp_layout(product_id)?;
     flush(dev);
     send(dev, &[HIDPP_LONG, 0xFF, index, function], HIDPP_LONG_LEN)?;
@@ -118,7 +119,7 @@ const G930_REPORT_LEN: usize = 64;
 
 /// One feature report out, then the answer read back as a feature report
 /// (three times, as the firmware settles); the level is at 13, raw 44–91.
-fn g930(dev: &HidDevice, _: u16) -> Option<Outcome> {
+fn g930(dev: &HidDevice, _: &DeviceInfo) -> Option<Outcome> {
     let mut request = G930_REQUEST.to_vec();
     request.resize(G930_REPORT_LEN, 0);
     dev.send_feature_report(&request).ok()?;
@@ -279,7 +280,8 @@ fn fixed_frame(dev: &HidDevice, request: &[u8], decode: fn(&[u8]) -> Option<Opti
     None
 }
 
-fn pro_x2_lightspeed(dev: &HidDevice, product_id: u16) -> Option<Outcome> {
+fn pro_x2_lightspeed(dev: &HidDevice, info: &DeviceInfo) -> Option<Outcome> {
+    let product_id = info.product_id();
     let cached = discovered().lock().ok().and_then(|c| c.get(&product_id).copied());
     let (bridge, battery) = match cached {
         Some(found) => found,
@@ -322,7 +324,7 @@ fn decode_g522(frame: &[u8]) -> Option<Option<Outcome>> {
     }
 }
 
-fn g522(dev: &HidDevice, _: u16) -> Option<Outcome> {
+fn g522(dev: &HidDevice, _: &DeviceInfo) -> Option<Outcome> {
     fixed_frame(dev, &G522_REQUEST, decode_g522)
 }
 
@@ -337,7 +339,7 @@ fn decode_a50(frame: &[u8]) -> Option<Option<Outcome>> {
     Some((frame[6] <= 100).then(|| Outcome::Level { percent: frame[6], charging: frame[8] != 0 }))
 }
 
-fn astro_a50(dev: &HidDevice, _: u16) -> Option<Outcome> {
+fn astro_a50(dev: &HidDevice, _: &DeviceInfo) -> Option<Outcome> {
     fixed_frame(dev, &A50_BATTERY, decode_a50)
 }
 
@@ -348,7 +350,7 @@ const fn headset(
     name: &'static str,
     interface: Option<i32>,
     usage_page: Option<u16>,
-    custom: fn(&HidDevice, u16) -> Option<Outcome>,
+    custom: fn(&HidDevice, &DeviceInfo) -> Option<Outcome>,
 ) -> Model {
     Model {
         vendor_id: LOGITECH_VID,

@@ -5,7 +5,7 @@
 
 use super::known::{self, flush, no_decode, receive, send, Exchange, Model, Outcome, READ_TIMEOUT_MS};
 use super::{DeviceKind, DeviceReading};
-use hidapi::HidDevice;
+use hidapi::{DeviceInfo, HidDevice};
 
 pub const CORSAIR_VID: u16 = 0x1B1C;
 
@@ -23,7 +23,7 @@ fn decode_void(_: u16, r: &[Vec<u8>]) -> Option<Outcome> {
 
 /// Virtuoso XT / SE: `02 00`, then the first input report with ID `01`
 /// (volume events may come first): status at 1 (`00` = off), percent at 2.
-fn virtuoso(dev: &HidDevice, _: u16) -> Option<Outcome> {
+fn virtuoso(dev: &HidDevice, _: &DeviceInfo) -> Option<Outcome> {
     flush(dev);
     send(dev, &[0x02, 0x00], 0)?;
     for _ in 0..8 {
@@ -49,7 +49,7 @@ const V2_WRITE_LEN: usize = 65;
 /// would pop the audio), then ask for the battery, a value of 1–1000 at
 /// bytes 4–5. The receiver sometimes answers with the paired headset's ID
 /// instead, so an out-of-range value is asked again, a few times.
-fn void_v2(dev: &HidDevice, _: u16) -> Option<Outcome> {
+fn void_v2(dev: &HidDevice, _: &DeviceInfo) -> Option<Outcome> {
     send(dev, &[0x00, 0x02, RECEIVER, 0x02, 0x13], V2_WRITE_LEN)?;
     send(dev, &[0x00, 0x02, RECEIVER, 0x02, 0x12], V2_WRITE_LEN)?;
     flush(dev);
@@ -77,7 +77,7 @@ const fn headset(
     usage_page: Option<u16>,
     exchanges: &'static [Exchange],
     decode: fn(u16, &[Vec<u8>]) -> Option<Outcome>,
-    custom: Option<fn(&HidDevice, u16) -> Option<Outcome>>,
+    custom: Option<fn(&HidDevice, &DeviceInfo) -> Option<Outcome>>,
 ) -> Model {
     Model {
         vendor_id: CORSAIR_VID,

@@ -50,7 +50,7 @@ pub struct Model {
     pub decode: fn(product_id: u16, replies: &[Vec<u8>]) -> Option<Outcome>,
     /// For a query that is not a fixed list of exchanges (a handshake, a
     /// retry, unrelated reports to skip): replaces `exchanges` and `decode`.
-    pub custom: Option<fn(dev: &HidDevice, product_id: u16) -> Option<Outcome>>,
+    pub custom: Option<fn(dev: &HidDevice, info: &DeviceInfo) -> Option<Outcome>>,
 }
 
 /// For models whose query is a `custom` procedure.
@@ -110,7 +110,7 @@ fn matches(model: &Model, info: &DeviceInfo) -> bool {
 fn read_one(api: &HidApi, model: &Model, info: &DeviceInfo) -> Option<Outcome> {
     let dev = api.open_path(info.path()).ok()?;
     if let Some(custom) = model.custom {
-        return custom(&dev, info.product_id());
+        return custom(&dev, info);
     }
     let mut replies = Vec::with_capacity(model.exchanges.len());
     for exchange in model.exchanges {
