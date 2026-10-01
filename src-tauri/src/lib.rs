@@ -497,6 +497,9 @@ struct Shared {
     notify_sound: AtomicBool,
     /// Per-endpoint low-battery confirmation and toast state.
     low_battery_alerts: Mutex<HashMap<String, LowBatteryAlert>>,
+    /// When each device last gave a reading, by model; decides whether its
+    /// return is a new connection or only a wake from sleep.
+    last_seen_ms: Mutex<HashMap<String, u64>>,
     /// Endpoint keys that already fired a charge-complete toast.
     full_charge_notified: Mutex<HashSet<String>>,
     /// Completions waiting briefly for Windows notifications to be enabled.
@@ -533,6 +536,7 @@ impl Shared {
             shutting_down: AtomicBool::new(false),
             notify_sound: AtomicBool::new(true),
             low_battery_alerts: Mutex::new(HashMap::new()),
+            last_seen_ms: Mutex::new(HashMap::new()),
             full_charge_notified: Mutex::new(HashSet::new()),
             full_charge_pending: Mutex::new(HashMap::new()),
             charge_watch: Mutex::new(HashMap::new()),
@@ -967,12 +971,39 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn notify_connected(app: &AppHandle, shared: &Shared, snapshot: &DeviceSnapshot) {
+/// How long a device has to have been gone for its return to be announced.
+/// Mice and keyboards drop off the radio whenever they sleep and come back on
+/// the next touch, even after a long lunch; that is not a connection. A
+/// headset switched on in the morning, or a device away for hours, is.
+const RECONNECT_QUIET_MS: u64 = 2 * 60 * 60 * 1000;
+
+/// Devices in `online` that were not seen within the quiet window, recording
+/// every reading as seen. A device moving between its cable and its dongle
+/// keeps one key, so plugging it in to charge is not a new connection either.
+fn newly_connected<'a>(
+    last_seen: &mut HashMap<String, u64>,
+    online: &'a [DeviceReading],
+    now: u64,
+) -> Vec<&'a DeviceReading> {
+    let mut fresh = Vec::new();
+    for device in online {
+        let key = charge_history_key(device, online);
+        let returning = last_seen
+            .get(&key)
+            .is_some_and(|seen| now.saturating_sub(*seen) < RECONNECT_QUIET_MS);
+        if !returning && !fresh.iter().any(|d: &&DeviceReading| charge_history_key(d, online) == key) {
+            fresh.push(device);
+        }
+        last_seen.insert(key, now);
+    }
+    fresh
+}
+
+fn notify_connected(app: &AppHandle, shared: &Shared, devices: &[&DeviceReading]) {
     let tr = shared.locale.lock().unwrap().starts_with("tr");
-    let summary = snapshot
-        .online
+    let summary = devices
         .iter()
-        .map(DeviceReading::tray_line)
+        .map(|device| device.tray_line())
         .collect::<Vec<_>>()
         .join(", ");
     let (title, body) = if tr {
@@ -1662,11 +1693,13 @@ fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
             let _ = app.emit(EVENT_DEVICES, &snapshot);
         }
 
+        let fresh = newly_connected(&mut shared.last_seen_ms.lock().unwrap(), &snapshot.online, now_ms());
+        if !fresh.is_empty() {
+            notify_connected(&app, &shared, &fresh);
+        }
         if !snapshot.online.is_empty() {
             shared.misses.store(0, Ordering::Relaxed);
-            if !shared.connected.swap(true, Ordering::AcqRel) {
-                notify_connected(&app, &shared, &snapshot);
-            }
+            shared.connected.store(true, Ordering::Release);
         } else if shared.connected.load(Ordering::Acquire)
             && shared.misses.fetch_add(1, Ordering::AcqRel) + 1 >= DISCONNECT_STRIKES
         {
@@ -2488,6 +2521,26 @@ mod tests {
         assert!(can_alert_for(&mouse));
         mouse.unverified = true;
         assert!(!can_alert_for(&mouse));
+    }
+
+    #[test]
+    fn waking_from_sleep_is_not_a_new_connection() {
+        let brand = devices::Brand::new("Logitech");
+        let mouse = DeviceReading::ok(brand.clone(), "PRO X2", "2.4 GHz", 90, false)
+            .identified_as("receiver:1", "Logitech", "PRO X2");
+        let mut seen = HashMap::new();
+        let start = 1_000_000;
+
+        // First sight in a session is announced once.
+        assert_eq!(newly_connected(&mut seen, std::slice::from_ref(&mouse), start).len(), 1);
+        // Asleep for ten minutes, then back: silent.
+        assert!(newly_connected(&mut seen, std::slice::from_ref(&mouse), start + 10 * 60 * 1000).is_empty());
+        // Back on the cable to charge: the same model, still silent.
+        let wired = DeviceReading::ok(brand, "PRO X2", "USB", 90, true).identified_as("usb:cable", "Logitech", "PRO X2");
+        assert!(newly_connected(&mut seen, std::slice::from_ref(&wired), start + 11 * 60 * 1000).is_empty());
+        // Gone for longer than the quiet window: announced again.
+        let later = start + 11 * 60 * 1000 + RECONNECT_QUIET_MS + 1;
+        assert_eq!(newly_connected(&mut seen, std::slice::from_ref(&mouse), later).len(), 1);
     }
 
     #[test]
