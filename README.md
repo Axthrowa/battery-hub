@@ -78,10 +78,13 @@ still appear with their Windows name and thumbnail or a type silhouette.
 
 A card with no artwork first looks in the product database bundled with the
 app: `public/product-images.json` and `public/products/<brand>/*.png`, about
-880 wireless mice, keyboards, headsets, earbuds, speakers and controllers
-from 17 brands, each picture taken from the brand's own site and converted to
-PNG (at most 256 px). `python scripts/build-product-db.py [brand ...]`
-rebuilds it. A device name matches a product when every word that tells the
+940 wireless mice, keyboards, headsets, earbuds, speakers and controllers
+from 18 brands (Aula included), each picture taken from the brand's own site,
+its plain studio background cut away and converted to transparent PNG (at
+most 256 px). Products the store shows in several colours carry one picture
+per colour; the card's palette button lists them so the card can show the
+colour the user owns (the default is black). `python
+scripts/build-product-db.py [brand ...]` rebuilds it. A device name matches a product when every word that tells the
 model apart is in the product's name, in order where they sit together; a
 generic name ("Wireless Headset") matches nothing.
 
