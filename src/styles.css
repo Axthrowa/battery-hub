@@ -742,6 +742,39 @@
   cursor: pointer;
 }
 .device-image-actions { display: inline-flex; gap: 3px; }
+.device-colour-anchor { position: relative; display: inline-flex; }
+.device-colour-menu {
+  position: absolute;
+  z-index: 30;
+  right: 0;
+  bottom: calc(100% + 6px);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  gap: 4px;
+  width: max-content;
+  max-width: 236px;
+  padding: 6px;
+  border: 1px solid var(--ui-border, rgba(255,255,255,.1));
+  border-radius: 10px;
+  background: var(--ui-surface);
+  box-shadow: 0 10px 30px rgba(0,0,0,.45);
+}
+.device-colour-option {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  width: 64px;
+  padding: 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: 10px;
+  cursor: pointer;
+}
+.device-colour-option:hover { background: var(--ui-raised); color: var(--ui-text); }
+.device-colour-option img { width: 52px; height: 40px; object-fit: contain; }
+.device-colour-option span { overflow: hidden; max-width: 58px; text-overflow: ellipsis; white-space: nowrap; }
 .charge-stats { display: grid; gap: 10px; margin: 0; }
 .charge-stats div { display: flex; justify-content: space-between; gap: 16px; }
 .charge-stats dt { color: var(--ui-muted, #8b9bb4); font-size: 12px; }
