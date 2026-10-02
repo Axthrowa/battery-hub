@@ -30,9 +30,11 @@ import {
   imageLookupBusy,
   imageMissed,
   lookupBrandLogo,
+  lookupDeviceColours,
   lookupDeviceImage,
   markImageLookup,
   rememberImageMiss,
+  type DeviceColour,
 } from "./lib/deviceImage";
 import { pickLogoFile, useLogos } from "./lib/logos";
 import { deviceIdentity } from "./lib/identity";
@@ -184,6 +186,22 @@ export default function App() {
       cancelled = true;
     };
   }, []);
+
+  // The colours each model comes in, asked once per card.
+  const [colours, setColours] = useState<Record<string, DeviceColour[]>>({});
+  const askedColours = useRef(new Set<string>());
+  useEffect(() => {
+    if (!isTauri && !import.meta.env.DEV) return;
+    for (const device of visibleDevices(devices)) {
+      const key = deviceIdentity(device);
+      const model = (device.model || device.product).trim();
+      if (!key || model.length < 3 || askedColours.current.has(key)) continue;
+      askedColours.current.add(key);
+      void lookupDeviceColours(device.brandLabel, model).then((found) => {
+        if (found.length > 1) setColours((known) => ({ ...known, [key]: found }));
+      });
+    }
+  }, [devices]);
 
   useEffect(() => {
     if (!cardImagesReady || !isTauri) return;
@@ -587,6 +605,9 @@ export default function App() {
                 onClearImage={() => void clearCardImage(clearImageKey)}
                 pickImageLabel={t("cardImage")}
                 clearImageLabel={t("removeCardImage")}
+                colours={colours[artwork]}
+                onPickColour={(image) => void setCardImage(artwork, image)}
+                colourLabel={t("cardColour")}
                 batteryLevelLabel={t("batteryLevel")}
                 updatedLabel={t("updatedAt")}
                 lowBatteryLabel={t("lowBatteryCount")}

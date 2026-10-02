@@ -1,7 +1,8 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { levelNumber, type DeviceReading } from "../lib/bridge";
+import type { DeviceColour } from "../lib/deviceImage";
 import { keepsCardBackground } from "../lib/images";
 import { BrandLogo, brandAccent } from "./BrandLogo";
 import { levelColor } from "./BatteryRing";
@@ -30,6 +31,17 @@ function FullMark({ color, title }: { color: string; title?: string }) {
 }
 
 /** The affordance for giving a card its own backdrop. */
+function PaletteIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M12 3a9 9 0 0 0 0 18c1.1 0 1.7-.8 1.7-1.6 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.6 1.7-1.6H16a5 5 0 0 0 5-5c0-4-4-7.4-9-7.4Z" />
+      <circle cx="7.5" cy="11" r="1" />
+      <circle cx="10" cy="7.5" r="1" />
+      <circle cx="14.5" cy="7.5" r="1" />
+    </svg>
+  );
+}
+
 function ImageIcon() {
   return (
     <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.8}>
@@ -83,6 +95,10 @@ interface DeviceCardProps {
   onClearImage?: () => void;
   pickImageLabel?: string;
   clearImageLabel?: string;
+  /** The colours this model comes in; picking one makes it the card image. */
+  colours?: DeviceColour[];
+  onPickColour?: (image: string) => void;
+  colourLabel?: string;
   batteryLevelLabel: string;
   updatedLabel: string;
   lowBatteryLabel: string;
@@ -121,6 +137,9 @@ export function DeviceCard({
   onClearImage,
   pickImageLabel,
   clearImageLabel,
+  colours,
+  onPickColour,
+  colourLabel,
   batteryLevelLabel,
   updatedLabel,
   lowBatteryLabel,
@@ -133,6 +152,7 @@ export function DeviceCard({
   noBatteryLabel,
 }: DeviceCardProps) {
   const frame = useRef<HTMLElement>(null);
+  const [colourMenu, setColourMenu] = useState(false);
   const online = device.ok;
   const percent = device.percent;
   const color = levelColor(percent, online);
@@ -341,6 +361,40 @@ export function DeviceCard({
             >
               <ImageIcon />
             </button>
+            {colours && colours.length > 1 && onPickColour ? (
+              <span className="device-colour-anchor">
+                <button
+                  type="button"
+                  onClick={() => setColourMenu((open) => !open)}
+                  title={colourLabel}
+                  aria-label={colourLabel}
+                  aria-expanded={colourMenu}
+                  className="device-image-button"
+                >
+                  <PaletteIcon />
+                </button>
+                {colourMenu ? (
+                  <span className="device-colour-menu" role="menu" aria-label={colourLabel}>
+                    {colours.map((colour) => (
+                      <button
+                        key={colour.name}
+                        type="button"
+                        role="menuitem"
+                        className="device-colour-option"
+                        title={colour.name}
+                        onClick={() => {
+                          setColourMenu(false);
+                          onPickColour(colour.image);
+                        }}
+                      >
+                        <img src={colour.image} alt="" draggable={false} />
+                        <span>{colour.name}</span>
+                      </button>
+                    ))}
+                  </span>
+                ) : null}
+              </span>
+            ) : null}
             {image ? (
               <button
                 type="button"
