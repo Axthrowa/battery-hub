@@ -1985,6 +1985,30 @@ async fn lookup_device_image(app: AppHandle, brand: String, model: String) -> Re
         .map_err(|err| err.to_string())
 }
 
+/// One colour of a model in the bundled product database.
+#[derive(serde::Serialize)]
+struct DeviceColour {
+    name: String,
+    image: String,
+}
+
+/// The colours a model comes in, each with its picture, so a card can show
+/// the user's own one. Empty when the database knows a single colour.
+#[tauri::command]
+fn device_colours(app: AppHandle, brand: String, model: String) -> Vec<DeviceColour> {
+    use base64::Engine as _;
+    image_db::bundled_colours(&brand, &model)
+        .into_iter()
+        .filter_map(|(name, path)| {
+            let asset = app.asset_resolver().get(path)?;
+            asset.bytes.starts_with(&[0x89, b'P', b'N', b'G']).then(|| DeviceColour {
+                name,
+                image: format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&asset.bytes)),
+            })
+        })
+        .collect()
+}
+
 #[tauri::command]
 async fn lookup_brand_logo(brand: String) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || image_db::logo(&brand))
@@ -2081,6 +2105,7 @@ pub fn run() {
             app_store_set,
             apply_localization,
             lookup_device_image,
+            device_colours,
             lookup_brand_logo,
             show_dashboard,
             open_dashboard_settings,

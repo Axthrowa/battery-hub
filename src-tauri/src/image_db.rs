@@ -191,6 +191,15 @@ struct Bundled {
     brand: String,
     name: String,
     file: String,
+    /// The same product in each colour the store shows, when two or more.
+    #[serde(default)]
+    colors: Vec<BundledColour>,
+}
+
+#[derive(Debug, Deserialize)]
+struct BundledColour {
+    name: String,
+    file: String,
 }
 
 fn bundled_index() -> &'static [Bundled] {
@@ -224,7 +233,7 @@ const NEUTRAL_WORDS: &[&str] = &[
 /// The bundled picture (its path among the app's assets) for this model:
 /// every word that tells the model apart must be in the product's name, in
 /// the same order where they sit together, with the fewest words besides.
-pub fn bundled_path(brand: &str, model: &str) -> Option<String> {
+fn bundled_entry(brand: &str, model: &str) -> Option<&'static Bundled> {
     let brand_key = bundled_brand(brand);
     let brand_words = name_words(brand);
     let neutral = |w: &String| NEUTRAL_WORDS.contains(&w.as_str()) || brand_words.contains(w) || *w == brand_key;
@@ -249,7 +258,19 @@ pub fn bundled_path(brand: &str, model: &str) -> Option<String> {
             Some(((apart, extra, entry.name.len()), entry))
         })
         .min_by_key(|(cost, _)| *cost)
-        .map(|(_, entry)| entry.file.clone())
+        .map(|(_, entry)| entry)
+}
+
+pub fn bundled_path(brand: &str, model: &str) -> Option<String> {
+    bundled_entry(brand, model).map(|entry| entry.file.clone())
+}
+
+/// The colours this model comes in, as (colour name, asset path); empty
+/// when the store shows one colour only.
+pub fn bundled_colours(brand: &str, model: &str) -> Vec<(String, String)> {
+    bundled_entry(brand, model)
+        .map(|entry| entry.colors.iter().map(|c| (c.name.clone(), c.file.clone())).collect())
+        .unwrap_or_default()
 }
 
 /// A product picture for this brand and model, as a PNG data URI.
@@ -289,6 +310,10 @@ mod tests {
             assert!(entry.file.starts_with("/products/") && entry.file.ends_with(".png"), "{}", entry.file);
             let bytes = std::fs::read(root.join(entry.file.trim_start_matches('/'))).unwrap();
             assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']), "{} is not a PNG", entry.file);
+            for colour in &entry.colors {
+                assert!(root.join(colour.file.trim_start_matches('/')).exists(), "{}", colour.file);
+                assert!(!colour.name.is_empty());
+            }
         }
         assert!(bundled_path("HyperX", "HyperX Cloud Alpha Wireless").is_some_and(|p| p.contains("cloud-alpha")));
         assert_eq!(bundled_path("Corsair", "Corsair Wireless Headset"), None, "a generic name finds nothing");

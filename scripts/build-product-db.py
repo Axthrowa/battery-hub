@@ -3,14 +3,19 @@
 
 For every brand Battery Hub reads, list that brand's current wireless mice,
 keyboards, headsets, earbuds, speakers and controllers from its own store,
-take each product's picture from the brand's own site, convert it to PNG and
-write:
+take each product's pictures (one per colour) from the brand's own site,
+cut a plain light background away, convert to PNG and write:
 
-    public/products/<brand>/<product>.png
-    public/product-images.json   [{brand, name, file, source}]
+    public/products/<brand>/<product>[--<colour>].png
+    public/product-images.json
+        [{brand, name, file, source, colors: [{name, file}]}]
+
+`file` is the default picture (black where there is one); `colors` lists
+every colour the store shows, when there are two or more.
 
 Run from the repository root:  python scripts/build-product-db.py [brand ...]
-Needs Pillow. Only the brands' own hosts are fetched; nothing is bypassed.
+Needs Pillow and NumPy. Only the brands' own hosts are fetched; nothing is
+bypassed.
 """
 
 from __future__ import annotations
@@ -25,6 +30,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -33,6 +39,7 @@ INDEX = ROOT / "public" / "product-images.json"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36 BatteryHub-catalog"
 MAX_SIDE = 256
 MAX_BYTES = 35_000  # larger pictures are reduced to a 256-colour palette
+MAX_COLOURS = 8
 
 KIND = re.compile(r"\b(mouse|mice|keyboards?|headsets?|headphones?|earbuds?|in-ear|speakers?|controllers?|gamepads?)\b", re.I)
 WIRELESS = re.compile(r"wireless|bluetooth|2\.4|tri-mode|trimode|lightspeed|hyperspeed|slipstream|earbuds|speaker|\b8k\b|\b4k\b", re.I)
@@ -43,6 +50,12 @@ NOT_A_DEVICE = re.compile(
     r"carrying|pouch|travel case|\bpairs? of\b|\s\+\s|gift set|\bstand\b|mount|adapter|charger|charging pad|battery pack|tips\b|\bboom\b|\bmic\b(?!ro)",
     re.I,
 )
+COLOUR_WORDS = (
+    r"black|white|pink|blue|red|green|grey|gray|silver|carbon|purple|yellow|orange|mint|lilac|lavender|frost|cream|beige|"
+    r"navy|gold|cyan|teal|brown|ivory|sakura|graphite|steel|slate|charcoal|midnight|arctic|mercury|quartz|camo|clear|"
+    r"transparent|translucent|aqua|coral|peach|rose|olive|sand|khaki|magenta|violet"
+)
+COLOUR = re.compile(rf"\b({COLOUR_WORDS})\b", re.I)
 
 
 def http(url: str, data: bytes | None = None, headers: dict | None = None, timeout: int = 30) -> bytes | None:
@@ -88,17 +101,74 @@ def wanted(name: str, kind_hint: str = "", evidence: str = "") -> bool:
     return bool(KIND.search(both)) and bool(WIRELESS.search(both))
 
 
-COLOURS = r"black|white|pink|blue|red|green|grey|gray|silver|carbon|purple|yellow|orange|mint|lilac|frost|matte|glossy|cream|beige|navy"
-
-
 def family(name: str) -> str:
-    """The product without its colour or edition, to keep one picture each."""
+    """The product without its colour or edition, to keep one entry each."""
     base = re.split(r"\s[-–|]\s|\(", name)[0]
     # "Acid Rewind Edition X2H Mini" is an X2H Mini in other colours.
     after = re.split(r"\bedition\b", base, flags=re.I)[-1].strip()
     if re.search(r"\bedition\b", base, re.I) and len(after.split()) >= 2:
         base = after
-    return slug(re.sub(rf"\b({COLOURS})\b", "", base, flags=re.I))
+    return slug(COLOUR.sub("", base))
+
+
+def colour_in(text_: str) -> str | None:
+    """The colour a name or file name spells out, if any."""
+    found = COLOUR.findall(text_.replace("_", " ").replace("-", " "))
+    return " ".join(dict.fromkeys(w.title() for w in found)) or None
+
+
+# --------------------------------------------------------------------------
+# Pictures
+
+
+def _dilate(mask: np.ndarray) -> np.ndarray:
+    grown = mask.copy()
+    grown[1:] |= mask[:-1]
+    grown[:-1] |= mask[1:]
+    grown[:, 1:] |= mask[:, :-1]
+    grown[:, :-1] |= mask[:, 1:]
+    return grown
+
+
+def cut_background(picture: Image.Image) -> Image.Image:
+    """Make a plain light studio background transparent.
+
+    Only when the border is one light colour; the background is flooded in
+    from the edges, so light parts inside the product stay."""
+    a = np.asarray(picture.convert("RGBA")).copy()
+    h, w = a.shape[:2]
+    border = np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]])
+    if (border[:, 3] < 16).mean() > 0.5:
+        return picture  # already cut out
+    bg = np.median(border[:, :3], axis=0)
+    if bg.min() < 200:
+        return picture  # a scene, not a studio shot
+    dist = np.abs(a[:, :, :3].astype(int) - bg).max(axis=2)
+    tolerance = 22
+    near = dist <= tolerance
+    edge = np.zeros_like(near)
+    edge[0, :] = edge[-1, :] = True
+    edge[:, 0] = edge[:, -1] = True
+    if near[edge].mean() < 0.85:
+        return picture
+    mask = near & edge
+    while True:
+        grown = _dilate(mask) & near
+        if (grown == mask).all():
+            break
+        mask = grown
+    alpha = a[:, :, 3].astype(int)
+    alpha[mask] = 0
+    ring = _dilate(mask) & ~mask
+    soft = np.clip((dist - tolerance) * 255 // tolerance, 0, 255)
+    alpha[ring] = np.minimum(alpha[ring], soft[ring])
+    a[:, :, 3] = alpha.astype(np.uint8)
+    out = Image.fromarray(a, "RGBA")
+    box = out.getchannel("A").point(lambda v: 255 if v > 8 else 0).getbbox()
+    if box:
+        pad = 4
+        out = out.crop((max(0, box[0] - pad), max(0, box[1] - pad), min(w, box[2] + pad), min(h, box[3] + pad)))
+    return out
 
 
 def png(image_bytes: bytes) -> bytes | None:
@@ -108,6 +178,8 @@ def png(image_bytes: bytes) -> bytes | None:
     except Exception:
         return None
     picture = picture.convert("RGBA")
+    picture.thumbnail((MAX_SIDE * 2, MAX_SIDE * 2), Image.LANCZOS)
+    picture = cut_background(picture)
     picture.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
     out = io.BytesIO()
     picture.save(out, "PNG", optimize=True)
@@ -142,7 +214,8 @@ def sized(url: str) -> str:
 
 
 # --------------------------------------------------------------------------
-# Catalogues: each yields (name, image url or None, page url)
+# Catalogues: each yields (name, image url or None, page url, colour or None).
+# Colours of one product come as separate items with the same name family.
 
 
 def shopify(host: str, brand_word: str):
@@ -164,9 +237,39 @@ def shopify(host: str, brand_word: str):
                     continue
                 title = title.split(" | ")[0].strip()
                 name = title if brand_word.lower() in title.lower() else f"{brand_word} {title}"
-                yield name, images[0]["src"], f"https://{host}/products/{product['handle']}"
+                page_url = f"https://{host}/products/{product['handle']}"
+                colours = shopify_colours(product)
+                if not colours:
+                    yield name, images[0]["src"], page_url, None
+                for colour, src in colours:
+                    yield name, src, page_url, colour
 
     return run
+
+
+def shopify_colours(product: dict) -> list[tuple[str, str]]:
+    """(colour, picture) for each value of the product's colour option."""
+    options = product.get("options") or []
+    position = next(
+        (o.get("position") for o in options if re.search(r"colou?r|colorway|style|edition", o.get("name", ""), re.I)), None
+    )
+    if not position:
+        return []
+    by_variant = {}
+    for image in product.get("images") or []:
+        for variant_id in image.get("variant_ids") or []:
+            by_variant[variant_id] = image["src"]
+    out, seen = [], set()
+    for variant in product.get("variants") or []:
+        colour = (variant.get(f"option{position}") or "").strip()
+        if not colour or colour.lower() in seen or len(colour) > 40:
+            continue
+        src = (variant.get("featured_image") or {}).get("src") or by_variant.get(variant.get("id"))
+        if not src:
+            continue
+        seen.add(colour.lower())
+        out.append((colour, src))
+    return out if len(out) >= 2 else []
 
 
 def razer():
@@ -192,7 +295,10 @@ def razer():
         image = hit.get("img-515Wx515H")
         if image and image.startswith("//"):
             image = "https:" + image
-        yield name, image, "https://www.razer.com" + hit.get("Url_en_us", "")
+        # "Razer Viper V4 Pro - White": the colour follows the dash.
+        base, _, variant = name.partition(" - ")
+        colour = variant.strip() if variant and len(variant) <= 40 else None
+        yield base.strip(), image, "https://www.razer.com" + hit.get("Url_en_us", ""), colour
 
 
 def logitech_asset_score(path: str, words: list[str]) -> int:
@@ -211,6 +317,20 @@ LOGITECH_NOT_A_DEVICE = re.compile(
 )
 
 
+def best_by_colour(candidates: list[tuple[int, str, str]]) -> list[tuple[str | None, str]]:
+    """The best-scoring picture of each colour, from (score, file name, url)."""
+    best: dict[str | None, tuple[int, str]] = {}
+    for score, file, url in candidates:
+        colour = colour_in(file)
+        if colour not in best or score > best[colour][0]:
+            best[colour] = (score, url)
+    named = {c: v for c, v in best.items() if c}
+    if len(named) >= 2:
+        return [(c, url) for c, (_, url) in sorted(named.items(), key=lambda kv: -kv[1][0])][:MAX_COLOURS]
+    top = max(best.values(), default=None)
+    return [(None, top[1])] if top else []
+
+
 def logitech():
     sitemap = text("https://www.logitechg.com/sitemap.xml")
     pages = sorted({u for u in re.findall(r"<loc>([^<]+)</loc>", sitemap) if "/en-us/shop/p/" in u and "refurb" not in u})
@@ -224,14 +344,15 @@ def logitech():
         html = text(page)
         generic = ("mouse", "keyboard", "headset", "gamepad", "wireless", "gaming", "lightspeed", "lightsync", "rgb", "surround", "sound", "mechanical")
         words = [w for w in handle.split("-") if w not in generic and not (len(w) == 1 and w.isdigit())][:3]
-        best = None
+        candidates = []
         for part in html.split("content/dam/")[1:]:
-            path = "content/dam/" + re.split(r"[\"\\, )]", part, 1)[0]
+            path = "content/dam/" + re.split(r"[\"\\, )]", part, maxsplit=1)[0]
             score = logitech_asset_score(path, words)
-            if score > 0 and (best is None or score > best[0]):
-                best = (score, path)
-        image = f"https://resource.logitechg.com/w_640,c_limit,q_auto,f_png/d_transparent.gif/{best[1]}" if best else None
-        yield name, image, page
+            if score > 0:
+                url = f"https://resource.logitechg.com/w_640,c_limit,q_auto,f_png/d_transparent.gif/{path}"
+                candidates.append((score, path.rsplit("/", 1)[-1], url))
+        for colour, url in best_by_colour(candidates):
+            yield name, url, page, colour
 
 
 def sitemap_pages(sitemap: str, keep) -> list[str]:
@@ -242,19 +363,26 @@ def sitemap_pages(sitemap: str, keep) -> list[str]:
 def steelseries():
     for page in sitemap_pages("https://steelseries.com/sitemap-products.xml", lambda u: re.search(r"steelseries\.com/gaming-(mice|keyboards|headsets|in-ear-headsets|controllers)/", u)):
         handle = page.rstrip("/").split("/")[-1]
-        category = page.split("/")[-2]
         name = "SteelSeries " + handle.replace("-", " ").title()
         html = text(page)
         words = [w for w in handle.split("-") if w not in ("wireless", "gaming")]
-        shots = []
+        neutral = ("pdp", "img", "imgbuy", "buy", "buyimg", "png", "jpg", "primary", "on")
+        candidates = []
         for url in set(re.findall(r"https://images\.ctfassets\.net/[^\"'\\?\s)<]+", html)):
             file = url.rsplit("/", 1)[-1].lower().split("__")[0]
-            if "buy" not in file or not all(w in re.split(r"[^a-z0-9]+", file) for w in words):
+            file_words = [w for w in re.split(r"[^a-z0-9]+", file) if w]
+            if "buy" not in file or not all(w in file_words for w in words):
                 continue
-            extra = [w for w in re.split(r"[^a-z0-9]+", file) if w and w not in words and not w.isdigit() and w not in ("pdp", "img", "imgbuy", "buy", "buyimg", "png", "jpg", "black", "white", "primary", "on")]
-            shots.append((len(extra), "black" not in file, file, url))
-        image = min(shots)[3] if shots else og_image(html)
-        yield name, image, page
+            extra = [w for w in file_words if w not in words and not w.isdigit() and w not in neutral and not COLOUR.fullmatch(w)]
+            # Fewest edition words first, then the first shot of a colour.
+            number = int(next((w for w in reversed(file_words) if w.isdigit()), "9"))
+            candidates.append((-len(extra) * 100 - number, file, url))
+        found = best_by_colour(candidates)
+        if not found:
+            image = og_image(html)
+            found = [(None, image)] if image else []
+        for colour, url in found:
+            yield name, url, page, colour
 
 
 def corsair():
@@ -264,8 +392,7 @@ def corsair():
     for page in pages:
         handle = re.sub(r"-ca-\d+[a-z0-9-]*$", "", page.rstrip("/").split("/")[-1])
         name = "Corsair " + handle.replace("-", " ").upper()
-        html = text(page)
-        yield name, og_image(html), page
+        yield name, og_image(text(page)), page, colour_in(handle)
 
 
 def turtlebeach():
@@ -273,8 +400,26 @@ def turtlebeach():
         handle = page.rstrip("/").split("/")[-1]
         if not wanted(handle.replace("-", " "), "wireless" if re.search(r"stealth|wireless|kone-air|burst-ii-air|vulcan-ii-tkl-pro|atom|recon-controller-wireless|rematch", handle) else ""):
             continue
-        html = text(page)
-        yield "Turtle Beach " + handle.replace("-", " ").title(), og_image(html), page
+        yield "Turtle Beach " + handle.replace("-", " ").title(), og_image(text(page)), page, colour_in(handle)
+
+
+def aula():
+    """aulastar.com lists its products page by page; most are tri-mode
+    without saying so, so only wired-only ones are left out."""
+    seen = set()
+    for number in range(1, 30):
+        listing = "https://www.aulastar.com/products/" + ("" if number == 1 else f"list_1_{number}/")
+        html = text(listing)
+        items = re.findall(r'<a class="inage-a[^"]*" href="(/[a-z-]+/\d+\.html)">\s*<img\s+src="([^"]+)"[^>]*alt="([^"]+)"', html)
+        fresh = [item for item in items if item[0] not in seen]
+        if not fresh:
+            return
+        for path, src, alt in fresh:
+            seen.add(path)
+            name = alt.strip()
+            if not wanted(name, "", "wireless"):
+                continue
+            yield name, urllib.parse.urljoin("https://www.aulastar.com/", src), "https://www.aulastar.com" + path, None
 
 
 CATALOGS = {
@@ -283,6 +428,7 @@ CATALOGS = {
     "steelseries": steelseries,
     "corsair": corsair,
     "turtlebeach": turtlebeach,
+    "aula": aula,
     "hyperx": shopify("hyperx.com", "HyperX"),
     "audeze": shopify("www.audeze.com", "Audeze"),
     "keychron": shopify("www.keychron.com", "Keychron"),
@@ -298,46 +444,81 @@ CATALOGS = {
 }
 
 
-def build(brand: str, existing: list[dict]) -> list[dict]:
-    items, seen = [], set()
-    for name, image, page in CATALOGS[brand]():
-        key = family(name)
-        parts = key.split("-")
-        for i in range(1, min(4, len(parts))):
-            if "".join(parts[:i]) == brand:
-                key = "-".join(parts[i:])
-                break
-        # A page without its own picture shares the brand logo instead.
-        if not image or "logo" in image.lower() or not key or key in seen:
-            continue
-        seen.add(key)
-        items.append((name, image, page, key))
+def product_key(brand: str, name: str) -> str:
+    key = family(name)
+    parts = key.split("-")
+    for i in range(1, min(4, len(parts))):
+        if "".join(parts[:i]) == brand:
+            return "-".join(parts[i:])
+    return key
 
-    def fetch(item):
-        name, image, page, key = item
+
+def build(brand: str) -> list[dict]:
+    # Group the catalogue's items into products, each with its colours.
+    products: dict[str, dict] = {}
+    for name, image, page, colour in CATALOGS[brand]():
+        key = product_key(brand, name)
+        # A page without its own picture shares the brand logo instead.
+        if not image or "logo" in image.lower() or not key:
+            continue
+        product = products.setdefault(key, {"name": name, "page": page, "pictures": []})
+        if len(product["pictures"]) >= MAX_COLOURS:
+            continue
+        label = colour.strip().title() if colour else None
+        # "Black-Comes With A Charging Dock" is just Black.
+        if label and len(label) > 16 and colour_in(label):
+            label = colour_in(label)
+        if any((label or "").lower() == (c or "").lower() for c, _ in product["pictures"]):
+            continue
+        product["pictures"].append((label, image))
+
+    jobs = []
+    for key, product in products.items():
+        for colour, image in product["pictures"]:
+            file = f"products/{brand}/{key}" + (f"--{slug(colour)}" if colour else "") + ".png"
+            jobs.append((key, colour, image, file))
+
+    def fetch(job):
+        key, colour, image, file = job
         body = http(sized(image)) or http(image)
         data = png(body) if body else None
         if not data:
-            return None
-        file = f"products/{brand}/{key}.png"
+            return job, None
         target = ROOT / "public" / file
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
-        return {"brand": brand, "name": name, "file": "/" + file, "source": page}
+        return job, data
 
     with ThreadPoolExecutor(6) as pool:
-        entries = [e for e in pool.map(fetch, items) if e]
+        results = list(pool.map(fetch, jobs))
+
     # One picture behind many products is a site placeholder, not a product.
-    sizes = {}
-    for entry in entries:
-        data = (ROOT / "public" / entry["file"].lstrip("/")).read_bytes()
-        sizes.setdefault(data, []).append(entry)
-    for same in sizes.values():
-        if len(same) >= 5:
-            for entry in same:
-                (ROOT / "public" / entry["file"].lstrip("/")).unlink(missing_ok=True)
-                entries.remove(entry)
-    print(f"{brand:12} {len(entries):4} pictures ({len(items)} products)", flush=True)
+    owners: dict[bytes, set] = {}
+    for (key, *_), data in results:
+        if data:
+            owners.setdefault(data, set()).add(key)
+    placeholder = {data for data, keys in owners.items() if len(keys) >= 5}
+
+    pictures: dict[str, list] = {}
+    for (key, colour, _, file), data in results:
+        if not data:
+            continue
+        if data in placeholder:
+            (ROOT / "public" / file).unlink(missing_ok=True)
+            continue
+        pictures.setdefault(key, []).append((colour, "/" + file))
+
+    entries = []
+    for key, found in pictures.items():
+        product = products[key]
+        default = next((f for c, f in found if c and "black" in c.lower()), found[0][1])
+        entry = {"brand": brand, "name": product["name"], "file": default, "source": product["page"]}
+        named = [{"name": c, "file": f} for c, f in found if c]
+        if len(named) >= 2:
+            entry["colors"] = named
+        entries.append(entry)
+    colours = sum(len(e.get("colors", [])) for e in entries)
+    print(f"{brand:12} {len(entries):4} products, {colours:4} colour pictures", flush=True)
     return entries
 
 
@@ -347,11 +528,12 @@ def main():
     for brand in brands:
         for old in (OUT_DIR / brand).glob("*.png") if (OUT_DIR / brand).exists() else []:
             old.unlink()
-        index = [e for e in index if e["brand"] != brand] + build(brand, index)
+        index = [e for e in index if e["brand"] != brand] + build(brand)
     index.sort(key=lambda e: (e["brand"], e["name"].lower()))
     INDEX.write_text(json.dumps(index, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    total = sum((ROOT / "public" / e["file"].lstrip("/")).stat().st_size for e in index)
-    print(f"{len(index)} pictures, {total / 1_000_000:.1f} MB")
+    files = {e["file"] for e in index} | {c["file"] for e in index for c in e.get("colors", [])}
+    total = sum((ROOT / "public" / f.lstrip("/")).stat().st_size for f in files)
+    print(f"{len(index)} products, {len(files)} pictures, {total / 1_000_000:.1f} MB")
 
 
 if __name__ == "__main__":
