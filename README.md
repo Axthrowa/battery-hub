@@ -76,6 +76,15 @@ Their SVG device images are original stylized illustrations, not manufacturer
 product photos. The existing brand logos remain separate assets. Other devices
 still appear with their Windows name and thumbnail or a type silhouette.
 
+A card with no artwork asks the brand's own site for that model's product
+picture once and keeps it locally. The supported sites are Razer, Logitech,
+soundcore, SteelSeries, Corsair and Turtle Beach, plus the Shopify stores of
+HyperX, Audeze, Keychron, Pulsar, Lamzu, VXE, Glorious, Attack Shark,
+Endgame Gear and Ajazz. A picture is kept only when every word that tells the
+model apart appears in the product's name, and only when it comes from that
+brand's own host. Brand marks in `public/brands/` are the brands' own site
+icons or Simple Icons (CC0); they identify the brand and remain its trademarks.
+
 To extend the offline catalogue, add an entry in `public/device-catalog.json`
 and its original/licensed SVG in `public/devices/`. `hardwareIds` use hexadecimal
 VID/PID pairs only when the pair identifies one model; `exactNames` are complete

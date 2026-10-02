@@ -28,6 +28,48 @@ fn config_cache() -> &'static Mutex<HashMap<u16, (MouseConfig, Instant)>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Products that answered mouse commands directly — wired mice with no
+/// receiver in between — so they are never sent through the relay.
+fn direct_products() -> &'static Mutex<std::collections::HashSet<u16>> {
+    static DIRECT: OnceLock<Mutex<std::collections::HashSet<u16>>> = OnceLock::new();
+    DIRECT.get_or_init(|| Mutex::new(std::collections::HashSet::new()))
+}
+
+/// Whether commands for this product go through the 2.4 GHz relay.
+fn via_receiver(product_id: u16) -> bool {
+    !cable_mouse(product_id)
+        && !direct_products()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&product_id)
+}
+
+/// Receivers relay mouse commands, so one must never be taken for a wired
+/// mouse and switched to direct addressing after a missed battery poll.
+fn looks_like_receiver(product_id: u16, product: &str) -> bool {
+    let name = product.to_ascii_lowercase();
+    matches!(product_id, 0x5007 | 0x5008)
+        || name.contains("2.4g")
+        || name.contains("receiver")
+        || name.contains("dongle")
+}
+
+/// Settings of a mouse on its own cable with no battery to read: asked
+/// directly, and only kept when it answers with the command echoed, so a
+/// receiver or a keyboard on the same chip yields nothing.
+fn wired_config(dev: &HidDevice, product_id: u16) -> Option<MouseConfig> {
+    let config = ajazz_config::read_config(dev, false, product_id)?;
+    direct_products()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(product_id);
+    config_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(product_id, (config.clone(), Instant::now()));
+    Some(config)
+}
+
 /// The mouse's DPI and report rate, re-read only when the last read is old.
 /// A failed read keeps showing the previous one rather than blanking it.
 fn mouse_config(dev: &HidDevice, product_id: u16) -> Option<MouseConfig> {
@@ -36,7 +78,7 @@ fn mouse_config(dev: &HidDevice, product_id: u16) -> Option<MouseConfig> {
     if !ajazz_config::is_stale(cached.as_ref().map(|(_, at)| *at)) {
         return cached.map(|(config, _)| config);
     }
-    match ajazz_config::read_config(dev, !cable_mouse(product_id), product_id) {
+    match ajazz_config::read_config(dev, via_receiver(product_id), product_id) {
         Some(config) => {
             cache.insert(product_id, (config.clone(), Instant::now()));
             Some(config)
@@ -59,7 +101,7 @@ pub fn apply(product_id: u16, change: &MouseChange) -> Result<MouseConfig, Strin
             .map(|d| d.path().to_owned())
             .ok_or("the mouse is not connected")?;
         let dev = api.open_path(&path).map_err(|e| e.to_string())?;
-        let via_receiver = !cable_mouse(product_id);
+        let via_receiver = via_receiver(product_id);
         // A rate change makes the mouse re-link to its receiver, which takes a
         // few seconds; a second change right after it waits that out.
         let mut current = None;
@@ -287,6 +329,20 @@ pub fn read_all() -> Vec<DeviceReading> {
                             .of_kind(crate::devices::DeviceKind::Mouse),
                         );
                     }
+                } else if !looks_like_receiver(*pid, product)
+                    && !out.iter().any(|d: &DeviceReading| d.product == *product)
+                {
+                    // No battery poll answer: a wired mouse may still answer
+                    // its settings directly, and deserves a card for them.
+                    if let Some(config) = wired_config(&dev, *pid) {
+                        let mut reading =
+                            DeviceReading::without_battery(Brand::identify(*vid, "Ajazz", product), product, "USB")
+                                .ranked(crate::devices::RANK_VENDOR)
+                                .measured_on(*vid, *pid)
+                                .of_kind(crate::devices::DeviceKind::Mouse);
+                        reading.mouse_config = Some(config);
+                        out.push(reading);
+                    }
                 }
             }
         }
@@ -327,6 +383,19 @@ pub fn read_all() -> Vec<DeviceReading> {
             e,
             false,
         )],
+    }
+}
+
+#[cfg(test)]
+mod wired_tests {
+    use super::*;
+
+    #[test]
+    fn receivers_are_never_taken_for_wired_mice() {
+        assert!(looks_like_receiver(0x5007, "AJAZZ 2.4G 8K"));
+        assert!(looks_like_receiver(0x1234, "Gaming Mouse Receiver"));
+        assert!(!looks_like_receiver(0x4026, "AJ159 APEX"));
+        assert!(!looks_like_receiver(0x40aa, "Wired Gaming Mouse"));
     }
 }
 

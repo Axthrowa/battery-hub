@@ -448,6 +448,246 @@ fn soundcore_pictures(html: &str) -> Vec<(String, String)> {
     found
 }
 
+/// Where a brand's own catalog can be searched.
+enum Catalog {
+    /// A Shopify store: its predictive search returns products with their
+    /// featured image.
+    Shopify(&'static str),
+    /// A product sitemap; the best-matching page's `og:image` is the picture.
+    Sitemap {
+        url: &'static str,
+        /// Only pages whose path contains this are products.
+        page_path: &'static str,
+        image_hosts: &'static [&'static str],
+        /// Marks the plain product shots among a page's images (the
+        /// og:image is often a lifestyle banner); `og:image` otherwise.
+        gallery: Option<&'static str>,
+    },
+}
+
+/// Brand (lower case, letters and digits only) → its official catalog.
+const CATALOGS: &[(&str, Catalog)] = &[
+    ("hyperx", Catalog::Shopify("hyperx.com")),
+    ("audeze", Catalog::Shopify("www.audeze.com")),
+    ("keychron", Catalog::Shopify("www.keychron.com")),
+    ("pulsar", Catalog::Shopify("www.pulsar.gg")),
+    ("lamzu", Catalog::Shopify("lamzu.com")),
+    ("vxe", Catalog::Shopify("vxe.com")),
+    ("glorious", Catalog::Shopify("www.gloriousgaming.com")),
+    ("attackshark", Catalog::Shopify("attackshark.com")),
+    ("endgamegear", Catalog::Shopify("endgamegear.com")),
+    ("ajazz", Catalog::Shopify("ajazzbrand.com")),
+    (
+        "steelseries",
+        Catalog::Sitemap {
+            url: "https://steelseries.com/sitemap-products.xml",
+            page_path: "/",
+            image_hosts: &["ctfassets.net", "steelseries.com"],
+            gallery: Some("buy"),
+        },
+    ),
+    (
+        "corsair",
+        Catalog::Sitemap {
+            url: "https://www.corsair.com/us-sitemap-products-1.xml",
+            page_path: "/p/",
+            image_hosts: &["corsair.com"],
+            gallery: None,
+        },
+    ),
+    (
+        "turtlebeach",
+        Catalog::Sitemap {
+            url: "https://www.turtlebeach.com/sitemap.xml",
+            page_path: "/products/",
+            image_hosts: &["shopify.com", "turtlebeach.com"],
+            gallery: None,
+        },
+    ),
+];
+
+fn brand_key(brand: &str) -> String {
+    brand.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase()
+}
+
+/// The words that tell this model apart: the brand's own name says nothing.
+fn distinguishing_tokens(brand: &str, model: &str) -> Vec<String> {
+    let brand_words = model_tokens(brand);
+    let joined = brand_key(brand);
+    model_tokens(model)
+        .into_iter()
+        .filter(|token| !brand_words.contains(token) && *token != joined)
+        .filter(|token| !matches!(token.as_str(), "gaming" | "pro" | "usb" | "receiver" | "dongle" | "edition"))
+        .collect()
+}
+
+fn words(text: &str) -> Vec<String> {
+    text.to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Lower is better; `None` when some model word is missing. Every word
+/// past the model's own counts against a candidate, accessories most.
+fn match_cost(candidate: &str, tokens: &[String]) -> Option<usize> {
+    if tokens.is_empty() {
+        return None;
+    }
+    let found = words(candidate);
+    if !tokens.iter().all(|token| found.contains(token)) {
+        return None;
+    }
+    const ACCESSORY: &[&str] = &[
+        "bundle", "skates", "feet", "grip", "grips", "tape", "cable", "case", "dongle", "receiver", "replacement",
+        "earpads", "cushions", "kit", "keycaps", "pad", "mousepad", "dock", "adapter", "stand", "refurbished",
+        "accessories", "accessory", "parts", "spare", "mic", "boom", "microphone", "charger",
+    ];
+    let accessories = found.iter().filter(|w| ACCESSORY.contains(&w.as_str())).count();
+    Some(found.len().saturating_sub(tokens.len()) + accessories * 20)
+}
+
+/// A smaller rendition where the image host offers one: full-size product
+/// shots run to several megabytes.
+fn sized(url: &str) -> String {
+    if url.contains("cdn.shopify.com/") || url.contains("/cdn/shop/") {
+        let joiner = if url.contains('?') { '&' } else { '?' };
+        return format!("{url}{joiner}width=800");
+    }
+    if url.contains("images.ctfassets.net/") {
+        let base = url.split('?').next().unwrap_or(url);
+        return format!("{base}?w=800&fm=png");
+    }
+    if let Some((head, tail)) = url.split_once("assets.corsair.com/image/upload/") {
+        // Cloudinary: a leading transformation (often a 96 px thumbnail in
+        // og:image) is replaced, not chained.
+        let (first, rest) = tail.split_once('/').unwrap_or((tail, ""));
+        let is_transform = first.contains('_') && !first.starts_with('v');
+        let tail = if is_transform { rest.to_string() } else { tail.to_string() };
+        return format!("{head}assets.corsair.com/image/upload/w_800/{tail}");
+    }
+    url.to_string()
+}
+
+fn shopify_image(client: &reqwest::blocking::Client, host: &str, model: &str, tokens: &[String]) -> Option<String> {
+    let url = reqwest::Url::parse_with_params(
+        &format!("https://{host}/search/suggest.json"),
+        &[("q", model), ("resources[type]", "product"), ("resources[limit]", "10")],
+    )
+    .ok()?;
+    let body: serde_json::Value = client.get(url).send().ok()?.json().ok()?;
+    let products = body.pointer("/resources/results/products")?.as_array()?;
+    let (_, image) = products
+        .iter()
+        .filter_map(|product| {
+            let cost = match_cost(product.get("title")?.as_str()?, tokens)?;
+            let image = product
+                .get("image")
+                .and_then(|v| v.as_str())
+                .or_else(|| product.pointer("/featured_image/url").and_then(|v| v.as_str()))?;
+            let image = if image.starts_with("//") { format!("https:{image}") } else { image.to_string() };
+            host_allowed(&image, &["shopify.com", host.trim_start_matches("www.")]).then_some((cost, image))
+        })
+        .min_by_key(|(cost, _)| *cost)?;
+    download_image(client, &sized(&image))
+}
+
+/// The product pages a sitemap lists, without their query strings.
+fn sitemap_pages(xml: &str, page_path: &str) -> Vec<String> {
+    let mut pages: Vec<String> = xml
+        .split("<loc>")
+        .skip(1)
+        .filter_map(|part| part.split("</loc>").next())
+        .map(|url| url.trim().replace("&amp;", "&"))
+        .map(|url| url.split('?').next().unwrap_or_default().to_string())
+        .filter(|url| reqwest::Url::parse(url).is_ok_and(|u| u.path().contains(page_path)))
+        .collect();
+    pages.sort();
+    pages.dedup();
+    pages
+}
+
+fn og_image(html: &str) -> Option<String> {
+    for marker in ["property=\"og:image\" content=\"", "property=\"og:image:secure_url\" content=\"", "property=\"og:image:url\" content=\""] {
+        if let Some(found) = between(html, marker, '"') {
+            let found = found.replace("&amp;", "&");
+            return Some(if found.starts_with("//") { format!("https:{found}") } else { found });
+        }
+    }
+    None
+}
+
+/// The page's own product shot for this model: an image whose file name is
+/// marked with `marker` and names the model, black and first preferred.
+fn gallery_image(html: &str, marker: &str, image_hosts: &[&str], tokens: &[String]) -> Option<String> {
+    html.split("https://")
+        .skip(1)
+        .filter_map(|part| {
+            let end = part.find(['"', '\\', '?', ' ', '\'', ')', '<']).unwrap_or(part.len());
+            let url = format!("https://{}", &part[..end]);
+            let file = url.rsplit('/').next()?.to_ascii_lowercase();
+            let file = file.split("__").next()?.to_string();
+            let image = file.ends_with(".png") || file.ends_with(".jpg") || file.ends_with(".webp");
+            if !image || !file.contains(marker) || !host_allowed(&url, image_hosts) {
+                return None;
+            }
+            match_cost(&file, tokens)?;
+            // Words a product shot's name always carries do not count; an
+            // edition's name ("wow", "diablo") does.
+            const NEUTRAL: &[&str] = &["pdp", "img", "imgbuy", "buy", "buyimg", "png", "jpg", "webp", "black", "white", "primary", "on"];
+            let extra = words(&file)
+                .iter()
+                .filter(|w| !tokens.contains(w) && !NEUTRAL.contains(&w.as_str()) && !w.chars().all(|c| c.is_ascii_digit()))
+                .count();
+            Some(((extra, !file.contains("black"), file), url))
+        })
+        .min_by(|(a, _), (b, _)| a.cmp(b))
+        .map(|(_, url)| url)
+}
+
+fn sitemap_image(
+    client: &reqwest::blocking::Client,
+    sitemap: &str,
+    page_path: &str,
+    image_hosts: &[&str],
+    gallery: Option<&str>,
+    tokens: &[String],
+) -> Option<String> {
+    let xml = get_text(client, sitemap, None)?;
+    let page = sitemap_pages(&xml, page_path)
+        .into_iter()
+        .filter_map(|page| {
+            let path = reqwest::Url::parse(&page).ok()?.path().to_string();
+            Some((match_cost(&path, tokens)?, page))
+        })
+        .min_by_key(|(cost, page)| (*cost, page.len()))?
+        .1;
+    let html = get_text(client, &page, None)?;
+    let image = gallery
+        .and_then(|marker| gallery_image(&html, marker, image_hosts, tokens))
+        .or_else(|| og_image(&html))?;
+    if image.contains("logo") || !host_allowed(&image, image_hosts) {
+        return None;
+    }
+    download_image(client, &sized(&image))
+}
+
+fn catalog_image(client: &reqwest::blocking::Client, brand: &str, model: &str) -> Option<String> {
+    let key = brand_key(brand);
+    let (_, catalog) = CATALOGS.iter().find(|(name, _)| *name == key)?;
+    let tokens = distinguishing_tokens(brand, model);
+    if tokens.is_empty() {
+        return None;
+    }
+    match catalog {
+        Catalog::Shopify(host) => shopify_image(client, host, model, &tokens),
+        Catalog::Sitemap { url, page_path, image_hosts, gallery } => {
+            sitemap_image(client, url, page_path, image_hosts, *gallery, &tokens)
+        }
+    }
+}
+
 fn between<'a>(text: &'a str, start: &str, end: char) -> Option<&'a str> {
     let rest = text.get(text.find(start)? + start.len()..)?;
     let stop = rest.find(end)?;
@@ -461,7 +701,7 @@ pub fn lookup(brand: &str, model: &str) -> Option<String> {
         "razer" => razer_image(&client, model),
         "logitech" | "logitech g" => logitech_image(&client, model),
         "soundcore" | "anker" => soundcore_image(&client, model),
-        _ => None,
+        _ => catalog_image(&client, brand, model),
     }
 }
 
@@ -531,5 +771,83 @@ mod tests {
         let pictures = soundcore_pictures(page);
         assert_eq!(pictures.len(), 1);
         assert!(covers_model(&pictures[0].0, &model_tokens("Select 4 Go")));
+    }
+
+    #[test]
+    fn catalog_matching_wants_whole_model_words() {
+        let tokens = distinguishing_tokens("SteelSeries", "SteelSeries Arctis Nova 7");
+        assert_eq!(tokens, ["arctis", "nova", "7"]);
+        let plain = match_cost("/gaming-headsets/arctis-nova-7", &tokens).unwrap();
+        let gen2 = match_cost("/gaming-headsets/arctis-nova-7-gen-2", &tokens).unwrap();
+        assert!(plain < gen2);
+        assert_eq!(match_cost("/gaming-headsets/arctis-nova-7p", &tokens), None, "7p is another model");
+
+        let shark = distinguishing_tokens("Attack Shark", "Attack Shark X11");
+        assert_eq!(shark, ["x11"]);
+        assert_eq!(match_cost("ATTACK SHARK X11SE Wireless Gaming Mouse", &shark), None);
+        let mouse = match_cost("ATTACK SHARK X11 Wireless Gaming Mouse", &shark).unwrap();
+        let skates = match_cost("ATTACK SHARK X11 Mouse Skates", &shark).unwrap();
+        assert!(mouse < skates, "accessories lose to the product");
+
+        assert!(distinguishing_tokens("Corsair", "Corsair Wireless Headset").is_empty(), "nothing to search for");
+        assert!(match_cost("anything", &[]).is_none());
+    }
+
+    #[test]
+    fn sitemaps_and_renditions() {
+        let xml = "<urlset><url><loc>https://steelseries.com/gaming-headsets/arctis-nova-7?color=black&amp;x=1</loc></url>\
+                   <url><loc>https://steelseries.com/gaming-headsets/arctis-nova-7?color=white</loc></url>\
+                   <url><loc>https://www.corsair.com/us/en/c/headsets</loc></url></urlset>";
+        assert_eq!(sitemap_pages(xml, "/"), [
+            "https://steelseries.com/gaming-headsets/arctis-nova-7",
+            "https://www.corsair.com/us/en/c/headsets"
+        ]);
+        assert!(sitemap_pages(xml, "/p/").is_empty());
+        assert_eq!(
+            og_image(r#"<meta property="og:image" content="https://a.ctfassets.net/x.png?w=1&amp;h=2"/>"#).as_deref(),
+            Some("https://a.ctfassets.net/x.png?w=1&h=2")
+        );
+        assert_eq!(sized("https://cdn.shopify.com/s/files/a.png?v=1"), "https://cdn.shopify.com/s/files/a.png?v=1&width=800");
+        assert_eq!(sized("https://images.ctfassets.net/a/b.png?w=1200&fm=jpg"), "https://images.ctfassets.net/a/b.png?w=800&fm=png");
+        assert_eq!(
+            sized("https://assets.corsair.com/image/upload/v1/products/a.png"),
+            "https://assets.corsair.com/image/upload/w_800/v1/products/a.png"
+        );
+        assert_eq!(
+            sized("https://assets.corsair.com/image/upload/c_scale%2Cq_auto%2Cw_96/products/a.png"),
+            "https://assets.corsair.com/image/upload/w_800/products/a.png"
+        );
+        assert_eq!(brand_key("Endgame Gear"), "endgamegear");
+
+        let page = r#"<img src="https://images.ctfassets.net/a/1/arctis_nova_7p_black_pdp_img_buy_01.png__1920x1080.png?w=1">
+            <img src="https://images.ctfassets.net/a/2/arctis_nova_7_white_pdp_img_buy_01.png__1920x1080.png">
+            <img src="https://images.ctfassets.net/a/3/arctis_nova_7_black_pdp_img_buy_02.png__1920x1080.png">
+            <img src="https://images.ctfassets.net/a/5/arctis_nova_7_wow_img_buy_01.png__1920x1080.png">
+            <img src="https://images.ctfassets.net/a/4/arctis_nova_7_lifestyle.png">"#;
+        let tokens = distinguishing_tokens("SteelSeries", "Arctis Nova 7");
+        assert_eq!(
+            gallery_image(page, "buy", &["ctfassets.net"], &tokens).as_deref(),
+            Some("https://images.ctfassets.net/a/3/arctis_nova_7_black_pdp_img_buy_02.png__1920x1080.png")
+        );
+    }
+
+    /// Fetches real pictures from the brands' sites.
+    #[test]
+    #[ignore]
+    fn catalogs_live() {
+        for (brand, model) in [
+            ("Ajazz", "Ajazz AJ159 Apex"),
+            ("HyperX", "HyperX Cloud Alpha Wireless"),
+            ("Audeze", "Audeze Maxwell"),
+            ("SteelSeries", "SteelSeries Arctis Nova 7"),
+            ("Corsair", "Corsair Virtuoso"),
+            ("Glorious", "Model O 2 Wireless"),
+            ("Pulsar", "X2 CrazyLight"),
+            ("Turtle Beach", "Stealth Pro"),
+            ("Corsair", "Corsair Wireless Headset"),
+        ] {
+            let found = lookup(brand, model);
+            println!("{brand:12} {model:32} {}", found.as_deref().map_or("-".into(), |u| format!("{} bytes", u.len())));
+        }
     }
 }

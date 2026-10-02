@@ -93,6 +93,8 @@ interface DeviceCardProps {
   /** Opens the DPI / report rate dialog; absent when the mouse offers none. */
   onOpenMouse?: () => void;
   mouseSettingsLabel?: string;
+  /** Shown instead of a level for a wired device that has no battery. */
+  noBatteryLabel?: string;
 }
 
 export function DeviceCard({
@@ -128,6 +130,7 @@ export function DeviceCard({
   onOpenStats,
   onOpenMouse,
   mouseSettingsLabel,
+  noBatteryLabel,
 }: DeviceCardProps) {
   const frame = useRef<HTMLElement>(null);
   const online = device.ok;
@@ -284,7 +287,17 @@ export function DeviceCard({
           </span>
         ) : online && percent !== null && percent <= 20 ? (
           <span className="device-state-pill is-low">{lowBatteryLabel}</span>
-        ) : <span className="device-state-pill is-neutral">{online && percent !== null ? healthyLabel : device.present ? detectedLabel : offlineLabel}</span>}
+        ) : (
+          <span className="device-state-pill is-neutral">
+            {online && percent !== null
+              ? healthyLabel
+              : online && device.mouseConfig
+                ? noBatteryLabel ?? detectedLabel
+                : device.present
+                  ? detectedLabel
+                  : offlineLabel}
+          </span>
+        )}
       </div>
 
       <div className="device-meta">
