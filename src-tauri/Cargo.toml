@@ -1,6 +1,6 @@
 [package]
 name = "battery-hub"
-version = "0.3.23"
+version = "0.3.24"
 description = "Battery Hub — multi-brand wireless battery monitor (Razer, Logitech, Ajazz, Soundcore)"
 authors = ["AxthrowA"]
 publish = false
@@ -35,11 +35,14 @@ windows = { version = "0.61", features = [
   "Networking_Sockets",
   "Devices_Enumeration",
   "Win32_Devices_DeviceAndDriverInstallation",
+  "Win32_Devices_HumanInterfaceDevice",
+  "Win32_Storage_FileSystem",
   "Foundation",
   "Foundation_Collections",
   "Storage_Streams",
   "UI_Notifications",
   "Win32_Foundation",
+  "Win32_Security",
   "Win32_System_WinRT",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",

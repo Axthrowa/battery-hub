@@ -599,6 +599,7 @@ export default function App() {
                     : undefined
                 }
                 mouseSettingsLabel={t("mouseSettings")}
+                noBatteryLabel={t("noBattery")}
                 onOpenStats={() => {
                   setStatsId(artwork);
                   setStatsHold(device);

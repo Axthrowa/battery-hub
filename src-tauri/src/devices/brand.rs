@@ -68,6 +68,7 @@ impl Brand {
             "endgamegear" => "Endgame Gear".into(),
             "finalmouse" => "Finalmouse".into(),
             "roccat" => "Roccat".into(),
+            "mchose" => "MCHOSE".into(),
             "turtlebeach" => "Turtle Beach".into(),
             "sennheiser" => "Sennheiser".into(),
             "beats" => "Beats".into(),

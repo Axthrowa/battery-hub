@@ -6,16 +6,20 @@ mod ajazz_config;
 mod aula;
 pub mod ble_gatt;
 mod brand;
+mod corsair;
 mod catalog;
 pub mod diagnostics;
 pub mod discover;
 pub mod hid;
 mod hid_battery;
+mod headsets;
 mod hid_descriptor;
+mod hyperx;
 mod kind;
 pub mod learned;
 mod logitech;
 mod logitech_config;
+mod logitech_headset;
 mod mouse;
 mod razer;
 mod razer_config;
@@ -23,6 +27,7 @@ pub mod report;
 pub mod soundcore;
 #[cfg(windows)]
 mod soundcore_rfcomm;
+mod known;
 mod steelseries;
 mod windows_battery;
 mod wireless_inventory;
@@ -167,6 +172,17 @@ impl DeviceReading {
             product_id: 0,
             kind: DeviceKind::Device,
             updated_at_ms: now_ms(),
+        }
+    }
+
+    /// A connected device with no battery to report — a wired mouse — shown
+    /// for its settings rather than a level.
+    pub fn without_battery(brand: Brand, product: impl Into<String>, transport: impl Into<String>) -> Self {
+        Self {
+            percent: None,
+            charging: false,
+            full: false,
+            ..Self::ok(brand, product, transport, 0, false)
         }
     }
 
@@ -725,7 +741,8 @@ pub fn read_all_with_partial<F: FnMut(DeviceSnapshot)>(
 ) -> DeviceSnapshot {
     let poll_started = Instant::now();
     let timings: Timings = Arc::new(Mutex::new(Vec::new()));
-    const READER_COUNT: usize = 12;
+    const READER_COUNT: usize = 16;
+    const BLUETOOTH_INVENTORY: usize = READER_COUNT - 1;
     let (tx, rx) = std::sync::mpsc::channel::<(usize, Vec<DeviceReading>)>();
     let mut handles = Vec::with_capacity(READER_COUNT);
 
@@ -748,19 +765,23 @@ pub fn read_all_with_partial<F: FnMut(DeviceSnapshot)>(
     spawn_reader!(1, "logitech", logitech::read_all());
     spawn_reader!(2, "ajazz", ajazz::read_all());
     spawn_reader!(3, "steelseries", steelseries::read_all());
-    spawn_reader!(4, "soundcore", soundcore::read());
-    spawn_reader!(5, "windows", windows_battery::read_all());
-    spawn_reader!(6, "ble", ble_gatt::read_all_devices());
-    spawn_reader!(7, "hid", hid_battery::read_all());
-    spawn_reader!(8, "aula", aula::read_all());
-    spawn_reader!(9, "learned", learned::read_all());
+    spawn_reader!(4, "corsair", corsair::read_all());
+    spawn_reader!(5, "hyperx", hyperx::read_all());
+    spawn_reader!(6, "logitech_headset", logitech_headset::read_all());
+    spawn_reader!(7, "headsets", headsets::read_all());
+    spawn_reader!(8, "soundcore", soundcore::read());
+    spawn_reader!(9, "windows", windows_battery::read_all());
+    spawn_reader!(10, "ble", ble_gatt::read_all_devices());
+    spawn_reader!(11, "hid", hid_battery::read_all());
+    spawn_reader!(12, "aula", aula::read_all());
+    spawn_reader!(13, "learned", learned::read_all());
     spawn_reader!(
-        10,
+        14,
         "usb_inventory",
         wireless_inventory::read_usb_receivers()
     );
     spawn_reader!(
-        11,
+        BLUETOOTH_INVENTORY,
         "bluetooth_inventory",
         wireless_inventory::read_bluetooth()
     );
@@ -772,7 +793,7 @@ pub fn read_all_with_partial<F: FnMut(DeviceSnapshot)>(
         // Bluetooth inventory is a cached presence list, not a new battery
         // measurement. Do not let that old cache alone complete a manual
         // refresh before any live reader has answered.
-        let useful = !readings.is_empty() && index != 11;
+        let useful = !readings.is_empty() && index != BLUETOOTH_INVENTORY;
         batches[index] = Some(readings);
         if emit_partials && useful {
             let snapshot = snapshot_from_readings(merge_batches(&batches));
@@ -984,6 +1005,27 @@ pub fn any_radio_present() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the vendor readers report on this machine, read-only.
+    /// `cargo test readers_live -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn readers_live() {
+        for reading in logitech::read_all().into_iter().chain(ajazz::read_all()) {
+            println!(
+                "{:<26} ok={} percent={:?} transport={} config={}",
+                reading.product,
+                reading.ok,
+                reading.percent,
+                reading.transport,
+                reading
+                    .mouse_config
+                    .as_ref()
+                    .map(|c| format!("{:?} DPI {:?} Hz", c.dpi, c.polling_hz))
+                    .unwrap_or_else(|| "-".into())
+            );
+        }
+    }
 
     fn taught_reading(percent: u8, verified: bool) -> DeviceReading {
         DeviceReading::taught(Brand::new("aula"), "Aula F75", "2.4 GHz", percent, verified)
