@@ -76,8 +76,17 @@ Their device images are original stylized illustrations (PNG), not manufacturer
 product photos. The existing brand logos remain separate assets. Other devices
 still appear with their Windows name and thumbnail or a type silhouette.
 
-A card with no artwork asks the brand's own site for that model's product
-picture once and keeps it locally. The supported sites are Razer, Logitech,
+A card with no artwork first looks in the product database bundled with the
+app: `public/product-images.json` and `public/products/<brand>/*.png`, about
+880 wireless mice, keyboards, headsets, earbuds, speakers and controllers
+from 17 brands, each picture taken from the brand's own site and converted to
+PNG (at most 256 px). `python scripts/build-product-db.py [brand ...]`
+rebuilds it. A device name matches a product when every word that tells the
+model apart is in the product's name, in order where they sit together; a
+generic name ("Wireless Headset") matches nothing.
+
+When the bundled database has no match, the card asks the brand's own site
+for that model's product picture once and keeps it locally. The supported sites are Razer, Logitech,
 soundcore, SteelSeries, Corsair and Turtle Beach, plus the Shopify stores of
 HyperX, Audeze, Keychron, Pulsar, Lamzu, VXE, Glorious, Attack Shark,
 Endgame Gear and Ajazz. A picture is kept only when every word that tells the
@@ -85,9 +94,8 @@ model apart appears in the product's name, and only when it comes from that
 brand's own host. Every fetched picture, whether it arrives as JPEG, PNG or
 WebP, is converted to PNG and kept in a local database at
 `%LOCALAPPDATA%\Battery Hub\images` (`products/`, `logos/`, `index.json`); a
-search that found nothing is retried after a week. Product photos are not
-shipped with the app: each copy is fetched from the brand's site on the
-user's own machine.
+search that found nothing is retried after a week. Product photos remain the
+property of their brands.
 
 Brand marks in `public/brands/` and the catalogue illustrations in
 `public/devices/` are PNG. The marks are the brands' own site icons or Simple
