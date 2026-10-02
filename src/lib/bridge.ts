@@ -40,6 +40,8 @@ export interface DeviceReading {
   image: string | null;
   ok: boolean;
   percent: number | null;
+  /** Range a coarse step covers (a speaker that counts 0–5); `percent` is its middle. */
+  percentRange?: [number, number] | null;
   charging: boolean;
   transport: string;
   product: string;
@@ -268,4 +270,11 @@ export async function onEvent<T>(
 ): Promise<UnlistenFn> {
   if (!isTauri) return () => {};
   return listen<T>(name, (event) => handler(event.payload));
+}
+
+/** The level as text, without the % sign: "80–100" for a stepped reading. */
+export function levelNumber(device: Pick<DeviceReading, "percent" | "percentRange">): string | null {
+  const range = device.percentRange;
+  if (range && range[0] !== range[1]) return `${range[0]}–${range[1]}`;
+  return device.percent === null ? null : String(device.percent);
 }

@@ -82,6 +82,9 @@ pub struct DeviceReading {
     pub receiver_only: bool,
     pub ok: bool,
     pub percent: Option<u8>,
+    /// For a device that only reports coarse steps (a Soundcore speaker
+    /// counts 0–5), the range its step covers; `percent` is then the middle.
+    pub percent_range: Option<[u8; 2]>,
     pub charging: bool,
     pub transport: String,
     pub product: String,
@@ -152,6 +155,7 @@ impl DeviceReading {
             receiver_only: false,
             ok: true,
             percent: Some(percent.min(100)),
+            percent_range: None,
             charging,
             full: charging && percent >= 100,
             full_charged_at_ms: None,
@@ -183,6 +187,31 @@ impl DeviceReading {
             charging: false,
             full: false,
             ..Self::ok(brand, product, transport, 0, false)
+        }
+    }
+
+    /// A level read as `level` of `steps` (Soundcore counts 0–5): the range
+    /// that step covers, and its middle as the percentage, so a speaker that
+    /// still says 5 of 5 after hours of play is not shown as full.
+    pub fn in_steps(mut self, level: u8, steps: u8) -> Self {
+        let steps = steps.max(1);
+        let level = level.min(steps);
+        let width = 100 / u16::from(steps);
+        let high = if level == steps { 100 } else { (u16::from(level) * width) as u8 };
+        let low = (u16::from(level.saturating_sub(1)) * width) as u8;
+        let (low, high) = if level == 0 { (0, 0) } else { (low, high) };
+        self.percent = Some(((u16::from(low) + u16::from(high)) / 2) as u8);
+        self.percent_range = Some([low, high]);
+        self.full = false;
+        self
+    }
+
+    /// The level as shown: `%80–100` for a stepped reading, `%64` otherwise.
+    pub fn level_text(&self) -> Option<String> {
+        match (self.percent_range, self.percent) {
+            (Some([low, high]), _) if low != high => Some(format!("%{low}–{high}")),
+            (_, Some(percent)) => Some(format!("%{percent}")),
+            _ => None,
         }
     }
 
@@ -282,6 +311,7 @@ impl DeviceReading {
             receiver_only: false,
             ok: false,
             percent: None,
+            percent_range: None,
             charging: false,
             full: false,
             full_charged_at_ms: None,
@@ -328,8 +358,8 @@ impl DeviceReading {
         } else {
             p.to_string()
         };
-        match (self.ok, self.percent) {
-            (true, Some(p)) => format!("{label}: %{p}"),
+        match (self.ok, self.level_text()) {
+            (true, Some(level)) => format!("{label}: {level}"),
             _ if self.present => format!("{label}: —"),
             _ => format!("{label}: offline"),
         }
@@ -1025,6 +1055,22 @@ mod tests {
                     .unwrap_or_else(|| "-".into())
             );
         }
+    }
+
+    #[test]
+    fn stepped_levels_show_the_range_they_cover() {
+        let read = |level| DeviceReading::ok(Brand::soundcore(), "Select 4 Go", "Bluetooth", 100, true).in_steps(level, 5);
+        let full = read(5);
+        assert_eq!(full.percent_range, Some([80, 100]));
+        assert_eq!(full.percent, Some(90));
+        assert!(!full.full, "5 of 5 on the cable is not proof of full");
+        assert_eq!(full.level_text().as_deref(), Some("%80–100"));
+        assert_eq!(read(1).percent_range, Some([0, 20]));
+        assert_eq!(read(1).percent, Some(10), "low enough to warn");
+        assert_eq!(read(0).percent, Some(0));
+        assert_eq!(read(0).level_text().as_deref(), Some("%0"));
+        let ten = DeviceReading::ok(Brand::soundcore(), "Liberty", "Bluetooth", 0, false).in_steps(7, 10);
+        assert_eq!(ten.percent_range, Some([60, 70]));
     }
 
     fn taught_reading(percent: u8, verified: bool) -> DeviceReading {
