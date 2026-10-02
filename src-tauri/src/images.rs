@@ -506,12 +506,12 @@ const CATALOGS: &[(&str, Catalog)] = &[
     ),
 ];
 
-fn brand_key(brand: &str) -> String {
+pub(crate) fn brand_key(brand: &str) -> String {
     brand.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase()
 }
 
 /// The words that tell this model apart: the brand's own name says nothing.
-fn distinguishing_tokens(brand: &str, model: &str) -> Vec<String> {
+pub(crate) fn distinguishing_tokens(brand: &str, model: &str) -> Vec<String> {
     let brand_words = model_tokens(brand);
     let joined = brand_key(brand);
     model_tokens(model)
@@ -531,7 +531,7 @@ fn words(text: &str) -> Vec<String> {
 
 /// Lower is better; `None` when some model word is missing. Every word
 /// past the model's own counts against a candidate, accessories most.
-fn match_cost(candidate: &str, tokens: &[String]) -> Option<usize> {
+pub(crate) fn match_cost(candidate: &str, tokens: &[String]) -> Option<usize> {
     if tokens.is_empty() {
         return None;
     }
