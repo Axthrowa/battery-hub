@@ -185,6 +185,73 @@ fn get_or_fetch(
     Some(png_uri(&png))
 }
 
+/// One picture of the product database bundled with the app.
+#[derive(Debug, Deserialize)]
+struct Bundled {
+    brand: String,
+    name: String,
+    file: String,
+}
+
+fn bundled_index() -> &'static [Bundled] {
+    static INDEX: std::sync::OnceLock<Vec<Bundled>> = std::sync::OnceLock::new();
+    INDEX.get_or_init(|| serde_json::from_str(include_str!("../../public/product-images.json")).unwrap_or_default())
+}
+
+/// The catalogue key a card's brand is filed under in the bundled database.
+fn bundled_brand(brand: &str) -> String {
+    match crate::images::brand_key(brand).as_str() {
+        "anker" => "soundcore".into(),
+        "logitechg" => "logitech".into(),
+        other => other.to_string(),
+    }
+}
+
+fn name_words(text: &str) -> Vec<String> {
+    text.to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Words that say nothing about which model it is.
+const NEUTRAL_WORDS: &[&str] = &[
+    "wireless", "gaming", "the", "for", "with", "and", "new", "mouse", "mice", "headset", "keyboard", "device",
+    "earbuds", "headphones", "controller", "speaker", "black", "white", "usb", "bluetooth", "rgb",
+];
+
+/// The bundled picture (its path among the app's assets) for this model:
+/// every word that tells the model apart must be in the product's name, in
+/// the same order where they sit together, with the fewest words besides.
+pub fn bundled_path(brand: &str, model: &str) -> Option<String> {
+    let brand_key = bundled_brand(brand);
+    let brand_words = name_words(brand);
+    let neutral = |w: &String| NEUTRAL_WORDS.contains(&w.as_str()) || brand_words.contains(w) || *w == brand_key;
+    let tokens: Vec<String> = name_words(model).into_iter().filter(|w| !neutral(w)).collect();
+    // "2" or "x" alone would match anything.
+    if !tokens.iter().any(|t| t.len() >= 2 && t.chars().any(|c| c.is_ascii_alphabetic())) {
+        return None;
+    }
+    bundled_index()
+        .iter()
+        .filter(|entry| entry.brand == brand_key)
+        .filter_map(|entry| {
+            let words = name_words(&entry.name);
+            if !tokens.iter().all(|t| words.contains(t)) {
+                return None;
+            }
+            let apart = tokens
+                .windows(2)
+                .filter(|pair| !words.windows(2).any(|w| w[0] == pair[0] && w[1] == pair[1]))
+                .count();
+            let extra = words.iter().filter(|w| !tokens.contains(w) && !neutral(w)).count();
+            Some(((apart, extra, entry.name.len()), entry))
+        })
+        .min_by_key(|(cost, _)| *cost)
+        .map(|(_, entry)| entry.file.clone())
+}
+
 /// A product picture for this brand and model, as a PNG data URI.
 pub fn product(brand: &str, model: &str) -> Option<String> {
     crate::images::searchable_query(brand, model)?;
@@ -212,6 +279,40 @@ mod tests {
         let root = std::env::temp_dir().join(format!("battery-hub-image-db-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         root
+    }
+
+    #[test]
+    fn bundled_database_is_consistent_and_matches_by_model_words() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../public");
+        assert!(!bundled_index().is_empty());
+        for entry in bundled_index() {
+            assert!(entry.file.starts_with("/products/") && entry.file.ends_with(".png"), "{}", entry.file);
+            let bytes = std::fs::read(root.join(entry.file.trim_start_matches('/'))).unwrap();
+            assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']), "{} is not a PNG", entry.file);
+        }
+        assert!(bundled_path("HyperX", "HyperX Cloud Alpha Wireless").is_some_and(|p| p.contains("cloud-alpha")));
+        assert_eq!(bundled_path("Corsair", "Corsair Wireless Headset"), None, "a generic name finds nothing");
+        assert_eq!(bundled_path("Razer", "Razer Wireless Device"), None);
+    }
+
+    /// Every model name the readers produce, against the bundled database.
+    #[test]
+    #[ignore]
+    fn bundled_matches_report() {
+        for (brand, model) in [
+            ("Razer", "Razer BlackShark V2 HyperSpeed"), ("Razer", "Razer Viper V3 Pro"), ("Razer", "Razer DeathAdder V3 HyperSpeed"),
+            ("Logitech", "PRO X2 SUPERSTRIKE"), ("Logitech", "Logitech G PRO X 2"), ("Logitech", "Logitech G733"), ("Logitech", "Logitech G535"),
+            ("Logitech", "Logitech ASTRO A50"), ("Logitech", "Logitech G522 LIGHTSPEED"), ("Logitech", "G502 X PLUS"), ("Logitech", "G305"),
+            ("Ajazz", "Ajazz AJ159 Apex"), ("Soundcore", "Select 4 Go"), ("soundcore", "soundcore Liberty 4 NC"),
+            ("SteelSeries", "SteelSeries Arctis Nova 7"), ("SteelSeries", "SteelSeries Arctis Nova Pro Wireless"), ("SteelSeries", "SteelSeries Arctis 7+"),
+            ("SteelSeries", "SteelSeries Arctis GameBuds"), ("SteelSeries", "Aerox 5 Wireless"),
+            ("Corsair", "Corsair Virtuoso"), ("Corsair", "M75 Wireless"), ("HyperX", "HyperX Cloud Alpha Wireless"), ("HyperX", "HyperX Cloud II Wireless"),
+            ("HyperX", "HyperX Cloud Flight Wireless"), ("Audeze", "Audeze Maxwell"), ("Audeze", "Audeze Maxwell 2"), ("MCHOSE", "MCHOSE X9"),
+            ("Pulsar", "X2H Mini"), ("Attack Shark", "X11"), ("Lamzu", "Maya X"), ("Glorious", "Model O 2 Wireless"), ("Keychron", "K2 HE"),
+            ("Turtle Beach", "Stealth Pro"), ("Corsair", "Corsair Wireless Headset"),
+        ] {
+            println!("{brand:12} {model:40} {}", bundled_path(brand, model).unwrap_or_else(|| "-".into()));
+        }
     }
 
     #[test]

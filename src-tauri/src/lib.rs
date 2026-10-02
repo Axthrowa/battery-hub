@@ -1965,7 +1965,20 @@ fn apply_localization(
 }
 
 #[tauri::command]
-async fn lookup_device_image(brand: String, model: String) -> Result<Option<String>, String> {
+async fn lookup_device_image(app: AppHandle, brand: String, model: String) -> Result<Option<String>, String> {
+    // The product database bundled with the app answers first, offline.
+    if let Some(path) = image_db::bundled_path(&brand, &model) {
+        // A missing asset resolves to index.html; only real PNG bytes count.
+        if let Some(asset) = app
+            .asset_resolver()
+            .get(path)
+            .filter(|asset| asset.bytes.starts_with(&[0x89, b'P', b'N', b'G']))
+        {
+            use base64::Engine as _;
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&asset.bytes);
+            return Ok(Some(format!("data:image/png;base64,{encoded}")));
+        }
+    }
     tauri::async_runtime::spawn_blocking(move || image_db::product(&brand, &model))
         .await
         .map_err(|err| err.to_string())
