@@ -44,7 +44,7 @@ export function previewDevices(): DeviceSnapshot {
       product: "PRO X SUPERLIGHT 2",
       kind: "mouse",
       percent: 78,
-      catalogImage: "/devices/logitech-pro-x2-superstrike.svg",
+      catalogImage: "/devices/logitech-pro-x2-superstrike.png",
       mouseConfig: {
         target: "logitech:c54d:1",
         dpi: 1600,
@@ -102,7 +102,7 @@ export function previewDevices(): DeviceSnapshot {
       batteryRuntimeMs: 46 * 60 * 60 * 1000,
       previousBatteryRuntimeMs: null,
       previousConsumedPercent: null,
-      catalogImage: "/devices/aula-f75.svg",
+      catalogImage: "/devices/aula-f75.png",
     },
     {
       ...base,
@@ -119,7 +119,7 @@ export function previewDevices(): DeviceSnapshot {
       fullChargedAtMs: now - 25 * 60 * 1000,
       batteryRuntimeMs: 0,
       consumedPercent: 0,
-      catalogImage: "/devices/razer-blackshark-v2-hyperspeed.svg",
+      catalogImage: "/devices/razer-blackshark-v2-hyperspeed.png",
     },
   ];
   return {

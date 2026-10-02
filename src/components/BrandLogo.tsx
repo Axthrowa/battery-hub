@@ -40,10 +40,10 @@ const KNOWN = brandLogos as Record<string, { color: string; src: string }>;
 /** A bundled file that is the real mark, not the shared placeholder. */
 export function brandHasMark(brand: string) {
   const entry = KNOWN[brand.toLowerCase()];
-  return !!entry && !entry.src.endsWith("generic.svg");
+  return !!entry && !entry.src.endsWith("generic.png");
 }
 
-const FALLBACK = { color: "#8b9bb4", src: "/brands/generic.svg" };
+const FALLBACK = { color: "#8b9bb4", src: "/brands/generic.png" };
 
 function resolve(brand: string) {
   return KNOWN[brand.toLowerCase()] ?? FALLBACK;
