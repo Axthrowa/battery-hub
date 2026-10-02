@@ -1,7 +1,7 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import { useRef } from "react";
 import type { CSSProperties } from "react";
-import type { DeviceReading } from "../lib/bridge";
+import { levelNumber, type DeviceReading } from "../lib/bridge";
 import { keepsCardBackground } from "../lib/images";
 import { BrandLogo, brandAccent } from "./BrandLogo";
 import { levelColor } from "./BatteryRing";
@@ -267,8 +267,11 @@ export function DeviceCard({
               label={batteryLevelLabel}
               color={color}
             />
-            <span className="device-number" style={{ color: online ? color : undefined }}>
-              {online && percent !== null ? percent : "—"}
+            <span
+              className={`device-number${device.percentRange && device.percentRange[0] !== device.percentRange[1] ? " is-range" : ""}`}
+              style={{ color: online ? color : undefined }}
+            >
+              {online && percent !== null ? levelNumber(device) : "—"}
               {online && percent !== null ? <small>%</small> : null}
             </span>
           </div>

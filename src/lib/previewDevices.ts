@@ -121,6 +121,20 @@ export function previewDevices(): DeviceSnapshot {
       consumedPercent: 0,
       catalogImage: "/devices/razer-blackshark-v2-hyperspeed.png",
     },
+    {
+      ...base,
+      deviceId: "preview-speaker",
+      brand: "soundcore",
+      brandLabel: "Soundcore",
+      manufacturer: "Soundcore",
+      model: "Select 4 Go",
+      product: "soundcore Select 4 Go",
+      kind: "speaker",
+      percent: 90,
+      percentRange: [80, 100],
+      transport: "Bluetooth",
+      catalogImage: "/devices/soundcore-select-4-go.png",
+    },
   ];
   return {
     devices,

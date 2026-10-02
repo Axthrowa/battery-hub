@@ -1041,14 +1041,15 @@ fn notify_low_battery(app: &AppHandle, shared: &Shared, snapshot: &DeviceSnapsho
         let Some(percent) = percent else {
             continue;
         };
+        let level = device.level_text().unwrap_or_else(|| format!("%{percent}"));
         let product = device.display_name();
         let (title, body) = if tr {
             (
                 "Düşük pil",
-                format!("{product} pil seviyesi %{percent} seviyesinde"),
+                format!("{product} pil seviyesi {level} seviyesinde"),
             )
         } else {
-            ("Low battery", format!("{product} battery is at {percent}%"))
+            ("Low battery", format!("{product} battery is at {}%", level.trim_start_matches('%')))
         };
         let toast = with_sound(
             shared,

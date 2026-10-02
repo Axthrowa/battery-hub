@@ -195,6 +195,7 @@ fn read_device(device_id: &str, name: &str) -> Option<DeviceReading> {
     };
     Some(
         DeviceReading::ok(Brand::soundcore(), name, "Bluetooth", to_percent(level, max), charging)
+            .in_steps(level, max)
             .ranked(super::RANK_VENDOR)
             .of_kind(DeviceKind::from_name(name)),
     )
@@ -326,8 +327,8 @@ mod tests {
                 continue;
             }
             let endpoint = find_endpoint(&info.Id().unwrap()).unwrap().expect("vendor service");
-            let replies = exchange(&endpoint, &[frame(1, 1), frame(1, 5)]).unwrap();
-            for (label, bytes) in ["state 01:01", "info 01:05"].iter().zip(&replies) {
+            let replies = exchange(&endpoint, &[frame(1, 1), frame(1, 5), frame(1, 3), frame(1, 4)]).unwrap();
+            for (label, bytes) in ["state 01:01", "info 01:05", "battery 01:03", "charging 01:04"].iter().zip(&replies) {
                 let hex: Vec<String> = bytes.iter().map(|b| format!("{b:02X}")).collect();
                 println!("{name} {label} ({} bytes): {}", bytes.len(), hex.join(" "));
             }

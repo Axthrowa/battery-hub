@@ -13,7 +13,7 @@ import {
   quitApp,
   showDashboard,
 } from "../lib/bridge";
-import type { DeviceReading, DeviceSnapshot } from "../lib/bridge";
+import { levelNumber, type DeviceReading, type DeviceSnapshot } from "../lib/bridge";
 import { deviceIdentity } from "../lib/identity";
 import { useCardImages } from "../lib/images";
 
@@ -128,7 +128,7 @@ export function TrayPopover() {
                     <span className="tray-device-name" title={name}>{name}</span>
                     <span className="tray-device-level">
                       {device.charging && !device.full ? <span className="tray-device-bolt">⚡</span> : null}
-                      {percent !== null ? `${percent}%` : "—"}
+                      {percent !== null ? `${levelNumber(device)}%` : "—"}
                     </span>
                   </div>
                   <span className="tray-device-bar" aria-hidden>
