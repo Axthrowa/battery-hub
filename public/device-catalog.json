@@ -6,8 +6,8 @@
       "brand": "razer",
       "model": "BlackShark V2 HyperSpeed",
       "kind": "headset",
-      "logo": "/brands/razer.svg",
-      "image": "/devices/razer-blackshark-v2-hyperspeed.svg",
+      "logo": "/brands/razer.png",
+      "image": "/devices/razer-blackshark-v2-hyperspeed.png",
       "artworkSource": "Battery Hub original illustration",
       "hardwareIds": [{ "vid": "1532", "pid": "0565" }],
       "exactNames": ["Razer BlackShark V2 HyperSpeed", "BlackShark V2 HyperSpeed"]
@@ -17,8 +17,8 @@
       "brand": "logitech",
       "model": "PRO X2 SUPERSTRIKE",
       "kind": "mouse",
-      "logo": "/brands/logitech.svg",
-      "image": "/devices/logitech-pro-x2-superstrike.svg",
+      "logo": "/brands/logitech.png",
+      "image": "/devices/logitech-pro-x2-superstrike.png",
       "artworkSource": "Battery Hub original illustration",
       "hardwareIds": [{ "vid": "046D", "pid": "C0A8" }],
       "exactNames": ["Logitech PRO X2 SUPERSTRIKE", "Logitech G PRO X2 SUPERSTRIKE", "PRO X2 SUPERSTRIKE"]
@@ -29,7 +29,7 @@
       "model": "AJ159 Apex",
       "kind": "mouse",
       "logo": "/brands/ajazz.png",
-      "image": "/devices/ajazz-aj159-apex.svg",
+      "image": "/devices/ajazz-aj159-apex.png",
       "artworkSource": "Battery Hub original illustration",
       "hardwareIds": [{ "vid": "3151", "pid": "5007" }],
       "exactNames": ["Ajazz AJ159 Apex", "AJ159 Apex"]
@@ -40,7 +40,7 @@
       "model": "F75",
       "kind": "keyboard",
       "logo": null,
-      "image": "/devices/aula-f75.svg",
+      "image": "/devices/aula-f75.png",
       "artworkSource": "Battery Hub original illustration",
       "hardwareIds": [],
       "exactNames": ["Aula F75", "Aula F75 Keyboard"]
@@ -50,8 +50,8 @@
       "brand": "soundcore",
       "model": "Select 4 Go",
       "kind": "speaker",
-      "logo": "/brands/soundcore.svg",
-      "image": "/devices/soundcore-select-4-go.svg",
+      "logo": "/brands/soundcore.png",
+      "image": "/devices/soundcore-select-4-go.png",
       "artworkSource": "Battery Hub original illustration",
       "hardwareIds": [],
       "exactNames": ["soundcore Select 4 Go", "Select 4 Go"]

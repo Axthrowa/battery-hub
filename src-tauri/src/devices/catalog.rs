@@ -62,7 +62,7 @@ impl Catalog {
                 return Err(format!("missing identity for {}", entry.id));
             }
             if !entry.image.starts_with("/devices/")
-                || !entry.image.ends_with(".svg")
+                || !entry.image.ends_with(".png")
                 || entry.artwork_source.trim().is_empty()
             {
                 return Err(format!("invalid artwork for {}", entry.id));

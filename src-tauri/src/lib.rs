@@ -2,6 +2,7 @@
 #[cfg(windows)]
 mod device_watch;
 mod devices;
+mod image_db;
 mod images;
 mod tray_battery;
 
@@ -1965,14 +1966,14 @@ fn apply_localization(
 
 #[tauri::command]
 async fn lookup_device_image(brand: String, model: String) -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || images::lookup(&brand, &model))
+    tauri::async_runtime::spawn_blocking(move || image_db::product(&brand, &model))
         .await
         .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
 async fn lookup_brand_logo(brand: String) -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || images::lookup_logo(&brand))
+    tauri::async_runtime::spawn_blocking(move || image_db::logo(&brand))
         .await
         .map_err(|err| err.to_string())
 }
