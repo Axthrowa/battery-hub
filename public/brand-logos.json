@@ -2,7 +2,7 @@
   "razer": { "color": "#44d62c", "src": "/brands/razer.svg" },
   "logitech": { "color": "#00b8fc", "src": "/brands/logitech.svg" },
   "ajazz": { "color": "#d81e06", "src": "/brands/ajazz.png" },
-  "aula": { "color": "#38bdf8", "src": "/brands/generic.svg" },
+  "aula": { "color": "#38bdf8", "src": "/brands/aula.png" },
   "soundcore": { "color": "#00c2a8", "src": "/brands/soundcore.svg" },
   "anker": { "color": "#00c2a8", "src": "/brands/soundcore.svg" },
   "steelseries": { "color": "#ff5200", "src": "/brands/steelseries.svg" },
