@@ -547,7 +547,7 @@
   line-height: 1.05;
   font-variant-numeric: tabular-nums;
 }
-.device-number.is-range { font-size: 22px; letter-spacing: -0.04em; }
+.device-number.is-estimate { letter-spacing: -0.05em; }
 .device-number small {
   margin-left: 2px;
   color: var(--ui-muted);

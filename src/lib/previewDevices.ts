@@ -130,7 +130,7 @@ export function previewDevices(): DeviceSnapshot {
       model: "Select 4 Go",
       product: "soundcore Select 4 Go",
       kind: "speaker",
-      percent: 90,
+      percent: 84,
       percentRange: [80, 100],
       transport: "Bluetooth",
       catalogImage: "/devices/soundcore-select-4-go.png",

@@ -140,7 +140,17 @@ struct ChargeHistoryEntry {
     /// Last level actually read. Kept while the dongle is out, so a return at
     /// 100% can be told apart from a device that was already full.
     last_percent: Option<u8>,
+    /// Time in use since the full charge (see `ACTIVE_GAP_MS`), and that of
+    /// the last completed cycle.
+    active_ms: Option<u64>,
+    previous_active_ms: Option<u64>,
+    /// When the device was last read, to tell use from a gap.
+    last_read_ms: Option<u64>,
 }
+
+/// Two reads at most this far apart mean the device was on in between; a
+/// longer gap is sleep, power off or the app not running.
+const ACTIVE_GAP_MS: u64 = 5 * 60 * 1000;
 
 /// A failed read must not re-arm an already delivered warning. Only a valid
 /// reading above the threshold proves that the battery recovered.
@@ -1180,6 +1190,14 @@ fn update_charge_history_entry(
     let prior = entry.last_percent;
     if let Some(level) = percent {
         entry.last_percent = Some(level);
+        // Time in use: awake, off the cable, read again within a few minutes.
+        let gap = entry.last_read_ms.map(|last| now.saturating_sub(last));
+        if let Some(gap) = gap.filter(|gap| *gap <= ACTIVE_GAP_MS) {
+            if !charging && entry.full_at_ms.is_some() && !entry.cycle_complete {
+                entry.active_ms = Some(entry.active_ms.unwrap_or(0) + gap);
+            }
+        }
+        entry.last_read_ms = Some(now);
     }
     if finished {
         // Sitting at 100% on the cable is one completion: a flickering flag or
@@ -1196,6 +1214,7 @@ fn update_charge_history_entry(
             entry.full_percent = Some(recorded_full_percent(percent));
             entry.last_runtime_ms = Some(0);
             entry.consumed_percent = Some(0);
+            entry.active_ms = Some(0);
             entry.cycle_complete = false;
             return true;
         }
@@ -1217,6 +1236,7 @@ fn update_charge_history_entry(
             entry.consumed_percent = Some(used);
             entry.previous_consumed_percent = Some(used);
         }
+        entry.previous_active_ms = entry.active_ms;
         entry.cycle_complete = true;
         return true;
     }
@@ -1274,6 +1294,8 @@ fn apply_charge_history(
             device.previous_battery_runtime_ms = entry.previous_runtime_ms;
             device.consumed_percent = entry.consumed_percent;
             device.previous_consumed_percent = entry.previous_consumed_percent;
+            device.battery_active_ms = entry.active_ms;
+            device.previous_battery_active_ms = entry.previous_active_ms;
             device.battery_runtime_complete = entry.cycle_complete;
         }
     }
@@ -1899,6 +1921,119 @@ fn create_device_report(app: AppHandle, state: State<'_, Arc<Shared>>) -> Result
     Ok(path.display().to_string())
 }
 
+/// What became of a report: where its copy was saved, and whether it reached
+/// the developer.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReportOutcome {
+    path: String,
+    sent: bool,
+    error: Option<String>,
+}
+
+/// The developer's Discord webhook, built in from `report-webhook.url`.
+const REPORT_WEBHOOK: Option<&str> = option_env!("BATTERY_HUB_REPORT_WEBHOOK");
+/// One report every few minutes at most, so a stuck button cannot flood it.
+const REPORT_COOLDOWN_MS: u64 = 5 * 60 * 1000;
+static LAST_REPORT_SENT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Whether reports can be sent to the developer from this build.
+#[tauri::command]
+fn device_report_can_send() -> bool {
+    REPORT_WEBHOOK.is_some()
+}
+
+/// Save the device report to the desktop and send it to the developer's
+/// Discord channel, as a file. The report holds device names, USB ids and HID
+/// layouts — no serial numbers, device paths or personal data.
+#[tauri::command]
+async fn send_device_report(app: AppHandle, state: State<'_, Arc<Shared>>) -> Result<ReportOutcome, String> {
+    let snapshot = state.last_snapshot.lock().unwrap().clone();
+    let report = devices::report::build(snapshot.as_ref(), env!("CARGO_PKG_VERSION"));
+    let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+    let dir = app
+        .path()
+        .desktop_dir()
+        .or_else(|_| app.path().document_dir())
+        .map_err(|e| e.to_string())?;
+    let name = format!("battery-hub-device-report-{}.json", now_ms() / 1000);
+    let path = dir.join(&name);
+    std::fs::write(&path, &text).map_err(|e| e.to_string())?;
+    let path_text = path.display().to_string();
+    let Some(webhook) = REPORT_WEBHOOK else {
+        return Ok(ReportOutcome { path: path_text, sent: false, error: None });
+    };
+    let now = now_ms();
+    let last = LAST_REPORT_SENT_MS.load(std::sync::atomic::Ordering::Relaxed);
+    if last != 0 && now.saturating_sub(last) < REPORT_COOLDOWN_MS {
+        return Ok(ReportOutcome {
+            path: path_text,
+            sent: false,
+            error: Some("A report was just sent; try again in a few minutes.".into()),
+        });
+    }
+    let summary = report_summary(snapshot.as_ref());
+    let sent = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let form = reqwest::blocking::multipart::Form::new()
+            .text(
+                "payload_json",
+                serde_json::json!({
+                    "content": format!("Battery Hub {} device report
+{summary}", env!("CARGO_PKG_VERSION")),
+                    "allowed_mentions": { "parse": [] },
+                })
+                .to_string(),
+            )
+            .part(
+                "files[0]",
+                reqwest::blocking::multipart::Part::text(text)
+                    .file_name(name)
+                    .mime_str("application/json")
+                    .map_err(|e| e.to_string())?,
+            );
+        let response = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .build()
+            .map_err(|e| e.to_string())?
+            .post(webhook)
+            .multipart(form)
+            .send()
+            .map_err(|e| e.to_string())?;
+        if response.status().is_success() {
+            Ok(())
+        } else {
+            Err(format!("Discord answered {}", response.status()))
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    match sent {
+        Ok(()) => {
+            LAST_REPORT_SENT_MS.store(now, std::sync::atomic::Ordering::Relaxed);
+            Ok(ReportOutcome { path: path_text, sent: true, error: None })
+        }
+        Err(error) => Ok(ReportOutcome { path: path_text, sent: false, error: Some(error) }),
+    }
+}
+
+/// One line per device for the message itself, so the channel reads at a glance.
+fn report_summary(snapshot: Option<&DeviceSnapshot>) -> String {
+    let Some(snapshot) = snapshot else {
+        return "(no devices seen yet)".into();
+    };
+    let lines: Vec<String> = snapshot
+        .devices
+        .iter()
+        .take(12)
+        .map(|d| {
+            let level = d.level_text().unwrap_or_else(|| if d.present { "—".into() } else { "offline".into() });
+            format!("• {} {} ({:04x}:{:04x}) {}", d.brand_label, d.display_name(), d.vendor_id, d.product_id, level)
+        })
+        .collect();
+    lines.join("
+")
+}
+
 /// Store a sound the user picked, or clear it when given nothing.
 #[tauri::command]
 fn set_notification_sound_file(kind: SoundKind, data: Option<Vec<u8>>) -> Result<bool, String> {
@@ -2098,6 +2233,8 @@ pub fn run() {
             set_notification_sound,
             set_experimental_devices,
             create_device_report,
+            send_device_report,
+            device_report_can_send,
             set_notification_sound_file,
             test_notification_sound,
             notification_status,
@@ -2737,6 +2874,29 @@ mod tests {
         assert_eq!(history.last_runtime_ms, Some(3_600_000));
         assert_eq!(history.full_percent, Some(100));
         assert_eq!(history.consumed_percent, Some(20));
+    }
+
+    #[test]
+    fn only_time_in_use_counts_toward_the_estimate() {
+        let mut history = ChargeHistoryEntry::default();
+        let minute = 60_000;
+        update_charge_history_entry(&mut history, true, true, Some(100), true, false, 0);
+        // Read every minute for ten minutes: ten minutes of use.
+        for i in 1..=10 {
+            update_charge_history_entry(&mut history, false, false, Some(99), false, false, i * minute);
+        }
+        assert_eq!(history.active_ms, Some(10 * minute));
+        // A night asleep (no reads), then awake again: the gap is not use.
+        update_charge_history_entry(&mut history, false, false, Some(98), false, false, 10 * minute + 8 * 3_600_000);
+        assert_eq!(history.active_ms, Some(10 * minute));
+        update_charge_history_entry(&mut history, false, false, Some(98), false, false, 11 * minute + 8 * 3_600_000);
+        assert_eq!(history.active_ms, Some(11 * minute));
+        // On the cable it is charging, not use; the cycle closes with its time.
+        update_charge_history_entry(&mut history, true, false, Some(60), false, false, 12 * minute + 8 * 3_600_000);
+        assert_eq!(history.previous_active_ms, Some(11 * minute));
+        // A new full charge starts the count again.
+        update_charge_history_entry(&mut history, true, true, Some(100), true, false, 9 * 3_600_000);
+        assert_eq!(history.active_ms, Some(0));
     }
 
     #[test]

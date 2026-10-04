@@ -29,6 +29,7 @@ pub mod soundcore;
 mod soundcore_rfcomm;
 mod known;
 mod steelseries;
+pub mod stepped;
 mod windows_battery;
 mod wireless_inventory;
 
@@ -123,6 +124,12 @@ pub struct DeviceReading {
     pub consumed_percent: Option<u8>,
     /// Percentage points used during the previous completed cycle.
     pub previous_consumed_percent: Option<u8>,
+    /// Time the device was actually on since that full charge: polls that
+    /// found it awake and off the cable, a few minutes apart at most. Sleep,
+    /// switched-off hours and the app being closed do not count.
+    pub battery_active_ms: Option<u64>,
+    /// The same for the most recently completed cycle.
+    pub previous_battery_active_ms: Option<u64>,
     /// True once the device has begun its next charge and the runtime is final.
     pub battery_runtime_complete: bool,
     /// Sensor settings read back from a mouse that exposes them.
@@ -163,6 +170,8 @@ impl DeviceReading {
             previous_battery_runtime_ms: None,
             consumed_percent: None,
             previous_consumed_percent: None,
+            battery_active_ms: None,
+            previous_battery_active_ms: None,
             battery_runtime_complete: false,
             mouse_config: None,
             transport: transport.into(),
@@ -190,26 +199,20 @@ impl DeviceReading {
         }
     }
 
-    /// A level read as `level` of `steps` (Soundcore counts 0–5): the range
-    /// that step covers, and its middle as the percentage, so a speaker that
-    /// still says 5 of 5 after hours of play is not shown as full.
-    pub fn in_steps(mut self, level: u8, steps: u8) -> Self {
-        let steps = steps.max(1);
-        let level = level.min(steps);
-        let width = 100 / u16::from(steps);
-        let high = if level == steps { 100 } else { (u16::from(level) * width) as u8 };
-        let low = (u16::from(level.saturating_sub(1)) * width) as u8;
-        let (low, high) = if level == 0 { (0, 0) } else { (low, high) };
-        self.percent = Some(((u16::from(low) + u16::from(high)) / 2) as u8);
-        self.percent_range = Some([low, high]);
-        self.full = false;
+    /// A stepped level estimated inside its step (see `stepped`): the
+    /// percentage is the estimate, the range what the device itself said.
+    pub fn estimated(mut self, estimate: stepped::Estimate) -> Self {
+        self.percent = Some(estimate.percent);
+        self.percent_range = Some([estimate.low, estimate.high]);
+        self.full = estimate.full;
         self
     }
 
-    /// The level as shown: `%80–100` for a stepped reading, `%64` otherwise.
+    /// The level as shown: `~%84` for an estimate inside a step, `%64`
+    /// otherwise.
     pub fn level_text(&self) -> Option<String> {
         match (self.percent_range, self.percent) {
-            (Some([low, high]), _) if low != high => Some(format!("%{low}–{high}")),
+            (Some([low, high]), Some(percent)) if low != high && !self.full => Some(format!("~%{percent}")),
             (_, Some(percent)) => Some(format!("%{percent}")),
             _ => None,
         }
@@ -319,6 +322,8 @@ impl DeviceReading {
             previous_battery_runtime_ms: None,
             consumed_percent: None,
             previous_consumed_percent: None,
+            battery_active_ms: None,
+            previous_battery_active_ms: None,
             battery_runtime_complete: false,
             mouse_config: None,
             transport: transport.into(),
@@ -1058,19 +1063,15 @@ mod tests {
     }
 
     #[test]
-    fn stepped_levels_show_the_range_they_cover() {
-        let read = |level| DeviceReading::ok(Brand::soundcore(), "Select 4 Go", "Bluetooth", 100, true).in_steps(level, 5);
-        let full = read(5);
-        assert_eq!(full.percent_range, Some([80, 100]));
-        assert_eq!(full.percent, Some(90));
-        assert!(!full.full, "5 of 5 on the cable is not proof of full");
-        assert_eq!(full.level_text().as_deref(), Some("%80–100"));
-        assert_eq!(read(1).percent_range, Some([0, 20]));
-        assert_eq!(read(1).percent, Some(10), "low enough to warn");
-        assert_eq!(read(0).percent, Some(0));
-        assert_eq!(read(0).level_text().as_deref(), Some("%0"));
-        let ten = DeviceReading::ok(Brand::soundcore(), "Liberty", "Bluetooth", 0, false).in_steps(7, 10);
-        assert_eq!(ten.percent_range, Some([60, 70]));
+    fn a_step_estimate_reads_as_approximate_until_full() {
+        let estimate = |percent, full| stepped::Estimate { percent, low: 80, high: 100, full };
+        let reading = DeviceReading::ok(Brand::soundcore(), "Select 4 Go", "Bluetooth", 100, false).estimated(estimate(84, false));
+        assert_eq!(reading.percent, Some(84));
+        assert_eq!(reading.percent_range, Some([80, 100]));
+        assert_eq!(reading.level_text().as_deref(), Some("~%84"));
+        let full = DeviceReading::ok(Brand::soundcore(), "Select 4 Go", "Bluetooth", 100, true).estimated(estimate(100, true));
+        assert!(full.full);
+        assert_eq!(full.level_text().as_deref(), Some("%100"));
     }
 
     fn taught_reading(percent: u8, verified: bool) -> DeviceReading {
