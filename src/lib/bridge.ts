@@ -40,7 +40,7 @@ export interface DeviceReading {
   image: string | null;
   ok: boolean;
   percent: number | null;
-  /** Range a coarse step covers (a speaker that counts 0–5); `percent` is its middle. */
+  /** Range of the step a coarse device reported (a speaker counts 0–5); `percent` is the estimate inside it. */
   percentRange?: [number, number] | null;
   charging: boolean;
   transport: string;
@@ -70,6 +70,10 @@ export interface DeviceReading {
   consumedPercent?: number | null;
   /** Percentage points used during the previous completed cycle. */
   previousConsumedPercent?: number | null;
+  /** Time actually in use (awake, off the cable) since the full charge. */
+  batteryActiveMs?: number | null;
+  /** The same for the previous completed cycle. */
+  previousBatteryActiveMs?: number | null;
   batteryRuntimeComplete?: boolean;
   /** Sensor settings, for mice that let them be read back. */
   mouseConfig?: MouseConfig;
@@ -129,6 +133,15 @@ export const setExperimentalDevices = (enabled: boolean) =>
 
 /** Writes the device report to the desktop; resolves to its path. */
 export const createDeviceReport = () => invoke<string>("create_device_report");
+
+export interface ReportOutcome {
+  path: string;
+  sent: boolean;
+  error: string | null;
+}
+/** Saves the report to the desktop and sends it to the developer. */
+export const sendDeviceReport = () => invoke<ReportOutcome>("send_device_report");
+export const deviceReportCanSend = () => invoke<boolean>("device_report_can_send");
 
 /** Rejects with the mouse's reason, so the window can show it. */
 export const setMouseSetting = (target: string, change: MouseChange) =>
@@ -272,9 +285,14 @@ export async function onEvent<T>(
   return listen<T>(name, (event) => handler(event.payload));
 }
 
-/** The level as text, without the % sign: "80–100" for a stepped reading. */
-export function levelNumber(device: Pick<DeviceReading, "percent" | "percentRange">): string | null {
+/** Whether the level is an estimate inside a reported step. */
+export function isEstimated(device: Pick<DeviceReading, "percentRange" | "full">): boolean {
   const range = device.percentRange;
-  if (range && range[0] !== range[1]) return `${range[0]}–${range[1]}`;
-  return device.percent === null ? null : String(device.percent);
+  return !!range && range[0] !== range[1] && !device.full;
+}
+
+/** The level as text, without the % sign: "~84" for an estimate inside a step. */
+export function levelNumber(device: Pick<DeviceReading, "percent" | "percentRange" | "full">): string | null {
+  if (device.percent === null) return null;
+  return isEstimated(device) ? `~${device.percent}` : String(device.percent);
 }

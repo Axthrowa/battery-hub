@@ -90,6 +90,8 @@ struct State {
     max_level: HashMap<String, u8>,
     readings: HashMap<String, (DeviceReading, Instant)>,
     failed: HashMap<String, Instant>,
+    /// The estimate inside the reported step, per device.
+    gauges: HashMap<String, super::stepped::Gauge>,
 }
 
 fn state() -> &'static Mutex<State> {
@@ -185,17 +187,19 @@ fn read_device(device_id: &str, name: &str) -> Option<DeviceReading> {
         .get(1)
         .and_then(|bytes| reply_payload(bytes, CMD_CHARGING.0, CMD_CHARGING.1))
         .is_some_and(|flags| flags.iter().take(2).any(|flag| *flag == 1));
-    let max = {
+    let estimate = {
         let mut state = state().lock().ok()?;
         let max = state.max_level.entry(device_id.to_string()).or_insert(5);
         if level > *max && level <= 10 {
             *max = 10;
         }
-        *max
+        let max = *max;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
+        state.gauges.entry(device_id.to_string()).or_default().update(level, max, charging, now)
     };
     Some(
-        DeviceReading::ok(Brand::soundcore(), name, "Bluetooth", to_percent(level, max), charging)
-            .in_steps(level, max)
+        DeviceReading::ok(Brand::soundcore(), name, "Bluetooth", to_percent(level, 5), charging)
+            .estimated(estimate)
             .ranked(super::RANK_VENDOR)
             .of_kind(DeviceKind::from_name(name)),
     )
