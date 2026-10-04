@@ -22,14 +22,32 @@
  {
   "brand": "ajazz",
   "name": "Ajazz 308I 84-key membrane keyboard with round keycaps and Bluetooth connectivity",
-  "file": "/products/ajazz/308i-84-key-membrane-keyboard-with-round-keycaps-and-bluetooth-connectivity.png",
+  "file": "/products/ajazz/308i-84-key-membrane-keyboard-with-round-keycaps-and-bluetooth-connectivity--gray.png",
   "source": "https://ajazzbrand.com/products/ajazz-308i"
  },
  {
   "brand": "ajazz",
   "name": "AJAZZ AC100 Aluminum Mechanical Keyboard Bluetooth Wireless 2.4G Wired Hot Swap",
-  "file": "/products/ajazz/ac100-aluminum-mechanical-keyboard-bluetooth-wireless-2-4g-wired-hot-swap.png",
-  "source": "https://ajazzbrand.com/products/ajazz-ac100ac100-aluminummechanical-keyboard-bluetooth-wireless-2-4g-wired"
+  "file": "/products/ajazz/ac100-aluminum-mechanical-keyboard-bluetooth-wireless-2-4g-wired-hot-swap--black.png",
+  "source": "https://ajazzbrand.com/products/ajazz-ac100ac100-aluminummechanical-keyboard-bluetooth-wireless-2-4g-wired",
+  "colors": [
+   {
+    "name": "Black",
+    "file": "/products/ajazz/ac100-aluminum-mechanical-keyboard-bluetooth-wireless-2-4g-wired-hot-swap--black.png"
+   },
+   {
+    "name": "White",
+    "file": "/products/ajazz/ac100-aluminum-mechanical-keyboard-bluetooth-wireless-2-4g-wired-hot-swap--white.png"
+   },
+   {
+    "name": "Blue Yellow",
+    "file": "/products/ajazz/ac100-aluminum-mechanical-keyboard-bluetooth-wireless-2-4g-wired-hot-swap--blue-yellow.png"
+   },
+   {
+    "name": "Gray Beige Brown",
+    "file": "/products/ajazz/ac100-aluminum-mechanical-keyboard-bluetooth-wireless-2-4g-wired-hot-swap--gray-beige-brown.png"
+   }
+  ]
  },
  {
   "brand": "ajazz",
@@ -42,10 +60,6 @@
     "file": "/products/ajazz/ahm08-max-tri-mode-over-ear-headphones--grey.png"
    },
    {
-    "name": "Blue",
-    "file": "/products/ajazz/ahm08-max-tri-mode-over-ear-headphones--blue.png"
-   },
-   {
     "name": "Black",
     "file": "/products/ajazz/ahm08-max-tri-mode-over-ear-headphones--black.png"
    }
@@ -54,20 +68,48 @@
  {
   "brand": "ajazz",
   "name": "AJAZZ AHM10 MAX Over-Ear Gaming Headset Tri-mode connectivity 143H long-lasting battery life RGB ambient breathing lights",
-  "file": "/products/ajazz/ahm10-max-over-ear-gaming-headset-tri-mode-connectivity-143h-long-lasting-battery-li.png",
+  "file": "/products/ajazz/ahm10-max-over-ear-gaming-headset-tri-mode-connectivity-143h-long-lasting-battery-li--black.png",
   "source": "https://ajazzbrand.com/products/ajazz-ahm10-max-over-ear-gaming-headset-tri-mode-connectivity-143h-long-lasting-battery-life-rgb-ambient-breathing-lights"
  },
  {
   "brand": "ajazz",
   "name": "AJAZZ AJ139 NL V3 PRO Magnetic Base Gaming Mouse three modes PAW3395 Flagship Sensor Dual 8K High return rate 32000DPI Six-speed DPI",
-  "file": "/products/ajazz/aj139-nl-v3-pro-magnetic-base-gaming-mouse-three-modes-paw3395-flagship-sensor-dual-.png",
-  "source": "https://ajazzbrand.com/products/ajazz-aj139-nl-v3-pro-magnetic-base-gaming-mouse-paw3395-flagship-sensor-dual-8k-high-return-rate-32000dpi-six-speed-dpi"
+  "file": "/products/ajazz/aj139-nl-v3-pro-magnetic-base-gaming-mouse-three-modes-paw3395-flagship-sensor-dual---black.png",
+  "source": "https://ajazzbrand.com/products/ajazz-aj139-nl-v3-pro-magnetic-base-gaming-mouse-paw3395-flagship-sensor-dual-8k-high-return-rate-32000dpi-six-speed-dpi",
+  "colors": [
+   {
+    "name": "Black",
+    "file": "/products/ajazz/aj139-nl-v3-pro-magnetic-base-gaming-mouse-three-modes-paw3395-flagship-sensor-dual---black.png"
+   },
+   {
+    "name": "White",
+    "file": "/products/ajazz/aj139-nl-v3-pro-magnetic-base-gaming-mouse-three-modes-paw3395-flagship-sensor-dual---white.png"
+   }
+  ]
  },
  {
   "brand": "ajazz",
   "name": "AJAZZ AJ159 APEX High-Precision 8000Hz Gaming Mouse PAW3950 Wireless",
-  "file": "/products/ajazz/aj159-apex-high-precision-8000hz-gaming-mouse-paw3950-wireless.png",
-  "source": "https://ajazzbrand.com/products/ajazz-aj159-apex-mouse"
+  "file": "/products/ajazz/aj159-apex-high-precision-8000hz-gaming-mouse-paw3950-wireless--black.png",
+  "source": "https://ajazzbrand.com/products/ajazz-aj159-apex-mouse",
+  "colors": [
+   {
+    "name": "White",
+    "file": "/products/ajazz/aj159-apex-high-precision-8000hz-gaming-mouse-paw3950-wireless--white.png"
+   },
+   {
+    "name": "Black",
+    "file": "/products/ajazz/aj159-apex-high-precision-8000hz-gaming-mouse-paw3950-wireless--black.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/ajazz/aj159-apex-high-precision-8000hz-gaming-mouse-paw3950-wireless--blue.png"
+   },
+   {
+    "name": "Orange",
+    "file": "/products/ajazz/aj159-apex-high-precision-8000hz-gaming-mouse-paw3950-wireless--orange.png"
+   }
+  ]
  },
  {
   "brand": "ajazz",
@@ -88,14 +130,34 @@
  {
   "brand": "ajazz",
   "name": "Ajazz AJ159 PRO 8Khz Bluetooth/2.4G/Wired 56G Lightweight Gaming Mouse with Magnetic Charging Dock, PAW3395 Sensor 26KDPI, Huanuo 100 Million Click",
-  "file": "/products/ajazz/aj159-pro-8khz-bluetooth-2-4g-wired-56g-lightweight-gaming-mouse-with-magnetic-charg.png",
-  "source": "https://ajazzbrand.com/products/ajazz-aj159-pro-8khz-bluetooth-2-4g-wired-56g-lightweight-gaming-mouse-with-magnetic-charging-dock-paw3395-sensor-26kdpi-huanuo-100-million-click"
+  "file": "/products/ajazz/aj159-pro-8khz-bluetooth-2-4g-wired-56g-lightweight-gaming-mouse-with-magnetic-charg--black.png",
+  "source": "https://ajazzbrand.com/products/ajazz-aj159-pro-8khz-bluetooth-2-4g-wired-56g-lightweight-gaming-mouse-with-magnetic-charging-dock-paw3395-sensor-26kdpi-huanuo-100-million-click",
+  "colors": [
+   {
+    "name": "Black",
+    "file": "/products/ajazz/aj159-pro-8khz-bluetooth-2-4g-wired-56g-lightweight-gaming-mouse-with-magnetic-charg--black.png"
+   },
+   {
+    "name": "White",
+    "file": "/products/ajazz/aj159-pro-8khz-bluetooth-2-4g-wired-56g-lightweight-gaming-mouse-with-magnetic-charg--white.png"
+   }
+  ]
  },
  {
   "brand": "ajazz",
   "name": "Ajazz AJ159 V2 MC Gaming Wireless Mouse with Professional Competitive Driver and Three Modes",
-  "file": "/products/ajazz/aj159-v2-mc-gaming-wireless-mouse-with-professional-competitive-driver-and-three-mod.png",
-  "source": "https://ajazzbrand.com/products/ajazz-aj159-v2-mc"
+  "file": "/products/ajazz/aj159-v2-mc-gaming-wireless-mouse-with-professional-competitive-driver-and-three-mod--black.png",
+  "source": "https://ajazzbrand.com/products/ajazz-aj159-v2-mc",
+  "colors": [
+   {
+    "name": "Black",
+    "file": "/products/ajazz/aj159-v2-mc-gaming-wireless-mouse-with-professional-competitive-driver-and-three-mod--black.png"
+   },
+   {
+    "name": "White",
+    "file": "/products/ajazz/aj159-v2-mc-gaming-wireless-mouse-with-professional-competitive-driver-and-three-mod--white.png"
+   }
+  ]
  },
  {
   "brand": "ajazz",
@@ -116,14 +178,22 @@
  {
   "brand": "ajazz",
   "name": "AJAZZ AJ179 TITAN Series Mouse Bluetooth Tri-mode PAW3950 8000Hz Return Rate",
-  "file": "/products/ajazz/aj179-titan-series-mouse-bluetooth-tri-mode-paw3950-8000hz-return-rate.png",
-  "source": "https://ajazzbrand.com/products/ajazz-aj179-titan-mouse-bluetooth-tri-mode-magnetic-charging-dock-paw3950-lightweight-right-handed-gaming-esports"
- },
- {
-  "brand": "ajazz",
-  "name": "AJAZZ AJ179P MC PRO Wireless Gaming Mouse with Magnetic Charging Dock PAW3311 Sensor Tri-mode Connectivity  Dual 1kHz Polling Rate",
-  "file": "/products/ajazz/aj179p-mc-pro-wireless-gaming-mouse-with-magnetic-charging-dock-paw3311-sensor-tri-m.png",
-  "source": "https://ajazzbrand.com/products/ajazz-aj179p-mc-pro-wireless-gaming-mouse-with-magnetic-charging-dock-paw3311-sensor-tri-mode-connectivity-dual-1khz-polling-rate"
+  "file": "/products/ajazz/aj179-titan-series-mouse-bluetooth-tri-mode-paw3950-8000hz-return-rate--black.png",
+  "source": "https://ajazzbrand.com/products/ajazz-aj179-titan-mouse-bluetooth-tri-mode-magnetic-charging-dock-paw3950-lightweight-right-handed-gaming-esports",
+  "colors": [
+   {
+    "name": "Black",
+    "file": "/products/ajazz/aj179-titan-series-mouse-bluetooth-tri-mode-paw3950-8000hz-return-rate--black.png"
+   },
+   {
+    "name": "Orange",
+    "file": "/products/ajazz/aj179-titan-series-mouse-bluetooth-tri-mode-paw3950-8000hz-return-rate--orange.png"
+   },
+   {
+    "name": "Pink",
+    "file": "/products/ajazz/aj179-titan-series-mouse-bluetooth-tri-mode-paw3950-8000hz-return-rate--pink.png"
+   }
+  ]
  },
  {
   "brand": "ajazz",
@@ -144,14 +214,34 @@
  {
   "brand": "ajazz",
   "name": "AJAZZ AJ199 AI Carbon fiber compositeTri-Mode AI Mouse Composite carbon fiber shell I Al Interaction",
-  "file": "/products/ajazz/aj199-ai-fiber-compositetri-mode-ai-mouse-composite-fiber-shell-i-al-interaction.png",
-  "source": "https://ajazzbrand.com/products/ajazz-aj199-ai-carbon-fiber-compositetri-mode-ai-mouse-composite-carbon-fiber-shell-i-al-interaction"
+  "file": "/products/ajazz/aj199-ai-fiber-compositetri-mode-ai-mouse-composite-fiber-shell-i-al-interaction--black.png",
+  "source": "https://ajazzbrand.com/products/ajazz-aj199-ai-carbon-fiber-compositetri-mode-ai-mouse-composite-carbon-fiber-shell-i-al-interaction",
+  "colors": [
+   {
+    "name": "Black",
+    "file": "/products/ajazz/aj199-ai-fiber-compositetri-mode-ai-mouse-composite-fiber-shell-i-al-interaction--black.png"
+   },
+   {
+    "name": "White",
+    "file": "/products/ajazz/aj199-ai-fiber-compositetri-mode-ai-mouse-composite-fiber-shell-i-al-interaction--white.png"
+   }
+  ]
  },
  {
   "brand": "ajazz",
   "name": "AJAZZ AJ199 Gaming Mouse Carbon Fiber Version 500mAh Bluetooth/2.4G Wireless/Wired connection PAW3311 Sensor",
-  "file": "/products/ajazz/aj199-gaming-mouse-fiber-version-500mah-bluetooth-2-4g-wireless-wired-connection-paw.png",
-  "source": "https://ajazzbrand.com/products/ajazz-aj199-carbon-fiber-version-three-mode-connection-paw3311-sensor"
+  "file": "/products/ajazz/aj199-gaming-mouse-fiber-version-500mah-bluetooth-2-4g-wireless-wired-connection-paw--black.png",
+  "source": "https://ajazzbrand.com/products/ajazz-aj199-carbon-fiber-version-three-mode-connection-paw3311-sensor",
+  "colors": [
+   {
+    "name": "Black",
+    "file": "/products/ajazz/aj199-gaming-mouse-fiber-version-500mah-bluetooth-2-4g-wireless-wired-connection-paw--black.png"
+   },
+   {
+    "name": "White",
+    "file": "/products/ajazz/aj199-gaming-mouse-fiber-version-500mah-bluetooth-2-4g-wireless-wired-connection-paw--white.png"
+   }
+  ]
  },
  {
   "brand": "ajazz",
@@ -172,37 +262,55 @@
  {
   "brand": "ajazz",
   "name": "AJAZZ AJ199 NL Ultra Lightweight Carbon Fiber Wireless Bluetooth Gaming Mouse PAW3950 Sensor, 500mAh Battery, Wired/Wireless Dual 8K Support",
-  "file": "/products/ajazz/aj199-nl-ultra-lightweight-fiber-wireless-bluetooth-gaming-mouse-paw3950-sensor-500m.png",
+  "file": "/products/ajazz/aj199-nl-ultra-lightweight-fiber-wireless-bluetooth-gaming-mouse-paw3950-sensor-500m--black.png",
   "source": "https://ajazzbrand.com/products/ajazz-aj199-nl-ultra-lightweight-carbon-fiber-wireless-bluetooth-gaming-mouse-paw3950-sensor-500mah-battery-wired-wireless-dual-8k-support"
  },
  {
   "brand": "ajazz",
   "name": "AJAZZ AJ200P AI Master Lightweight Wireless Gaming Mouse – Xuanwu Keel Frame, AI-Powered Gaming, Tri-Mode Connectivity",
-  "file": "/products/ajazz/aj200p-ai-master-lightweight-wireless-gaming-mouse.png",
-  "source": "https://ajazzbrand.com/products/ajazz-aj200p-ai-master-lightweight-wireless-gaming-mouse-xuanwu-keel-frame-ai-powered-gaming-tri-mode-connectivity"
+  "file": "/products/ajazz/aj200p-ai-master-lightweight-wireless-gaming-mouse--black.png",
+  "source": "https://ajazzbrand.com/products/ajazz-aj200p-ai-master-lightweight-wireless-gaming-mouse-xuanwu-keel-frame-ai-powered-gaming-tri-mode-connectivity",
+  "colors": [
+   {
+    "name": "Black",
+    "file": "/products/ajazz/aj200p-ai-master-lightweight-wireless-gaming-mouse--black.png"
+   },
+   {
+    "name": "White",
+    "file": "/products/ajazz/aj200p-ai-master-lightweight-wireless-gaming-mouse--white.png"
+   },
+   {
+    "name": "Pink",
+    "file": "/products/ajazz/aj200p-ai-master-lightweight-wireless-gaming-mouse--pink.png"
+   }
+  ]
  },
  {
   "brand": "ajazz",
   "name": "AJAZZ AJ200P NL AI MC Wireless AI Gaming Mouse NearLink Main Control Al Interaction  Magnetic Wireless Endurance",
-  "file": "/products/ajazz/aj200p-nl-ai-mc-wireless-ai-gaming-mouse-nearlink-main-control-al-interaction-magnet.png",
-  "source": "https://ajazzbrand.com/products/ajazz-aj200p-nl-ai-mc-wireless-ai-gaming-mouse-nearlink-main-control-al-interaction-magnetic-wireless-endurance"
+  "file": "/products/ajazz/aj200p-nl-ai-mc-wireless-ai-gaming-mouse-nearlink-main-control-al-interaction-magnet--black.png",
+  "source": "https://ajazzbrand.com/products/ajazz-aj200p-nl-ai-mc-wireless-ai-gaming-mouse-nearlink-main-control-al-interaction-magnetic-wireless-endurance",
+  "colors": [
+   {
+    "name": "Black",
+    "file": "/products/ajazz/aj200p-nl-ai-mc-wireless-ai-gaming-mouse-nearlink-main-control-al-interaction-magnet--black.png"
+   },
+   {
+    "name": "White",
+    "file": "/products/ajazz/aj200p-nl-ai-mc-wireless-ai-gaming-mouse-nearlink-main-control-al-interaction-magnet--white.png"
+   }
+  ]
  },
  {
   "brand": "ajazz",
   "name": "AJAZZ AJ200P NL AIULTRA Lightweight AI-Powered Wireless Mouse for Gaming & Office Xuanwu Dragon-Bone Framework AI-Powered Gaming",
-  "file": "/products/ajazz/aj200p-nl-aiultra-lightweight-ai-powered-wireless-mouse-for-gaming-office-xuanwu-dra.png",
+  "file": "/products/ajazz/aj200p-nl-aiultra-lightweight-ai-powered-wireless-mouse-for-gaming-office-xuanwu-dra--black.png",
   "source": "https://ajazzbrand.com/products/ajazz-aj200p-nl-aiultra-lightweight-ai-powered-wireless-mouse-for-gaming-office-xuanwu-dragon-bone-framework-ai-powered-gaming"
  },
  {
   "brand": "ajazz",
-  "name": "AJAZZ AJI59P MC PRO Wireless Gaming & Office Mouse – Color Screen, Magnetic Dock, PAW3311 Sensor Dual 1K Polling Rate, 24,000 DPI, 400mAh Battery, RGB Lighting, 57g Lightweight Design",
-  "file": "/products/ajazz/aji59p-mc-pro-wireless-gaming-office-mouse.png",
-  "source": "https://ajazzbrand.com/products/ajazz-aj159p-mc-pro"
- },
- {
-  "brand": "ajazz",
   "name": "AJAZZ AK108 Wireless Mechanical Keyboard, Tri‑Mode Gaming Keyboard, 100% Full‑Size Layout, for Office & Gaming, Built‑in 1000mAh Large‑Capacity Battery, Dot‑Matrix Display, Full‑Key Hot‑Swap, RGB Backlit Effects",
-  "file": "/products/ajazz/ak108-wireless-mechanical-keyboard-tri-mode-gaming-keyboard-100-full-size-layout-for.png",
+  "file": "/products/ajazz/ak108-wireless-mechanical-keyboard-tri-mode-gaming-keyboard-100-full-size-layout-for--black.png",
   "source": "https://ajazzbrand.com/products/ajazz-ak108-wireless-mechanical-keyboard-tri-mode-gaming-keyboard-100-full-size-layout-for-office-gaming-built-in-1000mah-large-capacity-battery-dot-matrix-display-full-key-hot-swap-rgb-backlit-effects"
  },
  {
@@ -304,48 +412,70 @@
  {
   "brand": "ajazz",
   "name": "AJAZZ AK820 PRO Mechanical Keyboard TFT Screen Bluetooth /2.4G wireless /Wired Mode RGB Hot-Swap Compatible with Windows/Mac",
-  "file": "/products/ajazz/ak820-pro-mechanical-keyboard-tft-screen-bluetooth-2-4g-wireless-wired-mode-rgb-hot---hakugawa-sea.png",
-  "source": "https://ajazzbrand.com/products/ajazz-ak820-pro-keyboard",
+  "file": "/products/ajazz/ak820-pro-mechanical-keyboard-tft-screen-bluetooth-2-4g-wireless-wired-mode-rgb-hot---starry-sky-grey.png",
+  "source": "https://ajazzbrand.com/products/ajazz-ak820-pro-keyboard"
+ },
+ {
+  "brand": "ajazz",
+  "name": "AJAZZ AK820 V2/PRO 10000mAh 2.4G/BT/Wired 1k+1K/8k+8K Gaming mechanical keyboard Underglow RGB",
+  "file": "/products/ajazz/ak820-v2-pro-10000mah-2-4g-bt-wired-1k-1k-8k-8k-gaming-mechanical-keyboard-underglow--black.png",
+  "source": "https://ajazzbrand.com/products/ajazz-ak820-v2",
   "colors": [
    {
-    "name": "Hakugawa Sea",
-    "file": "/products/ajazz/ak820-pro-mechanical-keyboard-tft-screen-bluetooth-2-4g-wireless-wired-mode-rgb-hot---hakugawa-sea.png"
+    "name": "Starry Gray",
+    "file": "/products/ajazz/ak820-v2-pro-10000mah-2-4g-bt-wired-1k-1k-8k-8k-gaming-mechanical-keyboard-underglow--starry-gray.png"
    },
    {
-    "name": "Starry Sky Grey",
-    "file": "/products/ajazz/ak820-pro-mechanical-keyboard-tft-screen-bluetooth-2-4g-wireless-wired-mode-rgb-hot---starry-sky-grey.png"
+    "name": "Black",
+    "file": "/products/ajazz/ak820-v2-pro-10000mah-2-4g-bt-wired-1k-1k-8k-8k-gaming-mechanical-keyboard-underglow--black.png"
    }
   ]
  },
  {
   "brand": "ajazz",
-  "name": "AJAZZ AK820 V2/PRO 10000mAh 2.4G/BT/Wired 1k+1K/8k+8K Gaming mechanical keyboard Underglow RGB",
-  "file": "/products/ajazz/ak820-v2-pro-10000mah-2-4g-bt-wired-1k-1k-8k-8k-gaming-mechanical-keyboard-underglow.png",
-  "source": "https://ajazzbrand.com/products/ajazz-ak820-v2"
- },
- {
-  "brand": "ajazz",
   "name": "AJAZZ AK870 Mechanical Keyboard Series Hot-swap 2.4G wireless +Bluetooth +Wired",
-  "file": "/products/ajazz/ak870-mechanical-keyboard-series-hot-swap-2-4g-wireless-bluetooth-wired.png",
-  "source": "https://ajazzbrand.com/products/ajazz-ak870-keyboard"
+  "file": "/products/ajazz/ak870-mechanical-keyboard-series-hot-swap-2-4g-wireless-bluetooth-wired--black.png",
+  "source": "https://ajazzbrand.com/products/ajazz-ak870-keyboard",
+  "colors": [
+   {
+    "name": "Hakugawa Sea 1",
+    "file": "/products/ajazz/ak870-mechanical-keyboard-series-hot-swap-2-4g-wireless-bluetooth-wired--hakugawa-sea-1.png"
+   },
+   {
+    "name": "Starry Gray",
+    "file": "/products/ajazz/ak870-mechanical-keyboard-series-hot-swap-2-4g-wireless-bluetooth-wired--starry-gray.png"
+   },
+   {
+    "name": "Grey",
+    "file": "/products/ajazz/ak870-mechanical-keyboard-series-hot-swap-2-4g-wireless-bluetooth-wired--grey.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/ajazz/ak870-mechanical-keyboard-series-hot-swap-2-4g-wireless-bluetooth-wired--blue.png"
+   },
+   {
+    "name": "Black",
+    "file": "/products/ajazz/ak870-mechanical-keyboard-series-hot-swap-2-4g-wireless-bluetooth-wired--black.png"
+   },
+   {
+    "name": "Grey/Rice/Red",
+    "file": "/products/ajazz/ak870-mechanical-keyboard-series-hot-swap-2-4g-wireless-bluetooth-wired--grey-rice-red.png"
+   },
+   {
+    "name": "Yellow White Cyan",
+    "file": "/products/ajazz/ak870-mechanical-keyboard-series-hot-swap-2-4g-wireless-bluetooth-wired--yellow-white-cyan.png"
+   }
+  ]
  },
  {
   "brand": "ajazz",
   "name": "AJAZZ AK870 Plus Gaming Mechanical Keyboard 8000mAh Bluetooth/2.4G Wireless/Wired 5-layer Sound Triple Mode Dampening",
-  "file": "/products/ajazz/ak870-plus-gaming-mechanical-keyboard-8000mah-bluetooth-2-4g-wireless-wired-5-layer---blackberry-pink.png",
+  "file": "/products/ajazz/ak870-plus-gaming-mechanical-keyboard-8000mah-bluetooth-2-4g-wireless-wired-5-layer---black.png",
   "source": "https://ajazzbrand.com/products/ajazz-ak870plus-keyboard",
   "colors": [
    {
-    "name": "Moshan Cyan",
-    "file": "/products/ajazz/ak870-plus-gaming-mechanical-keyboard-8000mah-bluetooth-2-4g-wireless-wired-5-layer---moshan-cyan.png"
-   },
-   {
     "name": "Pink",
     "file": "/products/ajazz/ak870-plus-gaming-mechanical-keyboard-8000mah-bluetooth-2-4g-wireless-wired-5-layer---pink.png"
-   },
-   {
-    "name": "Blackberry Pink",
-    "file": "/products/ajazz/ak870-plus-gaming-mechanical-keyboard-8000mah-bluetooth-2-4g-wireless-wired-5-layer---blackberry-pink.png"
    },
    {
     "name": "Black",
@@ -354,10 +484,6 @@
    {
     "name": "White",
     "file": "/products/ajazz/ak870-plus-gaming-mechanical-keyboard-8000mah-bluetooth-2-4g-wireless-wired-5-layer---white.png"
-   },
-   {
-    "name": "Blue White Navy",
-    "file": "/products/ajazz/ak870-plus-gaming-mechanical-keyboard-8000mah-bluetooth-2-4g-wireless-wired-5-layer---blue-white-navy.png"
    }
   ]
  },
@@ -400,49 +526,23 @@
   "source": "https://ajazzbrand.com/products/ajazz-ak980-v2-keyboard",
   "colors": [
    {
-    "name": "Violet Purple",
-    "file": "/products/ajazz/ak980-v2-gaming-mechanical-keyboard-5000mah-10000mah-hot-swappable-bluetooth-2-4g-wi--violet-purple.png"
-   },
-   {
     "name": "Gray",
     "file": "/products/ajazz/ak980-v2-gaming-mechanical-keyboard-5000mah-10000mah-hot-swappable-bluetooth-2-4g-wi--gray.png"
-   },
-   {
-    "name": "Blue",
-    "file": "/products/ajazz/ak980-v2-gaming-mechanical-keyboard-5000mah-10000mah-hot-swappable-bluetooth-2-4g-wi--blue.png"
-   },
-   {
-    "name": "Glacial Blue",
-    "file": "/products/ajazz/ak980-v2-gaming-mechanical-keyboard-5000mah-10000mah-hot-swappable-bluetooth-2-4g-wi--glacial-blue.png"
    },
    {
     "name": "Pink",
     "file": "/products/ajazz/ak980-v2-gaming-mechanical-keyboard-5000mah-10000mah-hot-swappable-bluetooth-2-4g-wi--pink.png"
    },
    {
-    "name": "Green",
-    "file": "/products/ajazz/ak980-v2-gaming-mechanical-keyboard-5000mah-10000mah-hot-swappable-bluetooth-2-4g-wi--green.png"
-   },
-   {
     "name": "Black",
     "file": "/products/ajazz/ak980-v2-gaming-mechanical-keyboard-5000mah-10000mah-hot-swappable-bluetooth-2-4g-wi--black.png"
-   },
-   {
-    "name": "Blackberry Pink",
-    "file": "/products/ajazz/ak980-v2-gaming-mechanical-keyboard-5000mah-10000mah-hot-swappable-bluetooth-2-4g-wi--blackberry-pink.png"
    }
   ]
  },
  {
   "brand": "ajazz",
-  "name": "AJAZZ AK980 V2 PRO Dual 8K gaming wireless mechanical keyboard, 10000mAh TFT color screen, wireless Bluetooth, hot-swappable",
-  "file": "/products/ajazz/ak980-v2-pro-dual-8k-gaming-wireless-mechanical-keyboard-10000mah-tft-color-screen-w.png",
-  "source": "https://ajazzbrand.com/products/ajazz-ak980-v2-pro"
- },
- {
-  "brand": "ajazz",
   "name": "AJAZZ ALUX68 AIR Bingwang Magnetic Switch Dual 8K Mechanical Keyboard 5000mAh Long Battery Life Wired/wireless /2.4G wireless BT 16 Million Color RGBLighting Effect",
-  "file": "/products/ajazz/alux68-air-bingwang-magnetic-switch-dual-8k-mechanical-keyboard-5000mah-long-battery.png",
+  "file": "/products/ajazz/alux68-air-bingwang-magnetic-switch-dual-8k-mechanical-keyboard-5000mah-long-battery--red.png",
   "source": "https://ajazzbrand.com/products/ajazz-alux68-air"
  },
  {
@@ -598,8 +698,34 @@
  {
   "brand": "ajazz",
   "name": "AJAZZ MK87/MK87 PRO 10000mAh long battery Wireless Bluetooth gaming mechanical keyboard life supports RGB lighting full key hot-swapping",
-  "file": "/products/ajazz/mk87-mk87-pro-10000mah-long-battery-wireless-bluetooth-gaming-mechanical-keyboard-li.png",
-  "source": "https://ajazzbrand.com/products/ajazz-mk870-pro"
+  "file": "/products/ajazz/mk87-mk87-pro-10000mah-long-battery-wireless-bluetooth-gaming-mechanical-keyboard-li--black-white-blue.png",
+  "source": "https://ajazzbrand.com/products/ajazz-mk870-pro",
+  "colors": [
+   {
+    "name": "Cheese Orange",
+    "file": "/products/ajazz/mk87-mk87-pro-10000mah-long-battery-wireless-bluetooth-gaming-mechanical-keyboard-li--cheese-orange.png"
+   },
+   {
+    "name": "Black/White/Blue",
+    "file": "/products/ajazz/mk87-mk87-pro-10000mah-long-battery-wireless-bluetooth-gaming-mechanical-keyboard-li--black-white-blue.png"
+   },
+   {
+    "name": "Transparent",
+    "file": "/products/ajazz/mk87-mk87-pro-10000mah-long-battery-wireless-bluetooth-gaming-mechanical-keyboard-li--transparent.png"
+   },
+   {
+    "name": "White",
+    "file": "/products/ajazz/mk87-mk87-pro-10000mah-long-battery-wireless-bluetooth-gaming-mechanical-keyboard-li--white.png"
+   },
+   {
+    "name": "Transparent Red",
+    "file": "/products/ajazz/mk87-mk87-pro-10000mah-long-battery-wireless-bluetooth-gaming-mechanical-keyboard-li--transparent-red.png"
+   },
+   {
+    "name": "Blue Purple Pink Orange",
+    "file": "/products/ajazz/mk87-mk87-pro-10000mah-long-battery-wireless-bluetooth-gaming-mechanical-keyboard-li--blue-purple-pink-orange.png"
+   }
+  ]
  },
  {
   "brand": "ajazz",
@@ -628,62 +754,104 @@
  {
   "brand": "ajazz",
   "name": "AJAZZ NJ07 MC Lightweight Wireless Mouse for Gaming and Office Use 300mAh Battery, Lightweight 67g Design, PAW3311 Sensor",
-  "file": "/products/ajazz/nj07-mc-lightweight-wireless-mouse-for-gaming-and-office-use-300mah-battery-lightwei.png",
-  "source": "https://ajazzbrand.com/products/ajazz-nj07-mc-lightweight-wireless-mouse-for-gaming-and-office-use-300mah-battery-lightweight-67g-design-paw3311-sensor"
- },
- {
-  "brand": "ajazz",
-  "name": "AJAZZ NJ07 V2 2.4G/Bluetooth/Wired Gaming Mouse PAW3311 Sensor 1K Polling Rate 300mAh Battery 6-Level Adjustable DPI",
-  "file": "/products/ajazz/nj07-v2-2-4g-bluetooth-wired-gaming-mouse-paw3311-sensor-1k-polling-rate-300mah-batt.png",
-  "source": "https://ajazzbrand.com/products/ajazz-nj07-v2-2-4g-bluetooth-wired-gaming-mouse-paw3311-sensor-1k-polling-rate-300mah-battery-6-level-adjustable-dpi"
+  "file": "/products/ajazz/nj07-mc-lightweight-wireless-mouse-for-gaming-and-office-use-300mah-battery-lightwei--black.png",
+  "source": "https://ajazzbrand.com/products/ajazz-nj07-mc-lightweight-wireless-mouse-for-gaming-and-office-use-300mah-battery-lightweight-67g-design-paw3311-sensor",
+  "colors": [
+   {
+    "name": "Black",
+    "file": "/products/ajazz/nj07-mc-lightweight-wireless-mouse-for-gaming-and-office-use-300mah-battery-lightwei--black.png"
+   },
+   {
+    "name": "White",
+    "file": "/products/ajazz/nj07-mc-lightweight-wireless-mouse-for-gaming-and-office-use-300mah-battery-lightwei--white.png"
+   }
+  ]
  },
  {
   "brand": "ajazz",
   "name": "AJAZZ NJ07 Wired/2.4G Wireless/Bluetooth Gaming Mouse 300mAh Battery Lightweight 67g 1000Hz Rebound Rate",
-  "file": "/products/ajazz/nj07-wired-2-4g-wireless-bluetooth-gaming-mouse-300mah-battery-lightweight-67g-1000h.png",
-  "source": "https://ajazzbrand.com/products/ajazz-nj07-wired-2-4g-wireless-bluetooth-gaming-mouse-300mah-battery-lightweight-67g-1000hz-rebound-rate"
+  "file": "/products/ajazz/nj07-wired-2-4g-wireless-bluetooth-gaming-mouse-300mah-battery-lightweight-67g-1000h--black.png",
+  "source": "https://ajazzbrand.com/products/ajazz-nj07-wired-2-4g-wireless-bluetooth-gaming-mouse-300mah-battery-lightweight-67g-1000hz-rebound-rate",
+  "colors": [
+   {
+    "name": "Black",
+    "file": "/products/ajazz/nj07-wired-2-4g-wireless-bluetooth-gaming-mouse-300mah-battery-lightweight-67g-1000h--black.png"
+   },
+   {
+    "name": "White",
+    "file": "/products/ajazz/nj07-wired-2-4g-wireless-bluetooth-gaming-mouse-300mah-battery-lightweight-67g-1000h--white.png"
+   }
+  ]
  },
  {
   "brand": "ajazz",
   "name": "AJAZZ NJ08 Gaming Mouse mouseAll-round type Wired/2.4G Wireless/Bluetooth Type-C charging",
-  "file": "/products/ajazz/nj08-gaming-mouse-mouseall-round-type-wired-2-4g-wireless-bluetooth-type-c-charging.png",
-  "source": "https://ajazzbrand.com/products/ajazz-nj08-gaming-mouse-mouseall-round-type-wired-2-4g-wireless-bluetooth-type-c-charging"
+  "file": "/products/ajazz/nj08-gaming-mouse-mouseall-round-type-wired-2-4g-wireless-bluetooth-type-c-charging--black.png",
+  "source": "https://ajazzbrand.com/products/ajazz-nj08-gaming-mouse-mouseall-round-type-wired-2-4g-wireless-bluetooth-type-c-charging",
+  "colors": [
+   {
+    "name": "Black",
+    "file": "/products/ajazz/nj08-gaming-mouse-mouseall-round-type-wired-2-4g-wireless-bluetooth-type-c-charging--black.png"
+   },
+   {
+    "name": "White",
+    "file": "/products/ajazz/nj08-gaming-mouse-mouseall-round-type-wired-2-4g-wireless-bluetooth-type-c-charging--white.png"
+   }
+  ]
  },
  {
   "brand": "ajazz",
   "name": "AJAZZ NJ08 MC Wireless Gaming Mouse 300mAh high-capacity battery 6-level DPI adjustment, right-handed design",
-  "file": "/products/ajazz/nj08-mc-wireless-gaming-mouse-300mah-high-capacity-battery-6-level-dpi-adjustment-ri.png",
-  "source": "https://ajazzbrand.com/products/ajazz-nj08-mc-wireless-gaming-mouse-300mah-high-capacity-battery-6-level-dpi-adjustment-right-handed-design"
+  "file": "/products/ajazz/nj08-mc-wireless-gaming-mouse-300mah-high-capacity-battery-6-level-dpi-adjustment-ri--black.png",
+  "source": "https://ajazzbrand.com/products/ajazz-nj08-mc-wireless-gaming-mouse-300mah-high-capacity-battery-6-level-dpi-adjustment-right-handed-design",
+  "colors": [
+   {
+    "name": "Black",
+    "file": "/products/ajazz/nj08-mc-wireless-gaming-mouse-300mah-high-capacity-battery-6-level-dpi-adjustment-ri--black.png"
+   },
+   {
+    "name": "White",
+    "file": "/products/ajazz/nj08-mc-wireless-gaming-mouse-300mah-high-capacity-battery-6-level-dpi-adjustment-ri--white.png"
+   }
+  ]
  },
  {
   "brand": "ajazz",
   "name": "AJAZZ NJ08 ULTRA Wireless Gaming Mouse High-capacity 300mAh battery 6-level adjustable DPI Ergonomic right-handed design",
-  "file": "/products/ajazz/nj08-ultra-wireless-gaming-mouse-high-capacity-300mah-battery-6-level-adjustable-dpi.png",
+  "file": "/products/ajazz/nj08-ultra-wireless-gaming-mouse-high-capacity-300mah-battery-6-level-adjustable-dpi--black.png",
   "source": "https://ajazzbrand.com/products/ajazz-nj08-ultra-wireless-gaming-mouse-high-capacity-300mah-battery-6-level-adjustable-dpi-ergonomic-right-handed-design"
  },
  {
   "brand": "ajazz",
   "name": "AJAZZ NJ08 V2 Wireless Gaming Mouse with Screen (PAW3311) OLED Display 1000Hz Polling Rate Wired/Bluetooth/2.4G Connectivity RGB Lighting 24000 DPI",
-  "file": "/products/ajazz/nj08-v2-wireless-gaming-mouse-with-screen.png",
+  "file": "/products/ajazz/nj08-v2-wireless-gaming-mouse-with-screen--white.png",
   "source": "https://ajazzbrand.com/products/ajazz-nj08-v2-wireless-gaming-mouse-with-screen-paw3311-oled-display-1000hz-polling-rate-wired-bluetooth-2-4g-connectivity-rgb-lighting-24000-dpi"
  },
  {
   "brand": "ajazz",
   "name": "AJAZZ NJ11 Wireless Gaming Mouse with 1000Hz Polling Rate 6-Level Adjustable DPI 300mAh High-Capacity Battery Lightweight Design",
-  "file": "/products/ajazz/nj11-wireless-gaming-mouse-with-1000hz-polling-rate-6-level-adjustable-dpi-300mah-hi.png",
+  "file": "/products/ajazz/nj11-wireless-gaming-mouse-with-1000hz-polling-rate-6-level-adjustable-dpi-300mah-hi--white.png",
   "source": "https://ajazzbrand.com/products/ajazz-nj11-wireless-gaming-mouse-with-1000hz-polling-rate-6-level-adjustable-dpi-300mah-high-capacity-battery-lightweight-design"
  },
  {
   "brand": "ajazz",
-  "name": "AJAZZ Pixel68 Dot matrix large screen mechanical keyboard",
-  "file": "/products/ajazz/pixel68-dot-matrix-large-screen-mechanical-keyboard.png",
-  "source": "https://ajazzbrand.com/products/ajazz-pixel68"
- },
- {
-  "brand": "ajazz",
   "name": "MechLands AJAZZ AJ139 V2 MC Gaming Mouse with Charging Base, Adjustable 12,000 DPI, PAW3311 Sensor, 3 Modes Wireless Mouse, 500mAh Battery, 1000 Polling Rate, 66g Lightweight, Win/Mac",
-  "file": "/products/ajazz/mechlands-ajazz-aj139-v2-mc-gaming-mouse-with-charging-base-adjustable-12-000-dpi-paw3311-.png",
-  "source": "https://ajazzbrand.com/products/aj139-v2-series-mouse"
+  "file": "/products/ajazz/mechlands-ajazz-aj139-v2-mc-gaming-mouse-with-charging-base-adjustable-12-000-dpi-paw3311---black.png",
+  "source": "https://ajazzbrand.com/products/aj139-v2-series-mouse",
+  "colors": [
+   {
+    "name": "Black",
+    "file": "/products/ajazz/mechlands-ajazz-aj139-v2-mc-gaming-mouse-with-charging-base-adjustable-12-000-dpi-paw3311---black.png"
+   },
+   {
+    "name": "White",
+    "file": "/products/ajazz/mechlands-ajazz-aj139-v2-mc-gaming-mouse-with-charging-base-adjustable-12-000-dpi-paw3311---white.png"
+   },
+   {
+    "name": "Red",
+    "file": "/products/ajazz/mechlands-ajazz-aj139-v2-mc-gaming-mouse-with-charging-base-adjustable-12-000-dpi-paw3311---red.png"
+   }
+  ]
  },
  {
   "brand": "attackshark",
@@ -2066,10 +2234,6 @@
    {
     "name": "Blackberry (With Coiled Pro Cable)",
     "file": "/products/attackshark/x85-wireless-mechanical-keyboard--blackberry-with-coiled-pro-cable.png"
-   },
-   {
-    "name": "Purple",
-    "file": "/products/attackshark/x85-wireless-mechanical-keyboard--purple.png"
    }
   ]
  },
@@ -2271,12 +2435,6 @@
  },
  {
   "brand": "aula",
-  "name": "AULA AL107 TWS Wireless Earbuds",
-  "file": "/products/aula/al107-tws-wireless-earbuds.png",
-  "source": "https://www.aulastar.com/aula-audio/100.html"
- },
- {
-  "brand": "aula",
   "name": "AULA AM 206 Wireless Mouse",
   "file": "/products/aula/am-206-wireless-mouse.png",
   "source": "https://www.aulastar.com/gaming-mouse/687.html"
@@ -2301,12 +2459,6 @@
  },
  {
   "brand": "aula",
-  "name": "AULA F108PRO Mechanical Keyboard",
-  "file": "/products/aula/f108pro-mechanical-keyboard.png",
-  "source": "https://www.aulastar.com/mechanical-keyboard/846.html"
- },
- {
-  "brand": "aula",
   "name": "AULA F108PRO V2 Mechanical Keyboard",
   "file": "/products/aula/f108pro-v2-mechanical-keyboard.png",
   "source": "https://www.aulastar.com/mechanical-keyboard/482.html"
@@ -2325,12 +2477,6 @@
  },
  {
   "brand": "aula",
-  "name": "AULA F21 Mechanical Numeric keyboard",
-  "file": "/products/aula/f21-mechanical-numeric-keyboard.png",
-  "source": "https://www.aulastar.com/gaming-keyboard/163.html"
- },
- {
-  "brand": "aula",
   "name": "AULA F3010 Menbrane Gaming Keyboard",
   "file": "/products/aula/f3010-menbrane-gaming-keyboard.png",
   "source": "https://www.aulastar.com/gaming-keyboard/39.html"
@@ -2340,12 +2486,6 @@
   "name": "AULA F3032 hot sale gaming keyboard  wat",
   "file": "/products/aula/f3032-hot-sale-gaming-keyboard-wat.png",
   "source": "https://www.aulastar.com/gaming-keyboard/43.html"
- },
- {
-  "brand": "aula",
-  "name": "AULA F3050 Custom Mechanical Keyboard",
-  "file": "/products/aula/f3050-custom-mechanical-keyboard.png",
-  "source": "https://www.aulastar.com/gaming-keyboard/182.html"
  },
  {
   "brand": "aula",
@@ -2589,12 +2729,6 @@
  },
  {
   "brand": "aula",
-  "name": "AULA SC800MAX Gaming Mouse",
-  "file": "/products/aula/sc800max-gaming-mouse.png",
-  "source": "https://www.aulastar.com/gaming-mouse/837.html"
- },
- {
-  "brand": "aula",
   "name": "AULA SC900 Gaming Mouse",
   "file": "/products/aula/sc900-gaming-mouse.png",
   "source": "https://www.aulastar.com/gaming-mouse/442.html"
@@ -2643,27 +2777,9 @@
  },
  {
   "brand": "corsair",
-  "name": "Corsair DARK CORE RGB PRO WIRELESS GAMING MOUSE CH 9315411 NA",
-  "file": "/products/corsair/dark-core-rgb-pro-wireless-gaming-mouse-ch-9315411-na.png",
-  "source": "https://www.corsair.com/us/en/p/gaming-mouse/ch-9315411-na/dark-core-rgb-pro-wireless-gaming-mouse-ch-9315411-na"
- },
- {
-  "brand": "corsair",
-  "name": "Corsair DARKSTAR WIRELESS RGB MMO GAMING MOUSE CH 931A011 NA",
-  "file": "/products/corsair/darkstar-wireless-rgb-mmo-gaming-mouse-ch-931a011-na.png",
-  "source": "https://www.corsair.com/us/en/p/gaming-mouse/ch-931a011-na/darkstar-wireless-rgb-mmo-gaming-mouse-ch-931a011-na"
- },
- {
-  "brand": "corsair",
   "name": "Corsair DOOM THE DARK AGES HS80 RGB WIRELESS",
   "file": "/products/corsair/doom-the-dark-ages-hs80-rgb-wireless.png",
   "source": "https://www.corsair.com/us/en/p/gaming-headsets/ca-901123e-ww/doom-the-dark-ages-hs80-rgb-wireless-ca-901123e-ww"
- },
- {
-  "brand": "corsair",
-  "name": "Corsair DOOM THE DARK AGES M75 WIRELESS CH 931D01R NA",
-  "file": "/products/corsair/doom-the-dark-ages-m75-wireless-ch-931d01r-na.png",
-  "source": "https://www.corsair.com/us/en/p/gaming-mouse/ch-931d01r-na/doom-the-dark-ages-m75-wireless-ch-931d01r-na"
  },
  {
   "brand": "corsair",
@@ -2692,12 +2808,6 @@
     "file": "/products/corsair/hs35-v3-wireless-gaming-headset--white.png"
    }
   ]
- },
- {
-  "brand": "corsair",
-  "name": "Corsair HS55 WIRELESS CORE GAMING HEADSET GRAPHITE GRAY",
-  "file": "/products/corsair/hs55-wireless-core-gaming-headset--graphite-gray.png",
-  "source": "https://www.corsair.com/us/en/p/gaming-headsets/ca-9011291-na/hs55-wireless-core-gaming-headset-graphite-gray-ca-9011291-na"
  },
  {
   "brand": "corsair",
@@ -2769,17 +2879,7 @@
   "brand": "corsair",
   "name": "Corsair HS80 RGB WIRELESS PREMIUM GAMING HEADSET WITH SPATIAL AUDIO CARBON",
   "file": "/products/corsair/hs80-rgb-wireless-premium-gaming-headset-with-spatial-audio--carbon.png",
-  "source": "https://www.corsair.com/us/en/p/gaming-headsets/ca-9011235-na/hs80-rgb-wireless-premium-gaming-headset-with-spatial-audio-carbon-ca-9011235-na",
-  "colors": [
-   {
-    "name": "Carbon",
-    "file": "/products/corsair/hs80-rgb-wireless-premium-gaming-headset-with-spatial-audio--carbon.png"
-   },
-   {
-    "name": "White",
-    "file": "/products/corsair/hs80-rgb-wireless-premium-gaming-headset-with-spatial-audio--white.png"
-   }
-  ]
+  "source": "https://www.corsair.com/us/en/p/gaming-headsets/ca-9011235-na/hs80-rgb-wireless-premium-gaming-headset-with-spatial-audio-carbon-ca-9011235-na"
  },
  {
   "brand": "corsair",
@@ -2801,21 +2901,9 @@
  },
  {
   "brand": "corsair",
-  "name": "Corsair K65 PLUS WIRELESS 75 PERCENT RGB MECHANICAL GAMING KEYBOARD CH 91D401L NA",
-  "file": "/products/corsair/k65-plus-wireless-75-percent-rgb-mechanical-gaming-keyboard-ch-91d401l-na.png",
-  "source": "https://www.corsair.com/us/en/p/keyboards/ch-91d401l-na/k65-plus-wireless-75-percent-rgb-mechanical-gaming-keyboard-ch-91d401l-na"
- },
- {
-  "brand": "corsair",
   "name": "Corsair K65 PLUS WIRELESS 75 RGB MECHANICAL GAMING KEYBOARD CALL OF DUTY BLACK OPS 6 EDITION CH 91D471E NA",
   "file": "/products/corsair/ch-91d471e-na--black.png",
   "source": "https://www.corsair.com/us/en/p/keyboards/ch-91d471e-na/k65-plus-wireless-75-rgb-mechanical-gaming-keyboard-call-of-duty-black-ops-6-edition-ch-91d471e-na"
- },
- {
-  "brand": "corsair",
-  "name": "Corsair K65 PLUS WIRELESS 75 RGB MECHANICAL GAMING KEYBOARD CALL OF DUTY BLACK OPS 7 EDITION CH 91B4BCD NA",
-  "file": "/products/corsair/ch-91b4bcd-na--black.png",
-  "source": "https://www.corsair.com/us/en/p/keyboards/ch-91b4bcd-na/k65-plus-wireless-75-rgb-mechanical-gaming-keyboard-call-of-duty-black-ops-7-edition-ch-91b4bcd-na"
  },
  {
   "brand": "corsair",
@@ -2825,27 +2913,9 @@
  },
  {
   "brand": "corsair",
-  "name": "Corsair K65 PLUS WIRELESS 75 RGB MECHANICAL GAMING KEYBOARD WITCHER 3 WILD HUNT 10TH ANNIVERSARY EDITION CH 91B4BBD NA",
-  "file": "/products/corsair/ch-91b4bbd-na.png",
-  "source": "https://www.corsair.com/us/en/p/keyboards/ch-91b4bbd-na/k65-plus-wireless-75-rgb-mechanical-gaming-keyboard-witcher-3-wild-hunt-10th-anniversary-edition-ch-91b4bbd-na"
- },
- {
-  "brand": "corsair",
-  "name": "Corsair K65 PLUS WIRELESS MECHANICAL GAMING KEYBOARD ATOMIC PURPLE CH 91D421E NA",
-  "file": "/products/corsair/k65-plus-wireless-mechanical-gaming-keyboard-atomic-ch-91d421e-na--purple.png",
-  "source": "https://www.corsair.com/us/en/p/keyboards/ch-91d421e-na/k65-plus-wireless-mechanical-gaming-keyboard-atomic-purple-ch-91d421e-na"
- },
- {
-  "brand": "corsair",
   "name": "Corsair K65 PLUS WIRELESS TACTILE 75 RGB MECHANICAL GAMING KEYBOARD CH 91D441F NA",
   "file": "/products/corsair/k65-plus-wireless-tactile-75-rgb-mechanical-gaming-keyboard-ch-91d441f-na.png",
   "source": "https://www.corsair.com/us/en/p/keyboards/ch-91d441f-na/k65-plus-wireless-tactile-75-rgb-mechanical-gaming-keyboard-ch-91d441f-na"
- },
- {
-  "brand": "corsair",
-  "name": "Corsair K70 CORE TKL WIRELESS RGB MECHANICAL GAMING KEYBOARD CH 914901E NA",
-  "file": "/products/corsair/k70-core-tkl-wireless-rgb-mechanical-gaming-keyboard-ch-914901e-na.png",
-  "source": "https://www.corsair.com/us/en/p/keyboards/ch-914901e-na/k70-core-tkl-wireless-rgb-mechanical-gaming-keyboard-ch-914901e-na"
  },
  {
   "brand": "corsair",
@@ -2861,27 +2931,9 @@
  },
  {
   "brand": "corsair",
-  "name": "Corsair KATAR PRO WIRELESS GAMING MOUSE CH 931C011 NA",
-  "file": "/products/corsair/katar-pro-wireless-gaming-mouse-ch-931c011-na.png",
-  "source": "https://www.corsair.com/us/en/p/gaming-mouse/ch-931c011-na/katar-pro-wireless-gaming-mouse-ch-931c011-na"
- },
- {
-  "brand": "corsair",
   "name": "Corsair M55 WIRELESS GAMING MOUSE CH 931F000 WW",
   "file": "/products/corsair/m55-wireless-gaming-mouse-ch-931f000-ww.png",
   "source": "https://www.corsair.com/us/en/p/gaming-mouse/ch-931f000-ww/m55-wireless-gaming-mouse-ch-931f000-ww"
- },
- {
-  "brand": "corsair",
-  "name": "Corsair M65 RGB ULTRA WIRELESS TUNABLE FPS GAMING MOUSE CH 9319411 NA2",
-  "file": "/products/corsair/m65-rgb-ultra-wireless-tunable-fps-gaming-mouse-ch-9319411-na2.png",
-  "source": "https://www.corsair.com/us/en/p/gaming-mouse/ch-9319411-na2/m65-rgb-ultra-wireless-tunable-fps-gaming-mouse-ch-9319411-na2"
- },
- {
-  "brand": "corsair",
-  "name": "Corsair M65 RGB ULTRA WIRELESS TUNABLE FPS GAMING MOUSEWHITE CH 9319511 NA2",
-  "file": "/products/corsair/m65-rgb-ultra-wireless-tunable-fps-gaming-mousewhite-ch-9319511-na2.png",
-  "source": "https://www.corsair.com/us/en/p/gaming-mouse/ch-9319511-na2/m65-rgb-ultra-wireless-tunable-fps-gaming-mousewhite-ch-9319511-na2"
  },
  {
   "brand": "corsair",
@@ -3023,24 +3075,6 @@
  },
  {
   "brand": "corsair",
-  "name": "Corsair VANGUARD 96 WIRELESS MECHANICAL GAMING KEYBOARD CH 91F901E NA",
-  "file": "/products/corsair/vanguard-96-wireless-mechanical-gaming-keyboard-ch-91f901e-na.png",
-  "source": "https://www.corsair.com/us/en/p/keyboards/ch-91f901e-na/vanguard-96-wireless-mechanical-gaming-keyboard-ch-91f901e-na"
- },
- {
-  "brand": "corsair",
-  "name": "Corsair VANGUARD AIR 99 WIRELESS OPTICAL MECHANICAL GAMING KEYBOARD BLACK CH 91HA01B NA",
-  "file": "/products/corsair/vanguard-air-99-wireless-optical-mechanical-gaming-keyboard-ch-91ha01b-na--black.png",
-  "source": "https://www.corsair.com/us/en/p/keyboards/ch-91ha01b-na/vanguard-air-99-wireless-optical-mechanical-gaming-keyboard-black-ch-91ha01b-na"
- },
- {
-  "brand": "corsair",
-  "name": "Corsair VANGUARD AIR 99 WIRELESS OPTICAL MECHANICAL GAMING KEYBOARD WHITE CH 91H901B NA",
-  "file": "/products/corsair/vanguard-air-99-wireless-optical-mechanical-gaming-keyboard-ch-91h901b-na--white.png",
-  "source": "https://www.corsair.com/us/en/p/keyboards/ch-91h901b-na/vanguard-air-99-wireless-optical-mechanical-gaming-keyboard-white-ch-91h901b-na"
- },
- {
-  "brand": "corsair",
   "name": "Corsair VIRTUOSO MAX WIRELESS FOR XBOX GAMING HEADSET CARBON",
   "file": "/products/corsair/virtuoso-max-wireless-for-xbox-gaming-headset--carbon.png",
   "source": "https://www.corsair.com/us/en/p/gaming-headsets/ca-9011374-ww/virtuoso-max-wireless-for-xbox-gaming-headset-carbon-ca-9011374-ww"
@@ -3064,40 +3098,14 @@
  {
   "brand": "corsair",
   "name": "Corsair VIRTUOSO RGB WIRELESS HIGH FIDELITY GAMING HEADSET CARBON",
-  "file": "/products/corsair/virtuoso-rgb-wireless-high-fidelity-gaming-headset--carbon.png",
-  "source": "https://www.corsair.com/us/en/p/gaming-headsets/ca-9011185-na/virtuoso-rgb-wireless-high-fidelity-gaming-headset-carbon-ca-9011185-na",
-  "colors": [
-   {
-    "name": "Carbon",
-    "file": "/products/corsair/virtuoso-rgb-wireless-high-fidelity-gaming-headset--carbon.png"
-   },
-   {
-    "name": "White",
-    "file": "/products/corsair/virtuoso-rgb-wireless-high-fidelity-gaming-headset--white.png"
-   }
-  ]
+  "file": "/products/corsair/virtuoso-rgb-wireless-high-fidelity-gaming-headset--white.png",
+  "source": "https://www.corsair.com/us/en/p/gaming-headsets/ca-9011185-na/virtuoso-rgb-wireless-high-fidelity-gaming-headset-carbon-ca-9011185-na"
  },
  {
   "brand": "corsair",
   "name": "Corsair VIRTUOSO RGB WIRELESS XT HIGH FIDELITY GAMING HEADSET SLATE",
   "file": "/products/corsair/virtuoso-rgb-wireless-xt-high-fidelity-gaming-headset--slate.png",
   "source": "https://www.corsair.com/us/en/p/gaming-headsets/ca-9011188-na/virtuoso-rgb-wireless-xt-high-fidelity-gaming-headset-slate-ca-9011188-na"
- },
- {
-  "brand": "corsair",
-  "name": "Corsair VOID RGB ELITE WIRELESS PREMIUM GAMING HEADSET WITH 7 1 SURROUND SOUND CARBON",
-  "file": "/products/corsair/void-rgb-elite-wireless-premium-gaming-headset-with-7-1-surround-sound--carbon.png",
-  "source": "https://www.corsair.com/us/en/p/gaming-headsets/ca-9011201-na/void-rgb-elite-wireless-premium-gaming-headset-with-7-1-surround-sound-carbon-ca-9011201-na",
-  "colors": [
-   {
-    "name": "Carbon",
-    "file": "/products/corsair/void-rgb-elite-wireless-premium-gaming-headset-with-7-1-surround-sound--carbon.png"
-   },
-   {
-    "name": "White",
-    "file": "/products/corsair/void-rgb-elite-wireless-premium-gaming-headset-with-7-1-surround-sound--white.png"
-   }
-  ]
  },
  {
   "brand": "corsair",
@@ -3980,7 +3988,7 @@
  {
   "brand": "keychron",
   "name": "Keychron Black Myth Wukong Wireless Mechanical Keyboard",
-  "file": "/products/keychron/myth-wukong-wireless-mechanical-keyboard.png",
+  "file": "/products/keychron/myth-wukong-wireless-mechanical-keyboard--ttc-golden-pink.png",
   "source": "https://www.keychron.com/products/wukong"
  },
  {
@@ -4171,12 +4179,6 @@
  },
  {
   "brand": "keychron",
-  "name": "Keychron J5 HE Wireless Magnetic Switch Keyboard",
-  "file": "/products/keychron/j5-he-wireless-magnetic-switch-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-j5-he-wireless-magnetic-switch-keyboard"
- },
- {
-  "brand": "keychron",
   "name": "Keychron J5 QMK Wireless Mechanical Keyboard",
   "file": "/products/keychron/j5-qmk-wireless-mechanical-keyboard--black.png",
   "source": "https://www.keychron.com/products/keychron-j5-qmk-wireless-mechanical-keyboard",
@@ -4204,44 +4206,138 @@
  {
   "brand": "keychron",
   "name": "Keychron K0 Max QMK Wireless Custom Number Pad",
-  "file": "/products/keychron/k0-max-qmk-wireless-custom-number-pad.png",
-  "source": "https://www.keychron.com/products/keychron-k0-max-qmk-wireless-custom-number-pad"
+  "file": "/products/keychron/k0-max-qmk-wireless-custom-number-pad--red.png",
+  "source": "https://www.keychron.com/products/keychron-k0-max-qmk-wireless-custom-number-pad",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k0-max-qmk-wireless-custom-number-pad--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k0-max-qmk-wireless-custom-number-pad--brown.png"
+   },
+   {
+    "name": "Banana",
+    "file": "/products/keychron/k0-max-qmk-wireless-custom-number-pad--banana.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K1 Max QMK Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/k1-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-k1-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/k1-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-k1-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k1-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k1-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K1 Max QMK/VIA Wireless Custom Mechanical Keyboard",
-  "file": "/products/keychron/k1-max-qmk-via-wireless-custom-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k1-max-qmk-via-wireless-custom-mechanical-keyboard"
+  "file": "/products/keychron/k1-max-qmk-via-wireless-custom-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k1-max-qmk-via-wireless-custom-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k1-max-qmk-via-wireless-custom-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k1-max-qmk-via-wireless-custom-mechanical-keyboard--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K1 Pro QMK/VIA Wireless Custom Mechanical Keyboard",
-  "file": "/products/keychron/k1-pro-qmk-via-wireless-custom-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k1-pro-qmk-via-wireless-custom-mechanical-keyboard"
+  "file": "/products/keychron/k1-pro-qmk-via-wireless-custom-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k1-pro-qmk-via-wireless-custom-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k1-pro-qmk-via-wireless-custom-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k1-pro-qmk-via-wireless-custom-mechanical-keyboard--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K1 Pro QMK/VIA Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/k1-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-k1-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/k1-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-k1-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k1-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k1-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K1 QMK Wireless Mechanical Keyboard (ISO Layout) - Version 6",
-  "file": "/products/keychron/k1-qmk-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k1-qmk-wireless-mechanical-keyboard-iso-layout-version-6"
+  "file": "/products/keychron/k1-qmk-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k1-qmk-wireless-mechanical-keyboard-iso-layout-version-6",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k1-qmk-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k1-qmk-wireless-mechanical-keyboard--brown.png"
+   },
+   {
+    "name": "Keychron Milk Pom Switch  Banana",
+    "file": "/products/keychron/k1-qmk-wireless-mechanical-keyboard--keychron-milk-pom-switch-banana.png"
+   },
+   {
+    "name": "Banana",
+    "file": "/products/keychron/k1-qmk-wireless-mechanical-keyboard--banana.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K1 SE Wireless Mechanical Keyboard (Japan JIS Layout) - Version 5",
-  "file": "/products/keychron/k1-se-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k1-se-wireless-mechanical-keyboard-japan-jis-layout-version-5"
+  "file": "/products/keychron/k1-se-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k1-se-wireless-mechanical-keyboard-japan-jis-layout-version-5",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k1-se-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k1-se-wireless-mechanical-keyboard--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k1-se-wireless-mechanical-keyboard--brown.png"
+   },
+   {
+    "name": "Banana",
+    "file": "/products/keychron/k1-se-wireless-mechanical-keyboard--banana.png"
+   },
+   {
+    "name": "Mint",
+    "file": "/products/keychron/k1-se-wireless-mechanical-keyboard--mint.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -4252,8 +4348,30 @@
  {
   "brand": "keychron",
   "name": "Keychron K1 Wireless Mechanical Keyboard (Version 5)",
-  "file": "/products/keychron/k1-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k1-wireless-mechanical-keyboard"
+  "file": "/products/keychron/k1-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k1-wireless-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k1-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k1-wireless-mechanical-keyboard--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k1-wireless-mechanical-keyboard--brown.png"
+   },
+   {
+    "name": "Banana",
+    "file": "/products/keychron/k1-wireless-mechanical-keyboard--banana.png"
+   },
+   {
+    "name": "Mint",
+    "file": "/products/keychron/k1-wireless-mechanical-keyboard--mint.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -4320,14 +4438,42 @@
  {
   "brand": "keychron",
   "name": "Keychron K10 Pro QMK/VIA Wireless Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/k10-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-k10-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/k10-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-k10-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k10-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k10-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K10 QMK Wireless Mechanical Keyboard (ISO Layout) - Version 2",
-  "file": "/products/keychron/k10-qmk-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k10-qmk-wireless-mechanical-keyboard-iso-layout-version-2"
+  "file": "/products/keychron/k10-qmk-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k10-qmk-wireless-mechanical-keyboard-iso-layout-version-2",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k10-qmk-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k10-qmk-wireless-mechanical-keyboard--brown.png"
+   },
+   {
+    "name": "Keychron Super Switch Banana",
+    "file": "/products/keychron/k10-qmk-wireless-mechanical-keyboard--keychron-super-switch-banana.png"
+   },
+   {
+    "name": "Banana",
+    "file": "/products/keychron/k10-qmk-wireless-mechanical-keyboard--banana.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -4338,20 +4484,58 @@
  {
   "brand": "keychron",
   "name": "Keychron K10 Wireless Mechanical Keyboard",
-  "file": "/products/keychron/k10-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k10-wireless-mechanical-keyboard"
+  "file": "/products/keychron/k10-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k10-wireless-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k10-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k10-wireless-mechanical-keyboard--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k10-wireless-mechanical-keyboard--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K11 Max (Alice Layout) QMK/VIA Wireless Custom Mechanical Keyboard",
-  "file": "/products/keychron/k11-max.png",
-  "source": "https://www.keychron.com/products/keychron-k11-max-qmk-via-wireless-custom-mechanical-keyboard"
+  "file": "/products/keychron/k11-max--red.png",
+  "source": "https://www.keychron.com/products/keychron-k11-max-qmk-via-wireless-custom-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k11-max--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k11-max--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K11 Pro (Alice Layout) QMK/VIA Wireless Custom Mechanical Keyboard",
-  "file": "/products/keychron/k11-pro.png",
-  "source": "https://www.keychron.com/products/keychron-k11-pro-alice-layout-qmk-via-wireless-custom-mechanical-keyboard"
+  "file": "/products/keychron/k11-pro--red.png",
+  "source": "https://www.keychron.com/products/keychron-k11-pro-alice-layout-qmk-via-wireless-custom-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k11-pro--red.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k11-pro--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k11-pro--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -4376,32 +4560,94 @@
  {
   "brand": "keychron",
   "name": "Keychron K12 Wireless Mechanical Keyboard",
-  "file": "/products/keychron/k12-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k12-wireless-mechanical-keyboard"
+  "file": "/products/keychron/k12-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k12-wireless-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k12-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k12-wireless-mechanical-keyboard--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k12-wireless-mechanical-keyboard--brown.png"
+   },
+   {
+    "name": "Banana",
+    "file": "/products/keychron/k12-wireless-mechanical-keyboard--banana.png"
+   },
+   {
+    "name": "Mint",
+    "file": "/products/keychron/k12-wireless-mechanical-keyboard--mint.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K13 Max QMK Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/k13-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-k13-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/k13-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-k13-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k13-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k13-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K13 Max QMK/VIA Wireless Custom Mechanical Keyboard",
-  "file": "/products/keychron/k13-max-qmk-via-wireless-custom-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k13-max-qmk-via-wireless-custom-mechanical-keyboard"
+  "file": "/products/keychron/k13-max-qmk-via-wireless-custom-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k13-max-qmk-via-wireless-custom-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k13-max-qmk-via-wireless-custom-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k13-max-qmk-via-wireless-custom-mechanical-keyboard--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K13 Pro QMK/VIA Wireless Custom Mechanical Keyboard",
-  "file": "/products/keychron/k13-pro-qmk-via-wireless-custom-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k13-pro-qmk-via-wireless-custom-mechanical-keyboard"
+  "file": "/products/keychron/k13-pro-qmk-via-wireless-custom-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k13-pro-qmk-via-wireless-custom-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k13-pro-qmk-via-wireless-custom-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k13-pro-qmk-via-wireless-custom-mechanical-keyboard--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K13 Pro QMK/VIA Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/k13-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-k13-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/k13-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-k13-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k13-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k13-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -4426,44 +4672,138 @@
  {
   "brand": "keychron",
   "name": "Keychron K14 Wireless Mechanical Keyboard",
-  "file": "/products/keychron/k14-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k14-wireless-mechanical-keyboard"
+  "file": "/products/keychron/k14-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k14-wireless-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k14-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k14-wireless-mechanical-keyboard--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k14-wireless-mechanical-keyboard--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K15 Max (Alice Layout) QMK Wireless Custom Mechanical Keyboard",
-  "file": "/products/keychron/k15-max.png",
-  "source": "https://www.keychron.com/products/keychron-k15-max-alice-layout-qmk-wireless-custom-mechanical-keyboard"
+  "file": "/products/keychron/k15-max--red.png",
+  "source": "https://www.keychron.com/products/keychron-k15-max-alice-layout-qmk-wireless-custom-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k15-max--red.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k15-max--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k15-max--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K15 Pro (Alice Layout) QMK/VIA Wireless Custom Mechanical Keyboard",
-  "file": "/products/keychron/k15-pro.png",
-  "source": "https://www.keychron.com/products/keychron-k15-pro-alice-layout-qmk-via-wireless-custom-mechanical-keyboard"
+  "file": "/products/keychron/k15-pro--red.png",
+  "source": "https://www.keychron.com/products/keychron-k15-pro-alice-layout-qmk-via-wireless-custom-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k15-pro--red.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k15-pro--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k15-pro--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K17 Max QMK Wireless Custom Mechanical Keyboard",
-  "file": "/products/keychron/k17-max-qmk-wireless-custom-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k17-max-qmk-via-wireless-custom-mechanical-keyboard"
+  "file": "/products/keychron/k17-max-qmk-wireless-custom-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k17-max-qmk-via-wireless-custom-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k17-max-qmk-wireless-custom-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k17-max-qmk-wireless-custom-mechanical-keyboard--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k17-max-qmk-wireless-custom-mechanical-keyboard--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K17 Max QMK Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/k17-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-k17-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/k17-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-k17-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k17-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k17-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K17 Pro QMK/VIA Wireless Custom Mechanical Keyboard",
-  "file": "/products/keychron/k17-pro-qmk-via-wireless-custom-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k17-pro-alice-layout-qmk-via-wireless-custom-mechanical-keyboard"
+  "file": "/products/keychron/k17-pro-qmk-via-wireless-custom-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k17-pro-alice-layout-qmk-via-wireless-custom-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k17-pro-qmk-via-wireless-custom-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k17-pro-qmk-via-wireless-custom-mechanical-keyboard--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k17-pro-qmk-via-wireless-custom-mechanical-keyboard--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K2 (Hot-swappable) Wireless Mechanical Keyboard (Version 2)",
-  "file": "/products/keychron/k2.png",
-  "source": "https://www.keychron.com/products/keychron-k2-hot-swappable-wireless-mechanical-keyboard"
+  "file": "/products/keychron/k2--red.png",
+  "source": "https://www.keychron.com/products/keychron-k2-hot-swappable-wireless-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k2--red.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k2--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k2--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -4508,14 +4848,42 @@
  {
   "brand": "keychron",
   "name": "Keychron K2 Max QMK Wireless Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/k2-max-qmk-wireless-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-k2-max-qmk-wireless-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/k2-max-qmk-wireless-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-k2-max-qmk-wireless-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k2-max-qmk-wireless-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k2-max-qmk-wireless-mechanical-keyboard-iso-layout-collection--brown.png"
+   },
+   {
+    "name": "Keychron Super Banana",
+    "file": "/products/keychron/k2-max-qmk-wireless-mechanical-keyboard-iso-layout-collection--keychron-super-banana.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K2 Non-Backlight Wireless Mechanical Keyboard",
-  "file": "/products/keychron/k2-non-backlight-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k2-non-backlight-wireless-mechanical-keyboard"
+  "file": "/products/keychron/k2-non-backlight-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k2-non-backlight-wireless-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k2-non-backlight-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k2-non-backlight-wireless-mechanical-keyboard--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k2-non-backlight-wireless-mechanical-keyboard--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -4536,14 +4904,42 @@
  {
   "brand": "keychron",
   "name": "Keychron K2 Pro QMK/VIA Wireless Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/k2-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-k2-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/k2-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-k2-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k2-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k2-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K2 QMK Wireless Mechanical Keyboard (ISO Layout) - Version 3",
-  "file": "/products/keychron/k2-qmk-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k2-qmk-wireless-mechanical-keyboard-iso-layout-version-3"
+  "file": "/products/keychron/k2-qmk-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k2-qmk-wireless-mechanical-keyboard-iso-layout-version-3",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k2-qmk-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k2-qmk-wireless-mechanical-keyboard--brown.png"
+   },
+   {
+    "name": "Keychron Super Banana",
+    "file": "/products/keychron/k2-qmk-wireless-mechanical-keyboard--keychron-super-banana.png"
+   },
+   {
+    "name": "Banana",
+    "file": "/products/keychron/k2-qmk-wireless-mechanical-keyboard--banana.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -4554,8 +4950,42 @@
  {
   "brand": "keychron",
   "name": "Keychron K2 Wireless Mechanical Keyboard (German ISO-DE Layout) - Version 2",
-  "file": "/products/keychron/k2-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k2-wireless-mechanical-keyboard-german-iso-de-layout"
+  "file": "/products/keychron/k2-wireless-mechanical-keyboard--red-switch.png",
+  "source": "https://www.keychron.com/products/keychron-k2-wireless-mechanical-keyboard-german-iso-de-layout",
+  "colors": [
+   {
+    "name": "Red Switch",
+    "file": "/products/keychron/k2-wireless-mechanical-keyboard--red-switch.png"
+   },
+   {
+    "name": "Blue Switch",
+    "file": "/products/keychron/k2-wireless-mechanical-keyboard--blue-switch.png"
+   },
+   {
+    "name": "Brown Switch",
+    "file": "/products/keychron/k2-wireless-mechanical-keyboard--brown-switch.png"
+   },
+   {
+    "name": "White",
+    "file": "/products/keychron/k2-wireless-mechanical-keyboard--white.png"
+   },
+   {
+    "name": "White Backlight",
+    "file": "/products/keychron/k2-wireless-mechanical-keyboard--white-backlight.png"
+   },
+   {
+    "name": "Rgb Backlight",
+    "file": "/products/keychron/k2-wireless-mechanical-keyboard--rgb-backlight.png"
+   },
+   {
+    "name": "Rgb Backlight Aluminum Frame",
+    "file": "/products/keychron/k2-wireless-mechanical-keyboard--rgb-backlight-aluminum-frame.png"
+   },
+   {
+    "name": "Rgb Backlight Aluminum Frame (Version B)",
+    "file": "/products/keychron/k2-wireless-mechanical-keyboard--rgb-backlight-aluminum-frame-version-b.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -4580,8 +5010,18 @@
  {
   "brand": "keychron",
   "name": "Keychron K3 Max QMK Wireless Custom Mechanical Keyboard - All-Wood Special Edition",
-  "file": "/products/keychron/k3-max-qmk-wireless-custom-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k3-max-qmk-via-wireless-custom-mechanical-keyboard-all-wood-special-edition"
+  "file": "/products/keychron/k3-max-qmk-wireless-custom-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k3-max-qmk-via-wireless-custom-mechanical-keyboard-all-wood-special-edition",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k3-max-qmk-wireless-custom-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k3-max-qmk-wireless-custom-mechanical-keyboard--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -4606,8 +5046,18 @@
  {
   "brand": "keychron",
   "name": "Keychron K3 Max QMK/VIA Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/k3-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-k3-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/k3-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-k3-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k3-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k3-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -4618,8 +5068,22 @@
  {
   "brand": "keychron",
   "name": "Keychron K3 Non-Backlight Ultra-Slim Wireless Mechanical Keyboard (Version 2)",
-  "file": "/products/keychron/k3-non-backlight-ultra-slim-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k3-non-backlight-ultra-slim-wireless-mechanical-keyboard-version-2"
+  "file": "/products/keychron/k3-non-backlight-ultra-slim-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k3-non-backlight-ultra-slim-wireless-mechanical-keyboard-version-2",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k3-non-backlight-ultra-slim-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k3-non-backlight-ultra-slim-wireless-mechanical-keyboard--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k3-non-backlight-ultra-slim-wireless-mechanical-keyboard--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -4640,14 +5104,42 @@
  {
   "brand": "keychron",
   "name": "Keychron K3 Pro QMK/VIA Wireless Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/k3-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-k3-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/k3-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-k3-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k3-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k3-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K3 QMK Wireless Mechanical Keyboard (ISO Layout) - Version 3",
-  "file": "/products/keychron/k3-qmk-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k3-qmk-wireless-mechanical-keyboard-iso-layout-version-3"
+  "file": "/products/keychron/k3-qmk-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k3-qmk-wireless-mechanical-keyboard-iso-layout-version-3",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k3-qmk-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k3-qmk-wireless-mechanical-keyboard--brown.png"
+   },
+   {
+    "name": "Keychron Milk Pom Switch Banana",
+    "file": "/products/keychron/k3-qmk-wireless-mechanical-keyboard--keychron-milk-pom-switch-banana.png"
+   },
+   {
+    "name": "Banana",
+    "file": "/products/keychron/k3-qmk-wireless-mechanical-keyboard--banana.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -4672,8 +5164,22 @@
  {
   "brand": "keychron",
   "name": "Keychron K3 Ultra-slim Wireless Mechanical Keyboard (Spanish ISO Layout) - Version 2",
-  "file": "/products/keychron/k3-ultra-slim-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k3-ultra-slim-wireless-mechanical-keyboard-spanish-iso-layout-version-2"
+  "file": "/products/keychron/k3-ultra-slim-wireless-mechanical-keyboard--black.png",
+  "source": "https://www.keychron.com/products/keychron-k3-ultra-slim-wireless-mechanical-keyboard-spanish-iso-layout-version-2",
+  "colors": [
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k3-ultra-slim-wireless-mechanical-keyboard--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k3-ultra-slim-wireless-mechanical-keyboard--brown.png"
+   },
+   {
+    "name": "Black",
+    "file": "/products/keychron/k3-ultra-slim-wireless-mechanical-keyboard--black.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -4716,8 +5222,22 @@
  {
   "brand": "keychron",
   "name": "Keychron K4 Max QMK Wireless Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/k4-max-qmk-wireless-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-k4-max-qmk-wireless-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/k4-max-qmk-wireless-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-k4-max-qmk-wireless-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k4-max-qmk-wireless-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k4-max-qmk-wireless-mechanical-keyboard-iso-layout-collection--brown.png"
+   },
+   {
+    "name": "Keychron Super Banana",
+    "file": "/products/keychron/k4-max-qmk-wireless-mechanical-keyboard-iso-layout-collection--keychron-super-banana.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -4738,14 +5258,46 @@
  {
   "brand": "keychron",
   "name": "Keychron K4 Pro QMK/VIA Wireless Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/k4-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-k4-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/k4-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-k4-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k4-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k4-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection--brown.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k4-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection--blue.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K4 QMK Wireless Mechanical Keyboard (ISO Layout) - Version 3",
-  "file": "/products/keychron/k4-qmk-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k4-qmk-wireless-mechanical-keyboard-iso-layout-version-3"
+  "file": "/products/keychron/k4-qmk-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k4-qmk-wireless-mechanical-keyboard-iso-layout-version-3",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k4-qmk-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k4-qmk-wireless-mechanical-keyboard--brown.png"
+   },
+   {
+    "name": "Keychron Super Banana",
+    "file": "/products/keychron/k4-qmk-wireless-mechanical-keyboard--keychron-super-banana.png"
+   },
+   {
+    "name": "Banana",
+    "file": "/products/keychron/k4-qmk-wireless-mechanical-keyboard--banana.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -4756,14 +5308,38 @@
  {
   "brand": "keychron",
   "name": "Keychron K4 Wireless Mechanical Keyboard (UK ISO Layout) - Version 2",
-  "file": "/products/keychron/k4-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k4-wireless-mechanical-keyboard-uk-iso-layout-version-2"
+  "file": "/products/keychron/k4-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k4-wireless-mechanical-keyboard-uk-iso-layout-version-2",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k4-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k4-wireless-mechanical-keyboard--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k4-wireless-mechanical-keyboard--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K5 Max QMK Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/k5-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-k5-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/k5-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-k5-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k5-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k5-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -4800,20 +5376,82 @@
  {
   "brand": "keychron",
   "name": "Keychron K5 Pro QMK/VIA Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/k5-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-k5-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/k5-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-k5-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k5-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k5-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K5 QMK Wireless Mechanical Keyboard (ISO Layout) - Version 2",
-  "file": "/products/keychron/k5-qmk-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k5-qmk-wireless-mechanical-keyboard-iso-layout-version-2"
+  "file": "/products/keychron/k5-qmk-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k5-qmk-wireless-mechanical-keyboard-iso-layout-version-2",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k5-qmk-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k5-qmk-wireless-mechanical-keyboard--brown.png"
+   },
+   {
+    "name": "Keychron Milk Pom Switch Banana",
+    "file": "/products/keychron/k5-qmk-wireless-mechanical-keyboard--keychron-milk-pom-switch-banana.png"
+   },
+   {
+    "name": "Banana",
+    "file": "/products/keychron/k5-qmk-wireless-mechanical-keyboard--banana.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K5 SE Wireless Mechanical Keyboard (Japan JIS Layout)",
-  "file": "/products/keychron/k5-se-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k5-se-wireless-mechanical-keyboard-japan-jis-layout"
+  "file": "/products/keychron/k5-se-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k5-se-wireless-mechanical-keyboard-japan-jis-layout",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k5-se-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k5-se-wireless-mechanical-keyboard--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k5-se-wireless-mechanical-keyboard--brown.png"
+   },
+   {
+    "name": "Banana",
+    "file": "/products/keychron/k5-se-wireless-mechanical-keyboard--banana.png"
+   },
+   {
+    "name": "Mint",
+    "file": "/products/keychron/k5-se-wireless-mechanical-keyboard--mint.png"
+   },
+   {
+    "name": "White Backlight",
+    "file": "/products/keychron/k5-se-wireless-mechanical-keyboard--white-backlight.png"
+   },
+   {
+    "name": "Rgb Backlight",
+    "file": "/products/keychron/k5-se-wireless-mechanical-keyboard--rgb-backlight.png"
+   },
+   {
+    "name": "White",
+    "file": "/products/keychron/k5-se-wireless-mechanical-keyboard--white.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -4824,8 +5462,30 @@
  {
   "brand": "keychron",
   "name": "Keychron K5 Wireless Mechanical Keyboard",
-  "file": "/products/keychron/k5-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k5-ultra-slim-wireless-mechanical-keyboard"
+  "file": "/products/keychron/k5-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k5-ultra-slim-wireless-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k5-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k5-wireless-mechanical-keyboard--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k5-wireless-mechanical-keyboard--brown.png"
+   },
+   {
+    "name": "Banana",
+    "file": "/products/keychron/k5-wireless-mechanical-keyboard--banana.png"
+   },
+   {
+    "name": "Mint",
+    "file": "/products/keychron/k5-wireless-mechanical-keyboard--mint.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -4846,62 +5506,190 @@
  {
   "brand": "keychron",
   "name": "Keychron K6 Non-Backlight Wireless Mechanical Keyboard",
-  "file": "/products/keychron/k6-non-backlight-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k6-non-backlight-wireless-mechanical-keyboard"
+  "file": "/products/keychron/k6-non-backlight-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k6-non-backlight-wireless-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k6-non-backlight-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k6-non-backlight-wireless-mechanical-keyboard--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k6-non-backlight-wireless-mechanical-keyboard--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K6 Pro QMK/VIA Wireless Custom Mechanical Keyboard",
-  "file": "/products/keychron/k6-pro-qmk-via-wireless-custom-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k6-pro-qmk-via-wireless-custom-mechanical-keyboard"
+  "file": "/products/keychron/k6-pro-qmk-via-wireless-custom-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k6-pro-qmk-via-wireless-custom-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k6-pro-qmk-via-wireless-custom-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k6-pro-qmk-via-wireless-custom-mechanical-keyboard--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k6-pro-qmk-via-wireless-custom-mechanical-keyboard--brown.png"
+   },
+   {
+    "name": "Barebone",
+    "file": "/products/keychron/k6-pro-qmk-via-wireless-custom-mechanical-keyboard--barebone.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K6 Pro QMK/VIA Wireless Custom Mechanical Keyboard Russian Layout",
-  "file": "/products/keychron/k6-pro-qmk-via-wireless-custom-mechanical-keyboard-russian-layout.png",
-  "source": "https://www.keychron.com/products/keychron-k6-pro-qmk-via-wireless-custom-mechanical-keyboard-russian-layout"
+  "file": "/products/keychron/k6-pro-qmk-via-wireless-custom-mechanical-keyboard-russian-layout--red.png",
+  "source": "https://www.keychron.com/products/keychron-k6-pro-qmk-via-wireless-custom-mechanical-keyboard-russian-layout",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k6-pro-qmk-via-wireless-custom-mechanical-keyboard-russian-layout--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k6-pro-qmk-via-wireless-custom-mechanical-keyboard-russian-layout--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K6 Pro QMK/VIA Wireless Mechanical Keyboard (Japan JIS Layout)",
-  "file": "/products/keychron/k6-pro-qmk-via-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k6-pro-qmk-via-wireless-mechanical-keyboard-japan-jis-layout"
+  "file": "/products/keychron/k6-pro-qmk-via-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k6-pro-qmk-via-wireless-mechanical-keyboard-japan-jis-layout",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k6-pro-qmk-via-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k6-pro-qmk-via-wireless-mechanical-keyboard--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K6 Pro QMK/VIA Wireless Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/k6-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-k6-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/k6-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-k6-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k6-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k6-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K6 Wireless Mechanical Keyboard (German ISO-DE Layout)",
-  "file": "/products/keychron/k6-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k6-wireless-mechanical-keyboard-german-iso-layout"
+  "file": "/products/keychron/k6-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k6-wireless-mechanical-keyboard-german-iso-layout",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k6-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k6-wireless-mechanical-keyboard--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k6-wireless-mechanical-keyboard--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K7 Max QMK/VIA Wireless Custom Mechanical Keyboard",
-  "file": "/products/keychron/k7-max-qmk-via-wireless-custom-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k7-max-qmk-via-wireless-custom-mechanical-keyboard"
+  "file": "/products/keychron/k7-max-qmk-via-wireless-custom-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k7-max-qmk-via-wireless-custom-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k7-max-qmk-via-wireless-custom-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k7-max-qmk-via-wireless-custom-mechanical-keyboard--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K7 Pro QMK/VIA Wireless Custom Mechanical Keyboard",
-  "file": "/products/keychron/k7-pro-qmk-via-wireless-custom-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k7-pro-qmk-via-wireless-custom-mechanical-keyboard"
+  "file": "/products/keychron/k7-pro-qmk-via-wireless-custom-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k7-pro-qmk-via-wireless-custom-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k7-pro-qmk-via-wireless-custom-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k7-pro-qmk-via-wireless-custom-mechanical-keyboard--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K7 Pro QMK/VIA Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/k7-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-k7-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/k7-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-k7-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k7-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k7-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K7 Ultra-slim Wireless Mechanical Keyboard (UK ISO Layout)",
-  "file": "/products/keychron/k7-ultra-slim-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k7-ultra-slim-wireless-mechanical-keyboard-uk-iso-layout"
+  "file": "/products/keychron/k7-ultra-slim-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k7-ultra-slim-wireless-mechanical-keyboard-uk-iso-layout",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k7-ultra-slim-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k7-ultra-slim-wireless-mechanical-keyboard--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k7-ultra-slim-wireless-mechanical-keyboard--brown.png"
+   },
+   {
+    "name": "Banana",
+    "file": "/products/keychron/k7-ultra-slim-wireless-mechanical-keyboard--banana.png"
+   },
+   {
+    "name": "Mint",
+    "file": "/products/keychron/k7-ultra-slim-wireless-mechanical-keyboard--mint.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -4938,14 +5726,42 @@
  {
   "brand": "keychron",
   "name": "Keychron K8 Max QMK Wireless Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/k8-max-qmk-wireless-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-k8-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/k8-max-qmk-wireless-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-k8-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k8-max-qmk-wireless-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k8-max-qmk-wireless-mechanical-keyboard-iso-layout-collection--brown.png"
+   },
+   {
+    "name": "Keychron Super Banana",
+    "file": "/products/keychron/k8-max-qmk-wireless-mechanical-keyboard-iso-layout-collection--keychron-super-banana.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K8 Non-Backlight Wireless Mechanical Keyboard",
-  "file": "/products/keychron/k8-non-backlight-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k8-non-backlight-wireless-mechanical-keyboard"
+  "file": "/products/keychron/k8-non-backlight-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k8-non-backlight-wireless-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k8-non-backlight-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k8-non-backlight-wireless-mechanical-keyboard--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k8-non-backlight-wireless-mechanical-keyboard--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -4953,6 +5769,14 @@
   "file": "/products/keychron/k8-pro-qmk-via-wireless-mechanical-keyboard--black.png",
   "source": "https://www.keychron.com/products/keychron-k8-pro-qmk-via-wireless-mechanical-keyboard-japan-jis-layout",
   "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k8-pro-qmk-via-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k8-pro-qmk-via-wireless-mechanical-keyboard--brown.png"
+   },
    {
     "name": "Black",
     "file": "/products/keychron/k8-pro-qmk-via-wireless-mechanical-keyboard--black.png"
@@ -4966,20 +5790,58 @@
  {
   "brand": "keychron",
   "name": "Keychron K8 Pro QMK/VIA Wireless Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/k8-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-k8-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/k8-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-k8-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k8-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k8-pro-qmk-via-wireless-mechanical-keyboard-iso-layout-collection--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K8 QMK Wireless Mechanical Keyboard (Version 2)",
-  "file": "/products/keychron/k8-qmk-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k8-qmk-wireless-mechanical-keyboard-version-2"
+  "file": "/products/keychron/k8-qmk-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k8-qmk-wireless-mechanical-keyboard-version-2",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k8-qmk-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k8-qmk-wireless-mechanical-keyboard--brown.png"
+   },
+   {
+    "name": "Banana",
+    "file": "/products/keychron/k8-qmk-wireless-mechanical-keyboard--banana.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K8 QMK Wireless Mechanical Keyboard ISO Layout Collection (Version 2)",
-  "file": "/products/keychron/k8-qmk-wireless-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-k8-qmk-wireless-mechanical-keyboard-iso-layout-collection-version-2"
+  "file": "/products/keychron/k8-qmk-wireless-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-k8-qmk-wireless-mechanical-keyboard-iso-layout-collection-version-2",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k8-qmk-wireless-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k8-qmk-wireless-mechanical-keyboard-iso-layout-collection--brown.png"
+   },
+   {
+    "name": "Keychron Super Banana",
+    "file": "/products/keychron/k8-qmk-wireless-mechanical-keyboard-iso-layout-collection--keychron-super-banana.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -4990,20 +5852,58 @@
  {
   "brand": "keychron",
   "name": "Keychron K8 Wireless Mechanical Keyboard (Japan JIS Layout)",
-  "file": "/products/keychron/k8-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k8-wireless-mechanical-keyboard-japan-jis-layout"
+  "file": "/products/keychron/k8-wireless-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k8-wireless-mechanical-keyboard-japan-jis-layout",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k8-wireless-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/keychron/k8-wireless-mechanical-keyboard--blue.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k8-wireless-mechanical-keyboard--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K9 Max QMK Wireless Custom Mechanical Keyboard",
-  "file": "/products/keychron/k9-max-qmk-wireless-custom-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k9-max-qmk-wireless-custom-mechanical-keyboard"
+  "file": "/products/keychron/k9-max-qmk-wireless-custom-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k9-max-qmk-wireless-custom-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k9-max-qmk-wireless-custom-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k9-max-qmk-wireless-custom-mechanical-keyboard--brown.png"
+   },
+   {
+    "name": "Banana",
+    "file": "/products/keychron/k9-max-qmk-wireless-custom-mechanical-keyboard--banana.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
   "name": "Keychron K9 Pro QMK/VIA Wireless Custom Mechanical Keyboard",
-  "file": "/products/keychron/k9-pro-qmk-via-wireless-custom-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-k9-pro-qmk-via-wireless-custom-mechanical-keyboard"
+  "file": "/products/keychron/k9-pro-qmk-via-wireless-custom-mechanical-keyboard--red.png",
+  "source": "https://www.keychron.com/products/keychron-k9-pro-qmk-via-wireless-custom-mechanical-keyboard",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/k9-pro-qmk-via-wireless-custom-mechanical-keyboard--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/k9-pro-qmk-via-wireless-custom-mechanical-keyboard--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -5066,8 +5966,38 @@
  {
   "brand": "keychron",
   "name": "Keychron Lemokey L1 QMK Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/lemokey-l1-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/lemokey-l1-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/lemokey-l1-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--carbon-black.png",
+  "source": "https://www.keychron.com/products/lemokey-l1-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "De-Iso",
+    "file": "/products/keychron/lemokey-l1-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--de-iso.png"
+   },
+   {
+    "name": "Uk-Iso",
+    "file": "/products/keychron/lemokey-l1-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--uk-iso.png"
+   },
+   {
+    "name": "Nordic-Iso",
+    "file": "/products/keychron/lemokey-l1-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--nordic-iso.png"
+   },
+   {
+    "name": "Swiss-Iso",
+    "file": "/products/keychron/lemokey-l1-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--swiss-iso.png"
+   },
+   {
+    "name": "Carbon Black",
+    "file": "/products/keychron/lemokey-l1-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--carbon-black.png"
+   },
+   {
+    "name": "Navy Blue",
+    "file": "/products/keychron/lemokey-l1-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--navy-blue.png"
+   },
+   {
+    "name": "Silver",
+    "file": "/products/keychron/lemokey-l1-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--silver.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -5112,8 +6042,38 @@
  {
   "brand": "keychron",
   "name": "Keychron Lemokey L3 QMK/VIA Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/lemokey-l3-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/lemokey-l3-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/lemokey-l3-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--carbon-black.png",
+  "source": "https://www.keychron.com/products/lemokey-l3-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "De-Iso",
+    "file": "/products/keychron/lemokey-l3-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--de-iso.png"
+   },
+   {
+    "name": "Uk-Iso",
+    "file": "/products/keychron/lemokey-l3-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--uk-iso.png"
+   },
+   {
+    "name": "Nordic-Iso",
+    "file": "/products/keychron/lemokey-l3-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--nordic-iso.png"
+   },
+   {
+    "name": "Swiss-Iso",
+    "file": "/products/keychron/lemokey-l3-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--swiss-iso.png"
+   },
+   {
+    "name": "Carbon Black",
+    "file": "/products/keychron/lemokey-l3-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--carbon-black.png"
+   },
+   {
+    "name": "Navy Blue",
+    "file": "/products/keychron/lemokey-l3-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--navy-blue.png"
+   },
+   {
+    "name": "Silver",
+    "file": "/products/keychron/lemokey-l3-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--silver.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -5160,8 +6120,38 @@
  {
   "brand": "keychron",
   "name": "Keychron Lemokey P1 QMK Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/lemokey-p1-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/lemokey-p1-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/lemokey-p1-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--carbon-black.png",
+  "source": "https://www.keychron.com/products/lemokey-p1-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "De-Iso",
+    "file": "/products/keychron/lemokey-p1-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--de-iso.png"
+   },
+   {
+    "name": "Uk-Iso",
+    "file": "/products/keychron/lemokey-p1-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--uk-iso.png"
+   },
+   {
+    "name": "Nordic-Iso",
+    "file": "/products/keychron/lemokey-p1-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--nordic-iso.png"
+   },
+   {
+    "name": "Carbon Black",
+    "file": "/products/keychron/lemokey-p1-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--carbon-black.png"
+   },
+   {
+    "name": "Navy Blue",
+    "file": "/products/keychron/lemokey-p1-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--navy-blue.png"
+   },
+   {
+    "name": "Silver",
+    "file": "/products/keychron/lemokey-p1-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--silver.png"
+   },
+   {
+    "name": "Swiss-Iso",
+    "file": "/products/keychron/lemokey-p1-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--swiss-iso.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -5191,17 +6181,7 @@
   "brand": "keychron",
   "name": "Keychron Lemokey P2 HE Wireless Magnetic Switch Custom Gaming Keyboard",
   "file": "/products/keychron/lemokey-p2-he-wireless-magnetic-switch-custom-gaming-keyboard--black.png",
-  "source": "https://www.keychron.com/products/lemokey-p2-he-wireless-magnetic-switch-custom-gaming-keyboard",
-  "colors": [
-   {
-    "name": "Black",
-    "file": "/products/keychron/lemokey-p2-he-wireless-magnetic-switch-custom-gaming-keyboard--black.png"
-   },
-   {
-    "name": "White",
-    "file": "/products/keychron/lemokey-p2-he-wireless-magnetic-switch-custom-gaming-keyboard--white.png"
-   }
-  ]
+  "source": "https://www.keychron.com/products/lemokey-p2-he-wireless-magnetic-switch-custom-gaming-keyboard"
  },
  {
   "brand": "keychron",
@@ -5318,8 +6298,18 @@
  {
   "brand": "keychron",
   "name": "Keychron M5 Wireless Ergonomic Mouse",
-  "file": "/products/keychron/m5-wireless-ergonomic-mouse.png",
-  "source": "https://www.keychron.com/products/keychron-m5-wireless-ergonomic-mouse"
+  "file": "/products/keychron/m5-wireless-ergonomic-mouse--black.png",
+  "source": "https://www.keychron.com/products/keychron-m5-wireless-ergonomic-mouse",
+  "colors": [
+   {
+    "name": "Black",
+    "file": "/products/keychron/m5-wireless-ergonomic-mouse--black.png"
+   },
+   {
+    "name": "White",
+    "file": "/products/keychron/m5-wireless-ergonomic-mouse--white.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -5442,8 +6432,18 @@
  {
   "brand": "keychron",
   "name": "Keychron Q1 HE QMK Wireless Custom Keyboard ISO Layout Collection",
-  "file": "/products/keychron/q1-he-qmk-wireless-custom-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-q1-he-qmk-wireless-custom-keyboard-iso-layout-collection"
+  "file": "/products/keychron/q1-he-qmk-wireless-custom-keyboard-iso-layout-collection--carbon-black.png",
+  "source": "https://www.keychron.com/products/keychron-q1-he-qmk-wireless-custom-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Carbon Black",
+    "file": "/products/keychron/q1-he-qmk-wireless-custom-keyboard-iso-layout-collection--carbon-black.png"
+   },
+   {
+    "name": "White",
+    "file": "/products/keychron/q1-he-qmk-wireless-custom-keyboard-iso-layout-collection--white.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -5484,8 +6484,34 @@
  {
   "brand": "keychron",
   "name": "Keychron Q1 Max QMK/VIA Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/q1-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-q1-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/q1-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--carbon-black.png",
+  "source": "https://www.keychron.com/products/keychron-q1-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "De-Iso",
+    "file": "/products/keychron/q1-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--de-iso.png"
+   },
+   {
+    "name": "Uk-Iso",
+    "file": "/products/keychron/q1-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--uk-iso.png"
+   },
+   {
+    "name": "Nordic-Iso",
+    "file": "/products/keychron/q1-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--nordic-iso.png"
+   },
+   {
+    "name": "Swiss-Iso",
+    "file": "/products/keychron/q1-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--swiss-iso.png"
+   },
+   {
+    "name": "Carbon Black",
+    "file": "/products/keychron/q1-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--carbon-black.png"
+   },
+   {
+    "name": "White",
+    "file": "/products/keychron/q1-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--white.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -5535,6 +6561,18 @@
   "file": "/products/keychron/q10-max--carbon-black.png",
   "source": "https://www.keychron.com/products/keychron-q10-max-alice-layout-qmk-custom-mechanical-keyboard-iso-layout-collection",
   "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/q10-max--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/q10-max--brown.png"
+   },
+   {
+    "name": "Gateron Jupiter Banana",
+    "file": "/products/keychron/q10-max--gateron-jupiter-banana.png"
+   },
    {
     "name": "Carbon Black",
     "file": "/products/keychron/q10-max--carbon-black.png"
@@ -5788,8 +6826,22 @@
  {
   "brand": "keychron",
   "name": "Keychron Q2 Max QMK/VIA Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/q2-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-q2-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/q2-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-q2-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/q2-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/q2-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--brown.png"
+   },
+   {
+    "name": "Gateron Jupiter Banana",
+    "file": "/products/keychron/q2-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--gateron-jupiter-banana.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -5814,8 +6866,42 @@
  {
   "brand": "keychron",
   "name": "Keychron Q2 Pro QMK/VIA Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/q2-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-q2-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/q2-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--carbon-black.png",
+  "source": "https://www.keychron.com/products/keychron-q2-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "De-Iso",
+    "file": "/products/keychron/q2-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--de-iso.png"
+   },
+   {
+    "name": "Uk-Iso",
+    "file": "/products/keychron/q2-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--uk-iso.png"
+   },
+   {
+    "name": "Nordic-Iso",
+    "file": "/products/keychron/q2-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--nordic-iso.png"
+   },
+   {
+    "name": "Fr-Iso",
+    "file": "/products/keychron/q2-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--fr-iso.png"
+   },
+   {
+    "name": "Es-Iso",
+    "file": "/products/keychron/q2-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--es-iso.png"
+   },
+   {
+    "name": "Swiss-Iso",
+    "file": "/products/keychron/q2-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--swiss-iso.png"
+   },
+   {
+    "name": "Carbon Black",
+    "file": "/products/keychron/q2-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--carbon-black.png"
+   },
+   {
+    "name": "Silver Grey",
+    "file": "/products/keychron/q2-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--silver-grey.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -5874,8 +6960,22 @@
  {
   "brand": "keychron",
   "name": "Keychron Q3 Max QMK/VIA Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/q3-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-q3-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/q3-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-q3-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/q3-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/q3-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--brown.png"
+   },
+   {
+    "name": "Gateron Jupiter Banana",
+    "file": "/products/keychron/q3-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--gateron-jupiter-banana.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -5904,8 +7004,18 @@
  {
   "brand": "keychron",
   "name": "Keychron Q3 Pro QMK/VIA Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/q3-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-q3-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/q3-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--carbon-black.png",
+  "source": "https://www.keychron.com/products/keychron-q3-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Carbon Black",
+    "file": "/products/keychron/q3-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--carbon-black.png"
+   },
+   {
+    "name": "Barebone Knob Iso (Special Edition)",
+    "file": "/products/keychron/q3-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--barebone-knob-iso-special-edition.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -6016,8 +7126,22 @@
  {
   "brand": "keychron",
   "name": "Keychron Q5 Max QMK/VIA Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/q5-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-q5-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/q5-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-q5-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/q5-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/q5-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--brown.png"
+   },
+   {
+    "name": "Gateron Jupiter Banana",
+    "file": "/products/keychron/q5-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--gateron-jupiter-banana.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -6046,8 +7170,42 @@
  {
   "brand": "keychron",
   "name": "Keychron Q5 Pro QMK/VIA Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/q5-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-q5-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/q5-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--carbon-black.png",
+  "source": "https://www.keychron.com/products/keychron-q5-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "De-Iso",
+    "file": "/products/keychron/q5-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--de-iso.png"
+   },
+   {
+    "name": "Uk-Iso",
+    "file": "/products/keychron/q5-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--uk-iso.png"
+   },
+   {
+    "name": "Nordic-Iso",
+    "file": "/products/keychron/q5-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--nordic-iso.png"
+   },
+   {
+    "name": "Fr-Iso",
+    "file": "/products/keychron/q5-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--fr-iso.png"
+   },
+   {
+    "name": "Es-Iso",
+    "file": "/products/keychron/q5-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--es-iso.png"
+   },
+   {
+    "name": "Swiss-Iso",
+    "file": "/products/keychron/q5-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--swiss-iso.png"
+   },
+   {
+    "name": "Carbon Black",
+    "file": "/products/keychron/q5-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--carbon-black.png"
+   },
+   {
+    "name": "Silver Grey",
+    "file": "/products/keychron/q5-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--silver-grey.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -6122,8 +7280,22 @@
  {
   "brand": "keychron",
   "name": "Keychron Q6 Max QMK/VIA Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/q6-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-q6-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/q6-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-q6-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/q6-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/q6-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--brown.png"
+   },
+   {
+    "name": "Gateron Jupiter Banana",
+    "file": "/products/keychron/q6-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--gateron-jupiter-banana.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -6227,12 +7399,6 @@
  },
  {
   "brand": "keychron",
-  "name": "Keychron R3 QMK Wireless Mechanical Keyboard",
-  "file": "/products/keychron/r3-qmk-wireless-mechanical-keyboard.png",
-  "source": "https://www.keychron.com/products/keychron-r3-qmk-wireless-mechanical-keyboard"
- },
- {
-  "brand": "keychron",
   "name": "Keychron R5 QMK Wireless Mechanical Keyboard",
   "file": "/products/keychron/r5-qmk-wireless-mechanical-keyboard.png",
   "source": "https://www.keychron.com/products/keychron-r5-qmk-wireless-mechanical-keyboard"
@@ -6252,8 +7418,18 @@
  {
   "brand": "keychron",
   "name": "Keychron V1 Max QMK Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/v1-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-v1-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/v1-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-v1-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/v1-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/v1-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--brown.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -6294,8 +7470,22 @@
  {
   "brand": "keychron",
   "name": "Keychron V3 Max QMK/VIA Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/v3-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-v3-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/v3-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-v3-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/v3-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/v3-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--brown.png"
+   },
+   {
+    "name": "Gateron Jupiter Banana",
+    "file": "/products/keychron/v3-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--gateron-jupiter-banana.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -6312,8 +7502,22 @@
  {
   "brand": "keychron",
   "name": "Keychron V5 Max QMK Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/v5-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-v5-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/v5-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-v5-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/v5-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/v5-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--brown.png"
+   },
+   {
+    "name": "Gateron Jupiter Banana",
+    "file": "/products/keychron/v5-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--gateron-jupiter-banana.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -6330,8 +7534,22 @@
  {
   "brand": "keychron",
   "name": "Keychron V6 Max QMK Wireless Custom Mechanical Keyboard ISO Layout Collection",
-  "file": "/products/keychron/v6-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection.png",
-  "source": "https://www.keychron.com/products/keychron-v6-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection"
+  "file": "/products/keychron/v6-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png",
+  "source": "https://www.keychron.com/products/keychron-v6-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection",
+  "colors": [
+   {
+    "name": "Red",
+    "file": "/products/keychron/v6-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--red.png"
+   },
+   {
+    "name": "Brown",
+    "file": "/products/keychron/v6-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--brown.png"
+   },
+   {
+    "name": "Gateron Jupiter Banana",
+    "file": "/products/keychron/v6-max-qmk-wireless-custom-mechanical-keyboard-iso-layout-collection--gateron-jupiter-banana.png"
+   }
+  ]
  },
  {
   "brand": "keychron",
@@ -6792,10 +8010,6 @@
    {
     "name": "White",
     "file": "/products/logitech/g-g515-rapid-tkl--white.png"
-   },
-   {
-    "name": "Steel",
-    "file": "/products/logitech/g-g515-rapid-tkl--steel.png"
    }
   ]
  },
@@ -8841,26 +10055,6 @@
  },
  {
   "brand": "razer",
-  "name": "Razer BlackWidow V4 Low-Profile Tenkeyless HyperSpeed",
-  "file": "/products/razer/blackwidow-v4-low-profile-tenkeyless-hyperspeed--green.png",
-  "source": "https://www.razer.com/gaming-keyboards/razer-blackwidow-v4-low-profile-hyperspeed/RZ03-05450600-R3U1",
-  "colors": [
-   {
-    "name": "Green",
-    "file": "/products/razer/blackwidow-v4-low-profile-tenkeyless-hyperspeed--green.png"
-   },
-   {
-    "name": "Orange",
-    "file": "/products/razer/blackwidow-v4-low-profile-tenkeyless-hyperspeed--orange.png"
-   },
-   {
-    "name": "Yellow",
-    "file": "/products/razer/blackwidow-v4-low-profile-tenkeyless-hyperspeed--yellow.png"
-   }
-  ]
- },
- {
-  "brand": "razer",
   "name": "Razer BlackWidow V4 Pro",
   "file": "/products/razer/blackwidow-v4-pro--orange-black.png",
   "source": "https://www.razer.com/gaming-keyboards/razer-blackwidow-v4-pro/RZ03-04683500-R3M1",
@@ -9217,27 +10411,9 @@
  },
  {
   "brand": "razer",
-  "name": "Razer Pro Click V2",
-  "file": "/products/razer/pro-click-v2.png",
-  "source": "https://www.razer.com/gaming-mice/razer-pro-click-v2/RZ01-03900100-R3U1"
- },
- {
-  "brand": "razer",
-  "name": "Razer Pro Click V2 Vertical Edition",
-  "file": "/products/razer/pro-click-v2-vertical-edition.png",
-  "source": "https://www.razer.com/gaming-mice/razer-pro-click-v2-vertical/RZ01-05250100-R3U1"
- },
- {
-  "brand": "razer",
   "name": "Razer Pro Type Ergo",
   "file": "/products/razer/pro-type-ergo--us.png",
   "source": "https://www.razer.com/gaming-keyboards/razer-pro-type-ergo/RZ03-05440200-R3U1"
- },
- {
-  "brand": "razer",
-  "name": "Razer Pro Type Ultra",
-  "file": "/products/razer/pro-type-ultra--us.png",
-  "source": "https://www.razer.com/gaming-keyboards/razer-pro-type-ultra/RZ03-04110200-R3U1"
  },
  {
   "brand": "razer",
@@ -9856,13 +11032,9 @@
  {
   "brand": "soundcore",
   "name": "soundcore C50i",
-  "file": "/products/soundcore/c50i--midnight-black.png",
+  "file": "/products/soundcore/c50i--purple.png",
   "source": "https://us.soundcore.com/products/d1101-c50i-comfortable-clip-on-earbuds",
   "colors": [
-   {
-    "name": "Midnight Black",
-    "file": "/products/soundcore/c50i--midnight-black.png"
-   },
    {
     "name": "Purple",
     "file": "/products/soundcore/c50i--purple.png"
@@ -10534,8 +11706,26 @@
  {
   "brand": "soundcore",
   "name": "soundcore P42i -- Left and Right Earbuds (without charging case)",
-  "file": "/products/soundcore/p42i-left-and-right-earbuds.png",
-  "source": "https://us.soundcore.com/products/d1205z11-91"
+  "file": "/products/soundcore/p42i-left-and-right-earbuds--midnight-black.png",
+  "source": "https://us.soundcore.com/products/d1205z11-91",
+  "colors": [
+   {
+    "name": "Midnight Black",
+    "file": "/products/soundcore/p42i-left-and-right-earbuds--midnight-black.png"
+   },
+   {
+    "name": "Pearl White",
+    "file": "/products/soundcore/p42i-left-and-right-earbuds--pearl-white.png"
+   },
+   {
+    "name": "Blue",
+    "file": "/products/soundcore/p42i-left-and-right-earbuds--blue.png"
+   },
+   {
+    "name": "Purple",
+    "file": "/products/soundcore/p42i-left-and-right-earbuds--purple.png"
+   }
+  ]
  },
  {
   "brand": "soundcore",
@@ -10688,14 +11878,6 @@
    {
     "name": "White",
     "file": "/products/soundcore/sleep-a30-special-sleep-a30--white.png"
-   },
-   {
-    "name": "Moonlit White",
-    "file": "/products/soundcore/sleep-a30-special-sleep-a30--moonlit-white.png"
-   },
-   {
-    "name": "Mist Green",
-    "file": "/products/soundcore/sleep-a30-special-sleep-a30--mist-green.png"
    }
   ]
  },
@@ -10878,38 +12060,20 @@
   "source": "https://steelseries.com/gaming-controllers/aeon-pro",
   "colors": [
    {
-    "name": "White",
-    "file": "/products/steelseries/aeon-pro--white.png"
-   },
-   {
     "name": "Black",
     "file": "/products/steelseries/aeon-pro--black.png"
+   },
+   {
+    "name": "White",
+    "file": "/products/steelseries/aeon-pro--white.png"
    }
   ]
- },
- {
-  "brand": "steelseries",
-  "name": "SteelSeries Aerox 3 2022",
-  "file": "/products/steelseries/aerox-3-2022.png",
-  "source": "https://steelseries.com/gaming-mice/aerox-3-2022"
  },
  {
   "brand": "steelseries",
   "name": "SteelSeries Aerox 3 Wireless Gen 2",
   "file": "/products/steelseries/aerox-3-wireless-gen-2.png",
   "source": "https://steelseries.com/gaming-mice/aerox-3-wireless-gen-2"
- },
- {
-  "brand": "steelseries",
-  "name": "SteelSeries Aerox 5",
-  "file": "/products/steelseries/aerox-5.png",
-  "source": "https://steelseries.com/gaming-mice/aerox-5"
- },
- {
-  "brand": "steelseries",
-  "name": "SteelSeries Aerox 9",
-  "file": "/products/steelseries/aerox-9.png",
-  "source": "https://steelseries.com/gaming-mice/aerox-9"
  },
  {
   "brand": "steelseries",
@@ -10928,12 +12092,12 @@
     "file": "/products/steelseries/apex-3--aqua.png"
    },
    {
-    "name": "Lavender",
-    "file": "/products/steelseries/apex-3--lavender.png"
-   },
-   {
     "name": "White",
     "file": "/products/steelseries/apex-3--white.png"
+   },
+   {
+    "name": "Lavender",
+    "file": "/products/steelseries/apex-3--lavender.png"
    }
   ]
  },
@@ -10942,18 +12106,6 @@
   "name": "SteelSeries Apex 5",
   "file": "/products/steelseries/apex-5.png",
   "source": "https://steelseries.com/gaming-keyboards/apex-5"
- },
- {
-  "brand": "steelseries",
-  "name": "SteelSeries Apex 7",
-  "file": "/products/steelseries/apex-7.png",
-  "source": "https://steelseries.com/gaming-keyboards/apex-7"
- },
- {
-  "brand": "steelseries",
-  "name": "SteelSeries Apex 9",
-  "file": "/products/steelseries/apex-9.png",
-  "source": "https://steelseries.com/gaming-keyboards/apex-9"
  },
  {
   "brand": "steelseries",
@@ -10980,50 +12132,6 @@
    {
     "name": "Steel",
     "file": "/products/steelseries/apex-pro-gen-3--steel.png"
-   },
-   {
-    "name": "White",
-    "file": "/products/steelseries/apex-pro-gen-3--white.png"
-   }
-  ]
- },
- {
-  "brand": "steelseries",
-  "name": "SteelSeries Arctis 1",
-  "file": "/products/steelseries/arctis-1.png",
-  "source": "https://steelseries.com/gaming-headsets/arctis-1"
- },
- {
-  "brand": "steelseries",
-  "name": "SteelSeries Arctis 3 2025",
-  "file": "/products/steelseries/arctis-3-2025.png",
-  "source": "https://steelseries.com/gaming-headsets/arctis-3-2025"
- },
- {
-  "brand": "steelseries",
-  "name": "SteelSeries Arctis 3 Bluetooth",
-  "file": "/products/steelseries/arctis-3-bluetooth.png",
-  "source": "https://steelseries.com/gaming-headsets/arctis-3-bluetooth"
- },
- {
-  "brand": "steelseries",
-  "name": "SteelSeries Arctis 5",
-  "file": "/products/steelseries/arctis-5.png",
-  "source": "https://steelseries.com/gaming-headsets/arctis-5"
- },
- {
-  "brand": "steelseries",
-  "name": "SteelSeries Arctis 7",
-  "file": "/products/steelseries/arctis-7--black.png",
-  "source": "https://steelseries.com/gaming-headsets/arctis-7",
-  "colors": [
-   {
-    "name": "Black",
-    "file": "/products/steelseries/arctis-7--black.png"
-   },
-   {
-    "name": "White",
-    "file": "/products/steelseries/arctis-7--white.png"
    }
   ]
  },
@@ -11045,30 +12153,10 @@
  },
  {
   "brand": "steelseries",
-  "name": "SteelSeries Arctis Nova 1",
-  "file": "/products/steelseries/arctis-nova-1--black.png",
-  "source": "https://steelseries.com/gaming-headsets/arctis-nova-1",
-  "colors": [
-   {
-    "name": "White",
-    "file": "/products/steelseries/arctis-nova-1--white.png"
-   },
-   {
-    "name": "Black",
-    "file": "/products/steelseries/arctis-nova-1--black.png"
-   }
-  ]
- },
- {
-  "brand": "steelseries",
   "name": "SteelSeries Arctis Nova 3",
-  "file": "/products/steelseries/arctis-nova-3--black.png",
+  "file": "/products/steelseries/arctis-nova-3--lavender.png",
   "source": "https://steelseries.com/gaming-headsets/arctis-nova-3",
   "colors": [
-   {
-    "name": "Black",
-    "file": "/products/steelseries/arctis-nova-3--black.png"
-   },
    {
     "name": "Lavender",
     "file": "/products/steelseries/arctis-nova-3--lavender.png"
@@ -11081,21 +12169,9 @@
  },
  {
   "brand": "steelseries",
-  "name": "SteelSeries Arctis Nova 4",
-  "file": "/products/steelseries/arctis-nova-4.png",
-  "source": "https://steelseries.com/gaming-headsets/arctis-nova-4"
- },
- {
-  "brand": "steelseries",
   "name": "SteelSeries Arctis Nova 5",
   "file": "/products/steelseries/arctis-nova-5.png",
   "source": "https://steelseries.com/gaming-headsets/arctis-nova-5"
- },
- {
-  "brand": "steelseries",
-  "name": "SteelSeries Arctis Nova 7",
-  "file": "/products/steelseries/arctis-nova-7.png",
-  "source": "https://steelseries.com/gaming-headsets/arctis-nova-7"
  },
  {
   "brand": "steelseries",
@@ -11104,12 +12180,12 @@
   "source": "https://steelseries.com/gaming-headsets/arctis-nova-7-gen-2",
   "colors": [
    {
-    "name": "Magenta",
-    "file": "/products/steelseries/arctis-nova-7-gen-2--magenta.png"
-   },
-   {
     "name": "White",
     "file": "/products/steelseries/arctis-nova-7-gen-2--white.png"
+   },
+   {
+    "name": "Magenta",
+    "file": "/products/steelseries/arctis-nova-7-gen-2--magenta.png"
    },
    {
     "name": "Black",
@@ -11183,29 +12259,17 @@
  },
  {
   "brand": "steelseries",
-  "name": "SteelSeries Prime",
-  "file": "/products/steelseries/prime.png",
-  "source": "https://steelseries.com/gaming-mice/prime"
- },
- {
-  "brand": "steelseries",
-  "name": "SteelSeries Rival 3",
-  "file": "/products/steelseries/rival-3.png",
-  "source": "https://steelseries.com/gaming-mice/rival-3"
- },
- {
-  "brand": "steelseries",
   "name": "SteelSeries Rival 3 Gen 2",
   "file": "/products/steelseries/rival-3-gen-2--black.png",
   "source": "https://steelseries.com/gaming-mice/rival-3-gen-2",
   "colors": [
    {
-    "name": "Black",
-    "file": "/products/steelseries/rival-3-gen-2--black.png"
-   },
-   {
     "name": "White",
     "file": "/products/steelseries/rival-3-gen-2--white.png"
+   },
+   {
+    "name": "Black",
+    "file": "/products/steelseries/rival-3-gen-2--black.png"
    },
    {
     "name": "Aqua",
@@ -11219,51 +12283,15 @@
  },
  {
   "brand": "steelseries",
-  "name": "SteelSeries Rival 5",
-  "file": "/products/steelseries/rival-5.png",
-  "source": "https://steelseries.com/gaming-mice/rival-5"
- },
- {
-  "brand": "steelseries",
   "name": "SteelSeries Rival 600",
   "file": "/products/steelseries/rival-600.png",
   "source": "https://steelseries.com/gaming-mice/rival-600"
  },
  {
   "brand": "steelseries",
-  "name": "SteelSeries Rival 650",
-  "file": "/products/steelseries/rival-650.png",
-  "source": "https://steelseries.com/gaming-mice/rival-650"
- },
- {
-  "brand": "steelseries",
   "name": "SteelSeries Sensei Rival Pro",
   "file": "/products/steelseries/sensei-rival-pro.png",
   "source": "https://steelseries.com/gaming-mice/sensei-rival-pro"
- },
- {
-  "brand": "steelseries",
-  "name": "SteelSeries Sensei Ten",
-  "file": "/products/steelseries/sensei-ten.png",
-  "source": "https://steelseries.com/gaming-mice/sensei-ten"
- },
- {
-  "brand": "steelseries",
-  "name": "SteelSeries Stratus",
-  "file": "/products/steelseries/stratus.png",
-  "source": "https://steelseries.com/gaming-controllers/stratus"
- },
- {
-  "brand": "steelseries",
-  "name": "SteelSeries Tusq",
-  "file": "/products/steelseries/tusq.png",
-  "source": "https://steelseries.com/gaming-in-ear-headsets/tusq"
- },
- {
-  "brand": "steelseries",
-  "name": "SteelSeries Wireless Gaming Mouse Cs2 Dragon Lore",
-  "file": "/products/steelseries/wireless-gaming-mouse-cs2-dragon-lore.png",
-  "source": "https://steelseries.com/gaming-mice/wireless-gaming-mouse-cs2-dragon-lore"
  },
  {
   "brand": "turtlebeach",
