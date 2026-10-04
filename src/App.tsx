@@ -30,8 +30,13 @@ import {
   imageLookupBusy,
   imageMissed,
   lookupBrandLogo,
+  adoptLegacyAutoImage,
+  autoImage,
+  autoImageStale,
+  forgetAutoImage,
   lookupDeviceColours,
   lookupDeviceImage,
+  markAutoImage,
   markImageLookup,
   rememberImageMiss,
   type DeviceColour,
@@ -212,24 +217,38 @@ export default function App() {
         if (cancelled) return;
         const model = (device.model || device.product).trim();
         const attempt = imageAttemptId(device.brandLabel, model);
+        const key = artworkKey(device);
         if (model.length < 3) continue;
-        if (cardImageFor(artworkKey(device))) continue;
+        const existing = cardImageFor(key);
+        if (existing) await adoptLegacyAutoImage(key, existing);
+        if (cancelled) return;
+        // A picture the app chose under an older version is chosen again: the
+        // product database may have a better one now. The user's own stays.
+        const stale = !!cardImageFor(key) && autoImageStale(key);
+        if (cardImageFor(key) && !stale) continue;
         if (imageMissed(attempt) || imageLookupBusy(attempt)) continue;
         markImageLookup(attempt);
-        const uri = await lookupDeviceImage(device.brandLabel, model);
+        const colour = stale ? autoImage(key)?.colour : undefined;
+        const uri = colour
+          ? (await lookupDeviceColours(device.brandLabel, model)).find((c) => c.name === colour)?.image ??
+            (await lookupDeviceImage(device.brandLabel, model))
+          : await lookupDeviceImage(device.brandLabel, model);
         clearImageLookup(attempt);
         if (uri === undefined) continue;
         if (!uri) {
           rememberImageMiss(attempt);
           continue;
         }
-        if (!cancelled) await setCardImageIfAbsent(artworkKey(device), uri);
+        if (cancelled) return;
+        if (stale) await setCardImage(key, uri);
+        else await setCardImageIfAbsent(key, uri);
+        markAutoImage(key, colour);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [devices, cardImagesReady, cardImageFor, setCardImageIfAbsent]);
+  }, [devices, cardImagesReady, cardImageFor, setCardImage, setCardImageIfAbsent]);
 
   useEffect(() => {
     if (!logosReady || !isTauri) return;
@@ -438,7 +457,10 @@ export default function App() {
   const pickCardImage = useCallback(
     async (name: string, frame: HTMLElement | null) => {
       const picture = await requestImage(frame, CARD_TARGET);
-      if (picture) await setCardImage(name, picture);
+      if (picture) {
+        await setCardImage(name, picture);
+        forgetAutoImage(name);
+      }
     },
     [requestImage, setCardImage],
   );
@@ -602,11 +624,17 @@ export default function App() {
                 unverifiedHint={t("unverifiedHint")}
                 image={cardImage}
                 onPickImage={(frame) => void pickCardImage(artwork, frame)}
-                onClearImage={() => void clearCardImage(clearImageKey)}
+                onClearImage={() => {
+                  forgetAutoImage(clearImageKey);
+                  void clearCardImage(clearImageKey);
+                }}
                 pickImageLabel={t("cardImage")}
                 clearImageLabel={t("removeCardImage")}
                 colours={colours[artwork]}
-                onPickColour={(image) => void setCardImage(artwork, image)}
+                onPickColour={(colour) => {
+                  void setCardImage(artwork, colour.image);
+                  markAutoImage(artwork, colour.name);
+                }}
                 colourLabel={t("cardColour")}
                 batteryLevelLabel={t("batteryLevel")}
                 updatedLabel={t("updatedAt")}

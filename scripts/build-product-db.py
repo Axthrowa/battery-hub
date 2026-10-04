@@ -31,7 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "public" / "products"
@@ -133,8 +133,10 @@ def _dilate(mask: np.ndarray) -> np.ndarray:
 def cut_background(picture: Image.Image) -> Image.Image:
     """Make a plain light studio background transparent.
 
-    Only when the border is one light colour; the background is flooded in
-    from the edges, so light parts inside the product stay."""
+    Only when the border is one light colour. The background is flooded in
+    from the edges, and only across flat pixels: a white product on white
+    still has a faint outline, and the flood stops there instead of leaking
+    into the product."""
     a = np.asarray(picture.convert("RGBA")).copy()
     h, w = a.shape[:2]
     border = np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]])
@@ -144,23 +146,33 @@ def cut_background(picture: Image.Image) -> Image.Image:
     if bg.min() < 200:
         return picture  # a scene, not a studio shot
     dist = np.abs(a[:, :, :3].astype(int) - bg).max(axis=2)
-    tolerance = 22
+    tolerance = 14
     near = dist <= tolerance
     edge = np.zeros_like(near)
     edge[0, :] = edge[-1, :] = True
     edge[:, 0] = edge[:, -1] = True
     if near[edge].mean() < 0.85:
         return picture
-    mask = near & edge
+    # Local contrast, after a light blur so JPEG noise does not count as an edge.
+    luma = np.asarray(picture.convert("L").filter(ImageFilter.GaussianBlur(0.8))).astype(int)
+    step_x = np.abs(luma[:, 1:] - luma[:, :-1])
+    step_y = np.abs(luma[1:] - luma[:-1])
+    contrast = np.zeros_like(luma)
+    contrast[:, 1:] = np.maximum(contrast[:, 1:], step_x)
+    contrast[:, :-1] = np.maximum(contrast[:, :-1], step_x)
+    contrast[1:] = np.maximum(contrast[1:], step_y)
+    contrast[:-1] = np.maximum(contrast[:-1], step_y)
+    passable = near & (contrast <= 3)
+    mask = passable & edge
     while True:
-        grown = _dilate(mask) & near
+        grown = _dilate(mask) & passable
         if (grown == mask).all():
             break
         mask = grown
     alpha = a[:, :, 3].astype(int)
     alpha[mask] = 0
     ring = _dilate(mask) & ~mask
-    soft = np.clip((dist - tolerance) * 255 // tolerance, 0, 255)
+    soft = np.clip(dist * 255 // (tolerance * 2), 0, 255)
     alpha[ring] = np.minimum(alpha[ring], soft[ring])
     a[:, :, 3] = alpha.astype(np.uint8)
     out = Image.fromarray(a, "RGBA")
@@ -171,7 +183,163 @@ def cut_background(picture: Image.Image) -> Image.Image:
     return out
 
 
-def png(image_bytes: bytes) -> bytes | None:
+def _components(mask: np.ndarray) -> tuple[np.ndarray, list[int]]:
+    """Connected regions of `mask`: a label per pixel (0 = none) and each
+    region's size, largest first by label order of discovery."""
+    labels = np.zeros(mask.shape, dtype=np.int32)
+    sizes: list[int] = []
+    h, w = mask.shape
+    for y, x in zip(*np.nonzero(mask)):
+        if labels[y, x]:
+            continue
+        label = len(sizes) + 1
+        stack, size = [(y, x)], 0
+        labels[y, x] = label
+        while stack:
+            cy, cx = stack.pop()
+            size += 1
+            for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
+                if 0 <= ny < h and 0 <= nx < w and mask[ny, nx] and not labels[ny, nx]:
+                    labels[ny, nx] = label
+                    stack.append((ny, nx))
+        sizes.append(size)
+    return labels, sizes
+
+
+def _ml_session():
+    """The background-removal model (rembg, isnet-general-use), loaded once;
+    None when rembg is not installed and the plain cut has to do."""
+    global _SESSION
+    if _SESSION is None:
+        try:
+            from rembg import new_session
+
+            _SESSION = new_session("isnet-general-use")
+        except Exception:
+            _SESSION = False
+    return _SESSION or None
+
+
+_SESSION = None
+
+
+def _studio(picture: Image.Image) -> bool:
+    """A product shot on a plain backdrop, not a scene or an infographic."""
+    a = np.asarray(picture.convert("RGB")).astype(int)
+    border = np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]])
+    centre = np.median(border, axis=0)
+    return (np.abs(border - centre).max(axis=1) <= 24).mean() >= 0.9
+
+
+def _cut(picture: Image.Image) -> Image.Image:
+    session = _ml_session()
+    if session is None:
+        return cut_background(picture)
+    from rembg import remove
+
+    return remove(picture, session=session)
+
+
+def isolate(picture: Image.Image, keep_all: bool) -> tuple[Image.Image, int, int]:
+    """Keep the product alone, like a cut-out photo of it.
+
+    A dock, box or wrist rest standing apart from the product, or joined to
+    it only by a thin glow or cable, is dropped: the mask is eroded step by
+    step until it splits into a main piece and a sizeable second one, and the
+    largest piece is grown back. Thin parts of the product itself (a mic
+    boom) only ever break off as small bits, which are kept. Earbuds
+    (`keep_all`) keep their case. Returns the picture, the erosion it took
+    (0 = none) and how many sizeable pieces are left."""
+    small = picture.copy()
+    small.thumbnail((160, 160))
+    alpha = np.asarray(small.getchannel("A")) > 32
+    labels, sizes = _components(alpha)
+    if not sizes:
+        return picture, 0, 0
+    largest = max(sizes)
+    pieces = sum(size >= largest * 0.04 for size in sizes)
+    if keep_all:
+        return picture, 0, pieces
+    for erosion in (0, 2, 4, 6):
+        mask = alpha
+        if erosion:
+            mask = np.asarray(Image.fromarray((alpha * 255).astype(np.uint8)).filter(ImageFilter.MinFilter(erosion * 2 + 1))) > 0
+        labels, sizes = _components(mask)
+        if len(sizes) < 2:
+            continue
+        order = sorted(range(len(sizes)), key=lambda i: -sizes[i])
+        first, second = sizes[order[0]], sizes[order[1]]
+        if second < first * 0.15 or first < second * 1.6:
+            continue
+        keep = labels == order[0] + 1
+        grown = Image.fromarray((keep * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(erosion * 2 + 3))
+        keep = (np.asarray(grown) > 0) & alpha
+        full = Image.fromarray((keep * 255).astype(np.uint8)).resize(picture.size, Image.NEAREST)
+        full = np.asarray(full.filter(ImageFilter.MaxFilter(5))) > 0
+        a = np.asarray(picture).copy()
+        a[:, :, 3] = np.where(full, a[:, :, 3], 0)
+        return Image.fromarray(a, "RGBA"), erosion, 1
+    # Specks and stray reflections are dropped all the same.
+    if pieces < len(sizes):
+        keep = np.isin(_components(alpha)[0], [i + 1 for i, s in enumerate(_components(alpha)[1]) if s >= largest * 0.04])
+        full = np.asarray(Image.fromarray((keep * 255).astype(np.uint8)).resize(picture.size, Image.NEAREST).filter(ImageFilter.MaxFilter(5))) > 0
+        a = np.asarray(picture).copy()
+        a[:, :, 3] = np.where(full, a[:, :, 3], 0)
+        picture = Image.fromarray(a, "RGBA")
+    return picture, 0, pieces
+
+
+def _crop(picture: Image.Image) -> Image.Image | None:
+    box = picture.getchannel("A").point(lambda v: 255 if v > 8 else 0).getbbox()
+    if not box:
+        return None
+    w, h = picture.size
+    return picture.crop((max(0, box[0] - 4), max(0, box[1] - 4), min(w, box[2] + 4), min(h, box[3] + 4)))
+
+
+# Rough colour of each colour word, to tell which gallery shot shows which colour.
+COLOUR_RGB = {
+    "black": (30, 30, 32), "white": (236, 236, 236), "grey": (128, 128, 128), "gray": (128, 128, 128),
+    "silver": (190, 190, 195), "graphite": (70, 70, 74), "carbon": (45, 45, 48), "charcoal": (55, 55, 58),
+    "blue": (50, 110, 210), "navy": (30, 40, 90), "cyan": (90, 210, 220), "aqua": (100, 210, 210),
+    "teal": (40, 150, 150), "mint": (160, 225, 200), "green": (60, 170, 80), "olive": (110, 120, 60),
+    "red": (200, 40, 40), "pink": (240, 150, 180), "rose": (230, 120, 150), "magenta": (200, 50, 150),
+    "purple": (130, 70, 180), "lilac": (190, 160, 220), "lavender": (190, 170, 230), "violet": (140, 90, 200),
+    "orange": (240, 120, 40), "peach": (245, 180, 150), "coral": (240, 120, 100), "yellow": (240, 210, 60),
+    "gold": (210, 170, 80), "brown": (120, 80, 50), "beige": (220, 205, 175), "cream": (240, 232, 210),
+    "sand": (215, 195, 160), "ivory": (240, 236, 222), "khaki": (190, 180, 130), "frost": (220, 230, 240),
+}
+
+
+def colour_rgb(name: str | None) -> tuple[int, int, int] | None:
+    words = [w for w in re.split(r"[^a-z]+", (name or "").lower()) if w in COLOUR_RGB]
+    if not words:
+        return None
+    return tuple(int(np.mean([COLOUR_RGB[w][i] for w in words])) for i in range(3))
+
+
+def dominant_rgb(picture: Image.Image) -> tuple[int, int, int] | None:
+    """The median colour of the product's own pixels."""
+    a = np.asarray(picture.convert("RGBA"))
+    solid = a[:, :, 3] > 200
+    if solid.sum() < 50:
+        return None
+    return tuple(int(v) for v in np.median(a[:, :, :3][solid], axis=0))
+
+
+class Shot:
+    """One processed picture: the cut-out PNG, its colour and its score."""
+
+    def __init__(self, png_bytes: bytes, quality: tuple, rgb):
+        self.png = png_bytes
+        self.quality = quality
+        self.rgb = rgb
+
+
+def process(image_bytes: bytes, keep_all: bool = False) -> Shot | None:
+    """The picture cut out to the product alone, as a transparent PNG, with
+    how good a card picture it is: a studio shot, of a single product, that
+    needed no prying apart — higher is better."""
     try:
         picture = Image.open(io.BytesIO(image_bytes))
         picture.load()
@@ -179,8 +347,33 @@ def png(image_bytes: bytes) -> bytes | None:
         return None
     picture = picture.convert("RGBA")
     picture.thumbnail((MAX_SIDE * 2, MAX_SIDE * 2), Image.LANCZOS)
-    picture = cut_background(picture)
-    picture.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
+    studio = _studio(picture)
+    cut = _cut(picture)
+    cut, erosion, pieces = isolate(cut, keep_all)
+    cut = _crop(cut)
+    if cut is None:
+        return None
+    # A cut that left a thin sliver is a failed one.
+    if min(cut.size) < 24:
+        return None
+    # A cut that is an almost solid, squarish rectangle is a panel — an
+    # infographic, a screenshot, the box — not the product. (Keyboards are
+    # solid too, but wide.)
+    filled = np.asarray(cut.getchannel("A")) > 128
+    tight = filled[filled.any(axis=1)][:, filled.any(axis=0)]
+    straight = sum(edge.mean() > 0.85 for edge in (tight[0], tight[-1], tight[:, 0], tight[:, -1])) if tight.size else 0
+    aspect = cut.size[0] / cut.size[1]
+    panel = (filled.mean() > 0.9 or straight >= 3) and 0.45 < aspect < 2.2
+    quality = (int(studio and not panel), int(not panel and (pieces == 1 or keep_all)), -erosion)
+    rgb = dominant_rgb(cut)
+    cut.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
+    return Shot(_encode(cut), quality, rgb)
+
+
+BEST_QUALITY = (1, 1, 0)
+
+
+def _encode(picture: Image.Image) -> bytes:
     out = io.BytesIO()
     picture.save(out, "PNG", optimize=True)
     if out.tell() > MAX_BYTES:
@@ -218,6 +411,9 @@ def sized(url: str) -> str:
 # Colours of one product come as separate items with the same name family.
 
 
+GALLERY = "<gallery>"  # marks a product's other shots, not a colour
+
+
 def shopify(host: str, brand_word: str):
     def run():
         for page in range(1, 20):
@@ -240,35 +436,52 @@ def shopify(host: str, brand_word: str):
                 page_url = f"https://{host}/products/{product['handle']}"
                 colours = shopify_colours(product)
                 if not colours:
-                    yield name, images[0]["src"], page_url, None
-                for colour, src in colours:
-                    yield name, src, page_url, colour
+                    # The first studio shot of the product alone wins, so
+                    # offer several of the store's pictures.
+                    yield name, [image["src"] for image in images[:6]], page_url, None
+                else:
+                    # Other shots of the product, matched to its colours by
+                    # what they show.
+                    yield name, [image["src"] for image in images[:12]], page_url, GALLERY
+                for colour, sources in colours:
+                    yield name, sources, page_url, colour
 
     return run
 
 
-def shopify_colours(product: dict) -> list[tuple[str, str]]:
-    """(colour, picture) for each value of the product's colour option."""
+def shopify_colours(product: dict) -> list[tuple[str, list[str]]]:
+    """(colour, pictures) for each value of the product's colour option: the
+    variant's own picture, then others tied to it or named after the colour."""
     options = product.get("options") or []
+    # By name in any language ("Color", "颜色", "Renk"…), or by values that
+    # are colour words.
     position = next(
-        (o.get("position") for o in options if re.search(r"colou?r|colorway|style|edition", o.get("name", ""), re.I)), None
+        (o.get("position") for o in options if re.search(r"colou?r|colorway|style|edition|颜色|顏色|renk|farbe|couleur", o.get("name", ""), re.I)),
+        None,
+    ) or next(
+        (o.get("position") for o in options if sum(bool(COLOUR.search(v)) for v in o.get("values", [])) >= 2),
+        None,
     )
     if not position:
         return []
-    by_variant = {}
-    for image in product.get("images") or []:
-        for variant_id in image.get("variant_ids") or []:
-            by_variant[variant_id] = image["src"]
+    images = product.get("images") or []
     out, seen = [], set()
     for variant in product.get("variants") or []:
         colour = (variant.get(f"option{position}") or "").strip()
         if not colour or colour.lower() in seen or len(colour) > 40:
             continue
-        src = (variant.get("featured_image") or {}).get("src") or by_variant.get(variant.get("id"))
-        if not src:
+        sources = [(variant.get("featured_image") or {}).get("src")]
+        sources += [image["src"] for image in images if variant.get("id") in (image.get("variant_ids") or [])]
+        words = [w for w in slug(colour).split("-") if len(w) > 2]
+        sources += [
+            image["src"] for image in images
+            if words and all(w in slug(image["src"].rsplit("/", 1)[-1].split("?")[0]) for w in words)
+        ]
+        sources = list(dict.fromkeys(s for s in sources if s))[:4]
+        if not sources:
             continue
         seen.add(colour.lower())
-        out.append((colour, src))
+        out.append((colour, sources))
     return out if len(out) >= 2 else []
 
 
@@ -459,9 +672,14 @@ def build(brand: str) -> list[dict]:
     for name, image, page, colour in CATALOGS[brand]():
         key = product_key(brand, name)
         # A page without its own picture shares the brand logo instead.
-        if not image or "logo" in image.lower() or not key:
+        sources = [image] if isinstance(image, str) else list(image or [])
+        sources = [s for s in sources if s and "logo" not in s.lower()]
+        if not sources or not key:
             continue
-        product = products.setdefault(key, {"name": name, "page": page, "pictures": []})
+        product = products.setdefault(key, {"name": name, "page": page, "pictures": [], "gallery": []})
+        if colour == GALLERY:
+            product["gallery"] = sources
+            continue
         if len(product["pictures"]) >= MAX_COLOURS:
             continue
         label = colour.strip().title() if colour else None
@@ -470,46 +688,90 @@ def build(brand: str) -> list[dict]:
             label = colour_in(label)
         if any((label or "").lower() == (c or "").lower() for c, _ in product["pictures"]):
             continue
-        product["pictures"].append((label, image))
+        product["pictures"].append((label, sources))
 
-    jobs = []
-    for key, product in products.items():
-        for colour, image in product["pictures"]:
-            file = f"products/{brand}/{key}" + (f"--{slug(colour)}" if colour else "") + ".png"
-            jobs.append((key, colour, image, file))
+    # Two store pages of one product (an edition and the plain one): when it
+    # has named colours, its unnamed picture would only be a duplicate.
+    for product in products.values():
+        if any(label for label, _ in product["pictures"]):
+            product["pictures"] = [(label, sources) for label, sources in product["pictures"] if label]
 
-    def fetch(job):
-        key, colour, image, file = job
-        body = http(sized(image)) or http(image)
-        data = png(body) if body else None
-        if not data:
-            return job, None
-        target = ROOT / "public" / file
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
-        return job, data
+    def fetch(key: str):
+        product = products[key]
+        keep_all = bool(re.search(r"earbud|\bbuds\b|in-ear|\btws\b", product["name"], re.I))
+        shots: dict[str, Shot | None] = {}
 
-    with ThreadPoolExecutor(6) as pool:
-        results = list(pool.map(fetch, jobs))
+        def shot(url: str) -> Shot | None:
+            if url not in shots:
+                body = http(sized(url)) or http(url)
+                shots[url] = process(body, keep_all) if body else None
+            return shots[url]
+
+        labels = [label for label, _ in product["pictures"]]
+        targets = {label: colour_rgb(label) for label in labels if label}
+
+        def shows(found: Shot, label: str) -> bool:
+            """Whether a gallery shot is of this colour: its own colour is
+            nearer this one's than any other of the product's colours."""
+            if not found.rgb or not targets.get(label):
+                return False
+            distance = lambda rgb: sum((a - b) ** 2 for a, b in zip(found.rgb, rgb)) ** 0.5
+            nearest = min((l for l in targets if targets[l]), key=lambda l: distance(targets[l]))
+            return nearest == label and distance(targets[label]) < 90
+
+        chosen = []
+        for label, sources in product["pictures"]:
+            # Shots tied to this colour first, in the store's order; the
+            # first ideal one ends the search. A clean shot the store ties to
+            # the colour beats a gallery shot that only looks the colour.
+            candidates = []
+            for order, url in enumerate(sources):
+                found = shot(url)
+                if found:
+                    candidates.append(((found.quality[0], found.quality[1], 1, found.quality[2], -order), found))
+                    if found.quality == BEST_QUALITY:
+                        break
+            if label and len(labels) > 1 and not any(f.quality == BEST_QUALITY for _, f in candidates):
+                for url in product["gallery"]:
+                    found = shot(url)
+                    if found and shows(found, label):
+                        candidates.append(((found.quality[0], found.quality[1], 0, found.quality[2], 0), found))
+            if candidates:
+                chosen.append((label, max(candidates, key=lambda c: c[0])[1]))
+
+        # Only studio shots of the product: a colour (or a whole product)
+        # the store shows only in an advert, a screenshot or on its box is
+        # left to the card's own artwork rather than shown that way.
+        chosen = [(label, found) for label, found in chosen if found.quality[0]]
+        written = []
+        for label, found in chosen:
+            file = f"products/{brand}/{key}" + (f"--{slug(label)}" if label else "") + ".png"
+            target = ROOT / "public" / file
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(found.png)
+            written.append((label, "/" + file, found.png))
+        return key, written
+
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(fetch, list(products)))
 
     # One picture behind many products is a site placeholder, not a product.
     owners: dict[bytes, set] = {}
-    for (key, *_), data in results:
-        if data:
+    for key, written in results:
+        for _, _, data in written:
             owners.setdefault(data, set()).add(key)
     placeholder = {data for data, keys in owners.items() if len(keys) >= 5}
 
-    pictures: dict[str, list] = {}
-    for (key, colour, _, file), data in results:
-        if not data:
-            continue
-        if data in placeholder:
-            (ROOT / "public" / file).unlink(missing_ok=True)
-            continue
-        pictures.setdefault(key, []).append((colour, "/" + file))
-
     entries = []
-    for key, found in pictures.items():
+    for key, written in results:
+        found = []
+        for label, file, data in written:
+            if data in placeholder:
+                (ROOT / "public" / file.lstrip("/")).unlink(missing_ok=True)
+            else:
+                found.append((label, file))
+        if not found:
+            continue
         product = products[key]
         default = next((f for c, f in found if c and "black" in c.lower()), found[0][1])
         entry = {"brand": brand, "name": product["name"], "file": default, "source": product["page"]}
@@ -529,8 +791,10 @@ def main():
         for old in (OUT_DIR / brand).glob("*.png") if (OUT_DIR / brand).exists() else []:
             old.unlink()
         index = [e for e in index if e["brand"] != brand] + build(brand)
-    index.sort(key=lambda e: (e["brand"], e["name"].lower()))
-    INDEX.write_text(json.dumps(index, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        # Saved after every brand: a long run that is cut short keeps what
+        # it finished.
+        index.sort(key=lambda e: (e["brand"], e["name"].lower()))
+        INDEX.write_text(json.dumps(index, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     files = {e["file"] for e in index} | {c["file"] for e in index for c in e.get("colors", [])}
     total = sum((ROOT / "public" / f.lstrip("/")).stat().st_size for f in files)
     print(f"{len(index)} products, {len(files)} pictures, {total / 1_000_000:.1f} MB")
