@@ -97,7 +97,7 @@ interface DeviceCardProps {
   clearImageLabel?: string;
   /** The colours this model comes in; picking one makes it the card image. */
   colours?: DeviceColour[];
-  onPickColour?: (image: string) => void;
+  onPickColour?: (colour: DeviceColour) => void;
   colourLabel?: string;
   batteryLevelLabel: string;
   updatedLabel: string;
@@ -384,7 +384,7 @@ export function DeviceCard({
                         title={colour.name}
                         onClick={() => {
                           setColourMenu(false);
-                          onPickColour(colour.image);
+                          onPickColour(colour);
                         }}
                       >
                         <img src={colour.image} alt="" draggable={false} />
