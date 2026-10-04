@@ -78,13 +78,25 @@ still appear with their Windows name and thumbnail or a type silhouette.
 
 A card with no artwork first looks in the product database bundled with the
 app: `public/product-images.json` and `public/products/<brand>/*.png`, about
-940 wireless mice, keyboards, headsets, earbuds, speakers and controllers
-from 18 brands (Aula included), each picture taken from the brand's own site,
-its plain studio background cut away and converted to transparent PNG (at
-most 256 px). Products the store shows in several colours carry one picture
-per colour; the card's palette button lists them so the card can show the
-colour the user owns (the default is black). `python
-scripts/build-product-db.py [brand ...]` rebuilds it. A device name matches a product when every word that tells the
+890 wireless mice, keyboards, headsets, earbuds, speakers and controllers
+from 18 brands (Aula included), each picture taken from the brand's own site
+and cut out to a transparent PNG of the product alone (at most 256 px).
+
+Of a product's pictures, a studio shot of the product by itself wins; a dock,
+box or wrist rest standing apart from it (or joined only by a glow or cable)
+is cut off, and adverts, screenshots and boxes are never used, so a product
+the store shows only that way has no picture. Products in several colours
+carry one picture per colour, matched to the colour by what the shot shows;
+the card's palette button lists them so the card can show the colour the user
+owns (the default is black). Pictures the app chose itself are chosen again
+when a newer version brings a newer database; a picture the user imported is
+never replaced.
+
+`python scripts/build-product-db.py [brand ...]` rebuilds the database (about
+an hour for all brands). It needs Pillow and NumPy, and rembg
+(`pip install "rembg[cpu]"`, the isnet-general-use model) for the cut-outs;
+without rembg it falls back to flooding plain light backdrops, which can eat
+into a white product on white. A device name matches a product when every word that tells the
 model apart is in the product's name, in order where they sit together; a
 generic name ("Wireless Headset") matches nothing.
 

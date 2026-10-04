@@ -1,6 +1,7 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "./bridge";
+import { version as APP_VERSION } from "../../package.json";
 
 const inFlight = new Set<string>();
 const missed = new Set<string>();
@@ -82,4 +83,85 @@ async function previewColours(model: string): Promise<DeviceColour[]> {
     .filter((e) => e.colors && words.every((w) => e.name.toLowerCase().split(/[^a-z0-9]+/).includes(w)))
     .sort((a, b) => a.name.length - b.name.length)[0];
   return entry?.colors?.map((c) => ({ name: c.name, image: c.file })) ?? [];
+}
+
+/**
+ * Card pictures the app chose itself (and the colour, when one was picked
+ * from the model's colours), with the app version that chose them. A newer
+ * version's product database may have a better picture: those are replaced,
+ * while a picture the user imported is never touched.
+ */
+const AUTO_KEY = "battery-hub.auto-card-images";
+
+interface AutoImage {
+  version: string;
+  colour?: string;
+}
+
+function readAuto(): Record<string, AutoImage> {
+  try {
+    return JSON.parse(localStorage.getItem(AUTO_KEY) ?? "{}") as Record<string, AutoImage>;
+  } catch {
+    return {};
+  }
+}
+
+function writeAuto(map: Record<string, AutoImage>) {
+  try {
+    localStorage.setItem(AUTO_KEY, JSON.stringify(map));
+  } catch {
+    // Without storage the picture simply stays until the user changes it.
+  }
+}
+
+/** How the card's picture was chosen: undefined for the user's own import. */
+export function autoImage(key: string): AutoImage | undefined {
+  return readAuto()[key];
+}
+
+/** Whether an automatic picture came from an older version's database. */
+export function autoImageStale(key: string): boolean {
+  const auto = readAuto()[key];
+  return !!auto && auto.version !== APP_VERSION;
+}
+
+export function markAutoImage(key: string, colour?: string) {
+  writeAuto({ ...readAuto(), [key]: { version: APP_VERSION, ...(colour ? { colour } : {}) } });
+}
+
+export function forgetAutoImage(key: string) {
+  const map = readAuto();
+  if (!(key in map)) return;
+  delete map[key];
+  writeAuto(map);
+}
+
+const ADOPTED_KEY = "battery-hub.auto-card-images-adopted";
+
+/**
+ * Card pictures saved before the app recorded which ones it chose itself.
+ * Its own were at most 256 px (the product database's size); a picture the
+ * user imported is cropped to the card and larger. Each card is looked at
+ * once: a small one is adopted as the app's, so a newer database replaces it.
+ */
+export async function adoptLegacyAutoImage(key: string, uri: string): Promise<void> {
+  let adopted: string[] = [];
+  try {
+    adopted = JSON.parse(localStorage.getItem(ADOPTED_KEY) ?? "[]") as string[];
+  } catch {
+    return;
+  }
+  if (adopted.includes(key) || readAuto()[key]) return;
+  const size = await new Promise<number>((resolve) => {
+    const image = new Image();
+    image.onload = () => resolve(Math.max(image.naturalWidth, image.naturalHeight));
+    image.onerror = () => resolve(Number.POSITIVE_INFINITY);
+    image.src = uri;
+  });
+  if (size <= 256) writeAuto({ ...readAuto(), [key]: { version: "legacy" } });
+  try {
+    localStorage.setItem(ADOPTED_KEY, JSON.stringify([...adopted, key]));
+  } catch {
+    // Looked at again next time; harmless.
+  }
 }
