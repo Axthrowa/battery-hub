@@ -336,7 +336,7 @@ class Shot:
         self.rgb = rgb
 
 
-def process(image_bytes: bytes, keep_all: bool = False) -> Shot | None:
+def process(image_bytes: bytes, keep_all: bool = False, kind: str = "") -> Shot | None:
     """The picture cut out to the product alone, as a transparent PNG, with
     how good a card picture it is: a studio shot, of a single product, that
     needed no prying apart — higher is better."""
@@ -364,13 +364,22 @@ def process(image_bytes: bytes, keep_all: bool = False) -> Shot | None:
     straight = sum(edge.mean() > 0.85 for edge in (tight[0], tight[-1], tight[:, 0], tight[:, -1])) if tight.size else 0
     aspect = cut.size[0] / cut.size[1]
     panel = (filled.mean() > 0.9 or straight >= 3) and 0.45 < aspect < 2.2
-    quality = (int(studio and not panel), int(not panel and (pieces == 1 or keep_all)), -erosion)
+    # The angle of the user's reference pictures: a mouse from the side or
+    # three-quarters (wider than tall; from above it is taller than wide), a
+    # keyboard in perspective (a flat top-down one has straight edges).
+    if kind == "mouse":
+        angle = aspect >= 1.1
+    elif kind == "keyboard":
+        angle = straight < 2
+    else:
+        angle = True
+    quality = (int(studio and not panel), int(not panel and (pieces == 1 or keep_all)), int(angle), -erosion)
     rgb = dominant_rgb(cut)
     cut.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
     return Shot(_encode(cut), quality, rgb)
 
 
-BEST_QUALITY = (1, 1, 0)
+BEST_QUALITY = (1, 1, 1, 0)
 
 
 def _encode(picture: Image.Image) -> bytes:
@@ -438,7 +447,7 @@ def shopify(host: str, brand_word: str):
                 if not colours:
                     # The first studio shot of the product alone wins, so
                     # offer several of the store's pictures.
-                    yield name, [image["src"] for image in images[:6]], page_url, None
+                    yield name, [image["src"] for image in images[:8]], page_url, None
                 else:
                     # Other shots of the product, matched to its colours by
                     # what they show.
@@ -699,12 +708,15 @@ def build(brand: str) -> list[dict]:
     def fetch(key: str):
         product = products[key]
         keep_all = bool(re.search(r"earbud|\bbuds\b|in-ear|\btws\b", product["name"], re.I))
+        kind = "mouse" if re.search(r"\bmouse\b|\bmice\b", product["name"], re.I) else (
+            "keyboard" if re.search(r"keyboard", product["name"], re.I) else ""
+        )
         shots: dict[str, Shot | None] = {}
 
         def shot(url: str) -> Shot | None:
             if url not in shots:
                 body = http(sized(url)) or http(url)
-                shots[url] = process(body, keep_all) if body else None
+                shots[url] = process(body, keep_all, kind) if body else None
             return shots[url]
 
         labels = [label for label, _ in product["pictures"]]
@@ -728,14 +740,14 @@ def build(brand: str) -> list[dict]:
             for order, url in enumerate(sources):
                 found = shot(url)
                 if found:
-                    candidates.append(((found.quality[0], found.quality[1], 1, found.quality[2], -order), found))
+                    candidates.append(((*found.quality[:3], 1, found.quality[3], -order), found))
                     if found.quality == BEST_QUALITY:
                         break
             if label and len(labels) > 1 and not any(f.quality == BEST_QUALITY for _, f in candidates):
                 for url in product["gallery"]:
                     found = shot(url)
                     if found and shows(found, label):
-                        candidates.append(((found.quality[0], found.quality[1], 0, found.quality[2], 0), found))
+                        candidates.append(((*found.quality[:3], 0, found.quality[3], 0), found))
             if candidates:
                 chosen.append((label, max(candidates, key=lambda c: c[0])[1]))
 
