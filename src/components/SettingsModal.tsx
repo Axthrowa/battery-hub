@@ -7,6 +7,8 @@ import type { Background, Locale } from "../i18n/resources";
 import { useSettings } from "../context/SettingsContext";
 import {
   createDeviceReport,
+  deviceReportCanSend,
+  sendDeviceReport,
   getNotificationStatus,
   setNotificationSoundFile,
   testNotificationSound,
@@ -214,12 +216,31 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
   const [reportBusy, setReportBusy] = useState(false);
   const [reportResult, setReportResult] = useState<{ ok: boolean; text: string } | null>(null);
 
+  // A build with the developer's webhook sends the report (after asking);
+  // one without only saves it.
+  const [reportCanSend, setReportCanSend] = useState(false);
+  const [reportConfirm, setReportConfirm] = useState(false);
+  useEffect(() => {
+    void deviceReportCanSend().then(setReportCanSend).catch(() => setReportCanSend(false));
+  }, []);
   const makeReport = async () => {
+    setReportConfirm(false);
     setReportBusy(true);
     setReportResult(null);
     try {
-      const path = await createDeviceReport();
-      setReportResult({ ok: true, text: t("deviceReportSaved", { path }) });
+      if (reportCanSend) {
+        const outcome = await sendDeviceReport();
+        setReportResult(
+          outcome.sent
+            ? { ok: true, text: t("deviceReportSent", { path: outcome.path }) }
+            : outcome.error
+              ? { ok: false, text: t("deviceReportNotSent", { error: outcome.error, path: outcome.path }) }
+              : { ok: true, text: t("deviceReportSaved", { path: outcome.path }) },
+        );
+      } else {
+        const path = await createDeviceReport();
+        setReportResult({ ok: true, text: t("deviceReportSaved", { path }) });
+      }
     } catch (error) {
       setReportResult({ ok: false, text: String(error) });
     } finally {
@@ -632,14 +653,36 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
             <div className="mt-3 rounded-xl border border-white/10 bg-ink-800 p-3.5">
               <p className="text-sm text-neutral-200">{t("deviceReport")}</p>
               <p className="mt-1 text-xs text-neutral-500">{t("deviceReportHint")}</p>
-              <button
-                type="button"
-                disabled={reportBusy}
-                onClick={() => void makeReport()}
-                className="mt-2.5 rounded-lg border border-current/30 px-2.5 py-1 text-xs text-neutral-300 transition hover:border-current/60 disabled:opacity-50"
-              >
-                {reportBusy ? t("deviceReportBusy") : t("deviceReportCreate")}
-              </button>
+              {reportConfirm ? (
+                <div className="mt-2.5 rounded-lg border border-white/10 bg-black/20 p-2.5">
+                  <p className="text-xs text-neutral-300">{t("deviceReportConfirm")}</p>
+                  <div className="mt-2 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void makeReport()}
+                      className="rounded-lg border border-current/30 px-2.5 py-1 text-xs text-emerald-300 transition hover:border-current/60"
+                    >
+                      {t("deviceReportConfirmYes")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReportConfirm(false)}
+                      className="rounded-lg border border-current/30 px-2.5 py-1 text-xs text-neutral-400 transition hover:border-current/60"
+                    >
+                      {t("deviceReportCancel")}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={reportBusy}
+                  onClick={() => (reportCanSend ? setReportConfirm(true) : void makeReport())}
+                  className="mt-2.5 rounded-lg border border-current/30 px-2.5 py-1 text-xs text-neutral-300 transition hover:border-current/60 disabled:opacity-50"
+                >
+                  {reportBusy ? t("deviceReportBusy") : reportCanSend ? t("deviceReportSend") : t("deviceReportCreate")}
+                </button>
+              )}
               {reportResult ? (
                 <p className={`mt-2 text-xs ${reportResult.ok ? "text-emerald-400" : "text-red-400"}`} role="status">
                   {reportResult.text}

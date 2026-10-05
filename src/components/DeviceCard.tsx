@@ -1,7 +1,7 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import { levelNumber, type DeviceReading } from "../lib/bridge";
+import { isEstimated, levelNumber, type DeviceReading } from "../lib/bridge";
 import type { DeviceColour } from "../lib/deviceImage";
 import { keepsCardBackground } from "../lib/images";
 import { BrandLogo, brandAccent } from "./BrandLogo";
@@ -153,6 +153,23 @@ export function DeviceCard({
 }: DeviceCardProps) {
   const frame = useRef<HTMLElement>(null);
   const [colourMenu, setColourMenu] = useState(false);
+  const colourAnchor = useRef<HTMLSpanElement>(null);
+  // A click anywhere outside the palette, or Escape, closes it.
+  useEffect(() => {
+    if (!colourMenu) return;
+    const close = (event: PointerEvent) => {
+      if (!colourAnchor.current?.contains(event.target as Node)) setColourMenu(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setColourMenu(false);
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [colourMenu]);
   const online = device.ok;
   const percent = device.percent;
   const color = levelColor(percent, online);
@@ -288,8 +305,9 @@ export function DeviceCard({
               color={color}
             />
             <span
-              className={`device-number${device.percentRange && device.percentRange[0] !== device.percentRange[1] ? " is-range" : ""}`}
+              className={`device-number${isEstimated(device) ? " is-estimate" : ""}`}
               style={{ color: online ? color : undefined }}
+              title={isEstimated(device) && device.percentRange ? `${device.percentRange[0]}–${device.percentRange[1]}%` : undefined}
             >
               {online && percent !== null ? levelNumber(device) : "—"}
               {online && percent !== null ? <small>%</small> : null}
@@ -362,7 +380,7 @@ export function DeviceCard({
               <ImageIcon />
             </button>
             {colours && colours.length > 1 && onPickColour ? (
-              <span className="device-colour-anchor">
+              <span className="device-colour-anchor" ref={colourAnchor}>
                 <button
                   type="button"
                   onClick={() => setColourMenu((open) => !open)}
