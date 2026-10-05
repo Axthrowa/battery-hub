@@ -130,6 +130,10 @@ pub struct DeviceReading {
     pub battery_active_ms: Option<u64>,
     /// The same for the most recently completed cycle.
     pub previous_battery_active_ms: Option<u64>,
+    /// Points used per time in use over the device's recent life (any
+    /// discharge, not only from a full charge): the learned drain rate.
+    pub drain_points: Option<u32>,
+    pub drain_ms: Option<u64>,
     /// True once the device has begun its next charge and the runtime is final.
     pub battery_runtime_complete: bool,
     /// Sensor settings read back from a mouse that exposes them.
@@ -172,6 +176,8 @@ impl DeviceReading {
             previous_consumed_percent: None,
             battery_active_ms: None,
             previous_battery_active_ms: None,
+            drain_points: None,
+            drain_ms: None,
             battery_runtime_complete: false,
             mouse_config: None,
             transport: transport.into(),
@@ -324,6 +330,8 @@ impl DeviceReading {
             previous_consumed_percent: None,
             battery_active_ms: None,
             previous_battery_active_ms: None,
+            drain_points: None,
+            drain_ms: None,
             battery_runtime_complete: false,
             mouse_config: None,
             transport: transport.into(),

@@ -742,6 +742,8 @@
   cursor: pointer;
 }
 .device-image-actions { display: inline-flex; gap: 3px; }
+.transport { display: inline-flex; align-items: center; gap: 4px; }
+.transport-icon { width: 13px; height: 13px; flex: none; }
 .device-colour-anchor { position: relative; display: inline-flex; }
 .device-colour-menu {
   position: absolute;
@@ -868,6 +870,28 @@
 
 /* Glass, Studio and Compact are different compositions, not colour swaps. */
 :root[data-ui="glass"] .app-shell { padding: 16px; gap: 12px; }
+/* "Translucent panels": the glass look on any style's own palette. */
+:root[data-translucent="true"] .hero-panel,
+:root[data-translucent="true"] .device-card,
+:root[data-translucent="true"] .settings-panel,
+:root[data-translucent="true"] .theme-dialog {
+  background-color: color-mix(in srgb, var(--ui-surface) 62%, transparent);
+  backdrop-filter: blur(24px) saturate(1.35);
+  -webkit-backdrop-filter: blur(24px) saturate(1.35);
+}
+:root[data-translucent="true"] .overview-stat,
+:root[data-translucent="true"] .device-artwork,
+:root[data-translucent="true"] .live-pill,
+:root[data-translucent="true"] .settings-nav,
+:root[data-translucent="true"] .settings-choice,
+:root[data-translucent="true"] .settings-pick,
+:root[data-translucent="true"] .settings-toggle,
+:root[data-translucent="true"] .theme-option,
+:root[data-translucent="true"] .bg-ink-800,
+:root[data-translucent="true"] .bg-ink-850,
+:root[data-translucent="true"] .bg-ink-900 {
+  background-color: color-mix(in srgb, var(--ui-raised) 40%, transparent);
+}
 :root[data-ui="glass"] .hero-panel,
 :root[data-ui="glass"] .device-card,
 :root[data-ui="glass"] .settings-panel,
@@ -1104,10 +1128,17 @@
 }
 :root[data-ui="folio"] .device-name {
   font-family: Georgia, Cambria, serif;
-  font-size: 28px;
+  font-size: 20px;
   font-weight: 500;
-  letter-spacing: -0.03em;
-  line-height: 1.05;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  /* Long model names take two lines rather than spilling out of the card. */
+  display: -webkit-box;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 :root[data-ui="folio"] .device-maker { margin-bottom: 6px; letter-spacing: 0.18em; }
 :root[data-ui="folio"] .device-number { font-size: 22px; font-weight: 560; }
