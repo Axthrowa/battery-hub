@@ -364,22 +364,68 @@ def process(image_bytes: bytes, keep_all: bool = False, kind: str = "") -> Shot 
     straight = sum(edge.mean() > 0.85 for edge in (tight[0], tight[-1], tight[:, 0], tight[:, -1])) if tight.size else 0
     aspect = cut.size[0] / cut.size[1]
     panel = (filled.mean() > 0.9 or straight >= 3) and 0.45 < aspect < 2.2
-    # The angle of the user's reference pictures: a mouse from the side or
-    # three-quarters (wider than tall; from above it is taller than wide), a
-    # keyboard in perspective (a flat top-down one has straight edges).
-    if kind == "mouse":
-        angle = aspect >= 1.1
-    elif kind == "keyboard":
-        angle = straight < 2
-    else:
-        angle = True
-    quality = (int(studio and not panel), int(not panel and (pieces == 1 or keep_all)), int(angle), -erosion)
+    # The angle of the user's reference pictures (scripts/reference): how
+    # close the cut-out's outline is to a reference of the same kind, 0–10.
+    angle = reference_likeness(cut, kind)
+    quality = (int(studio and not panel), int(not panel and (pieces == 1 or keep_all)), angle, -erosion)
     rgb = dominant_rgb(cut)
     cut.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
     return Shot(_encode(cut), quality, rgb)
 
 
-BEST_QUALITY = (1, 1, 1, 0)
+BEST_QUALITY = (1, 1, 10, 0)
+# Close enough to the reference angle to stop looking at further shots.
+GOOD_LIKENESS = 8
+
+
+def good_enough(quality: tuple) -> bool:
+    return quality[0] == 1 and quality[1] == 1 and quality[2] >= GOOD_LIKENESS and quality[3] == 0
+
+
+REFERENCE_DIR = Path(__file__).resolve().parent / "reference"
+SILHOUETTE = 64
+
+
+def silhouette(picture: Image.Image) -> np.ndarray | None:
+    """The product's outline, cropped and centred in a square, keeping its
+    proportions: comparable between pictures of any size."""
+    alpha = picture.convert("RGBA").getchannel("A")
+    box = alpha.point(lambda v: 255 if v > 64 else 0).getbbox()
+    if not box:
+        return None
+    shape = alpha.crop(box)
+    scale = SILHOUETTE / max(shape.size)
+    shape = shape.resize((max(1, round(shape.size[0] * scale)), max(1, round(shape.size[1] * scale))))
+    square = Image.new("L", (SILHOUETTE, SILHOUETTE), 0)
+    square.paste(shape, ((SILHOUETTE - shape.size[0]) // 2, (SILHOUETTE - shape.size[1]) // 2))
+    return np.asarray(square) > 64
+
+
+def _load_references() -> dict[str, list[np.ndarray]]:
+    """Reference outlines by kind (file names start with it: mouse-…), each
+    also mirrored, since a product facing the other way is the same angle."""
+    found: dict[str, list[np.ndarray]] = {}
+    for file in sorted(REFERENCE_DIR.glob("*.png")) if REFERENCE_DIR.exists() else []:
+        shape = silhouette(Image.open(file))
+        if shape is not None:
+            found.setdefault(file.name.split("-", 1)[0], []).extend([shape, shape[:, ::-1]])
+    return found
+
+
+REFERENCES = _load_references()
+
+
+def reference_likeness(picture: Image.Image, kind: str) -> int:
+    """0–10: how much the outline overlaps the nearest reference of its kind
+    (10 for kinds without one)."""
+    refs = REFERENCES.get(kind)
+    if not refs:
+        return 10
+    shape = silhouette(picture)
+    if shape is None:
+        return 0
+    best = max((shape & ref).sum() / max(1, (shape | ref).sum()) for ref in refs)
+    return int(round(best * 10))
 
 
 def _encode(picture: Image.Image) -> bytes:
@@ -708,9 +754,17 @@ def build(brand: str) -> list[dict]:
     def fetch(key: str):
         product = products[key]
         keep_all = bool(re.search(r"earbud|\bbuds\b|in-ear|\btws\b", product["name"], re.I))
-        kind = "mouse" if re.search(r"\bmouse\b|\bmice\b", product["name"], re.I) else (
-            "keyboard" if re.search(r"keyboard", product["name"], re.I) else ""
-        )
+        name = product["name"]
+        if re.search(r"\bmouse\b|\bmice\b", name, re.I):
+            kind = "mouse"
+        elif re.search(r"keyboard", name, re.I):
+            kind = "keyboard"
+        elif re.search(r"headset|headphone", name, re.I):
+            kind = "headset"
+        elif re.search(r"speaker", name, re.I):
+            kind = "speaker"
+        else:
+            kind = ""
         shots: dict[str, Shot | None] = {}
 
         def shot(url: str) -> Shot | None:
@@ -741,9 +795,9 @@ def build(brand: str) -> list[dict]:
                 found = shot(url)
                 if found:
                     candidates.append(((*found.quality[:3], 1, found.quality[3], -order), found))
-                    if found.quality == BEST_QUALITY:
+                    if good_enough(found.quality):
                         break
-            if label and len(labels) > 1 and not any(f.quality == BEST_QUALITY for _, f in candidates):
+            if label and len(labels) > 1 and not any(good_enough(f.quality) for _, f in candidates):
                 for url in product["gallery"]:
                     found = shot(url)
                     if found and shows(found, label):
@@ -796,13 +850,46 @@ def build(brand: str) -> list[dict]:
     return entries
 
 
+# The user's own cut-outs (scripts/reference) stand in for the store's
+# pictures of those models: (brand, words in the product name, colour or
+# None for the default picture, reference file).
+OVERRIDES = [
+    ("ajazz", ["aj159", "apex"], "Blue", "mouse-ajazz-aj159-apex-blue.png"),
+    ("logitech", ["pro", "x2", "superstrike"], None, "mouse-logitech-pro-x2-superstrike.png"),
+    ("razer", ["blackshark", "v2", "hyperspeed"], "Black", "headset-razer-blackshark-v2-hyperspeed-black.png"),
+    ("soundcore", ["select", "4", "go"], "Midnight Black", "speaker-soundcore-select-4-go-black.png"),
+    ("aula", ["f75", "gasket"], None, "keyboard-aula-f75.png"),
+]
+
+
+def apply_references(brand: str, entries: list[dict]) -> None:
+    for owner, words, colour, file in OVERRIDES:
+        if owner != brand or not (REFERENCE_DIR / file).exists():
+            continue
+        matching = [e for e in entries if all(w in re.split(r"[^a-z0-9]+", e["name"].lower()) for w in words)]
+        if not matching:
+            continue
+        entry = min(matching, key=lambda e: len(e["name"]))
+        target = entry["file"]
+        if colour:
+            target = next((c["file"] for c in entry.get("colors", []) if c["name"].lower() == colour.lower()), target)
+        picture = _crop(Image.open(REFERENCE_DIR / file).convert("RGBA"))
+        if picture is None:
+            continue
+        picture.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
+        (ROOT / "public" / target.lstrip("/")).write_bytes(_encode(picture))
+        print(f"{brand:12} reference picture for {entry['name'][:40]} ({colour or 'default'})", flush=True)
+
+
 def main():
     brands = sys.argv[1:] or list(CATALOGS)
     index = json.loads(INDEX.read_text(encoding="utf-8")) if INDEX.exists() else []
     for brand in brands:
         for old in (OUT_DIR / brand).glob("*.png") if (OUT_DIR / brand).exists() else []:
             old.unlink()
-        index = [e for e in index if e["brand"] != brand] + build(brand)
+        entries = build(brand)
+        apply_references(brand, entries)
+        index = [e for e in index if e["brand"] != brand] + entries
         # Saved after every brand: a long run that is cut short keeps what
         # it finished.
         index.sort(key=lambda e: (e["brand"], e["name"].lower()))

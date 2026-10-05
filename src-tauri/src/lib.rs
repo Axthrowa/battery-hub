@@ -144,6 +144,11 @@ struct ChargeHistoryEntry {
     /// the last completed cycle.
     active_ms: Option<u64>,
     previous_active_ms: Option<u64>,
+    /// Points used and time in use over the device's recent life, whatever
+    /// the charge it started from: the learned drain rate. Halved together
+    /// once the time passes `DRAIN_WINDOW_MS`, so newer use counts more.
+    drain_points: Option<u32>,
+    drain_ms: Option<u64>,
     /// When the device was last read, to tell use from a gap.
     last_read_ms: Option<u64>,
 }
@@ -151,6 +156,8 @@ struct ChargeHistoryEntry {
 /// Two reads at most this far apart mean the device was on in between; a
 /// longer gap is sleep, power off or the app not running.
 const ACTIVE_GAP_MS: u64 = 5 * 60 * 1000;
+/// How much use the learned drain rate remembers before older use fades.
+const DRAIN_WINDOW_MS: u64 = 48 * 3_600_000;
 
 /// A failed read must not re-arm an already delivered warning. Only a valid
 /// reading above the threshold proves that the battery recovered.
@@ -1196,6 +1203,18 @@ fn update_charge_history_entry(
             if !charging && entry.full_at_ms.is_some() && !entry.cycle_complete {
                 entry.active_ms = Some(entry.active_ms.unwrap_or(0) + gap);
             }
+            if !charging {
+                // Any drop in use teaches the rate, full charge or not.
+                let used = prior.map_or(0, |before| before.saturating_sub(level));
+                let mut points = entry.drain_points.unwrap_or(0) + u32::from(used);
+                let mut time = entry.drain_ms.unwrap_or(0) + gap;
+                if time > DRAIN_WINDOW_MS {
+                    points /= 2;
+                    time /= 2;
+                }
+                entry.drain_points = Some(points);
+                entry.drain_ms = Some(time);
+            }
         }
         entry.last_read_ms = Some(now);
     }
@@ -1296,6 +1315,8 @@ fn apply_charge_history(
             device.previous_consumed_percent = entry.previous_consumed_percent;
             device.battery_active_ms = entry.active_ms;
             device.previous_battery_active_ms = entry.previous_active_ms;
+            device.drain_points = entry.drain_points;
+            device.drain_ms = entry.drain_ms;
             device.battery_runtime_complete = entry.cycle_complete;
         }
     }
@@ -2874,6 +2895,24 @@ mod tests {
         assert_eq!(history.last_runtime_ms, Some(3_600_000));
         assert_eq!(history.full_percent, Some(100));
         assert_eq!(history.consumed_percent, Some(20));
+    }
+
+    #[test]
+    fn the_drain_rate_is_learned_without_a_full_charge() {
+        let mut history = ChargeHistoryEntry::default();
+        let minute = 60_000;
+        // Never seen full: 80 % down to 76 % over forty minutes of use.
+        update_charge_history_entry(&mut history, false, false, Some(80), false, false, 0);
+        for i in 1..=40u64 {
+            let level = 80 - (i / 10) as u8;
+            update_charge_history_entry(&mut history, false, false, Some(level), false, false, i * minute);
+        }
+        assert_eq!(history.drain_points, Some(4));
+        assert_eq!(history.drain_ms, Some(40 * minute));
+        // Charging teaches nothing; a long gap is not use.
+        update_charge_history_entry(&mut history, true, false, Some(90), false, false, 41 * minute);
+        update_charge_history_entry(&mut history, false, false, Some(90), false, false, 41 * minute + 3_600_000);
+        assert_eq!(history.drain_ms, Some(40 * minute));
     }
 
     #[test]

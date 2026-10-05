@@ -3580,10 +3580,6 @@
     "file": "/products/hyperx/cloud-iii-s-wireless--black-red.png"
    },
    {
-    "name": "Lavender",
-    "file": "/products/hyperx/cloud-iii-s-wireless--lavender.png"
-   },
-   {
     "name": "Black",
     "file": "/products/hyperx/cloud-iii-s-wireless--black.png"
    },
@@ -3594,6 +3590,10 @@
    {
     "name": "White",
     "file": "/products/hyperx/cloud-iii-s-wireless--white.png"
+   },
+   {
+    "name": "Lavender",
+    "file": "/products/hyperx/cloud-iii-s-wireless--lavender.png"
    }
   ]
  },
@@ -3654,12 +3654,12 @@
   "source": "https://hyperx.com/products/hyperx-cloud-stinger-3-wireless-gaming-headset",
   "colors": [
    {
-    "name": "White",
-    "file": "/products/hyperx/cloud-stinger-3--white.png"
-   },
-   {
     "name": "Black",
     "file": "/products/hyperx/cloud-stinger-3--black.png"
+   },
+   {
+    "name": "White",
+    "file": "/products/hyperx/cloud-stinger-3--white.png"
    }
   ]
  },
@@ -7950,12 +7950,12 @@
     "file": "/products/logitech/g-g502-x-plus-wireless-lightforce--white-mint.png"
    },
    {
-    "name": "White",
-    "file": "/products/logitech/g-g502-x-plus-wireless-lightforce--white.png"
-   },
-   {
     "name": "Black",
     "file": "/products/logitech/g-g502-x-plus-wireless-lightforce--black.png"
+   },
+   {
+    "name": "White",
+    "file": "/products/logitech/g-g502-x-plus-wireless-lightforce--white.png"
    }
   ]
  },
@@ -12084,9 +12084,13 @@
  {
   "brand": "steelseries",
   "name": "SteelSeries Apex 3",
-  "file": "/products/steelseries/apex-3--aqua.png",
+  "file": "/products/steelseries/apex-3--lavender.png",
   "source": "https://steelseries.com/gaming-keyboards/apex-3",
   "colors": [
+   {
+    "name": "Lavender",
+    "file": "/products/steelseries/apex-3--lavender.png"
+   },
    {
     "name": "Aqua",
     "file": "/products/steelseries/apex-3--aqua.png"
@@ -12094,10 +12098,6 @@
    {
     "name": "White",
     "file": "/products/steelseries/apex-3--white.png"
-   },
-   {
-    "name": "Lavender",
-    "file": "/products/steelseries/apex-3--lavender.png"
    }
   ]
  },
@@ -12142,12 +12142,12 @@
   "source": "https://steelseries.com/gaming-in-ear-headsets/arctis-gamebuds",
   "colors": [
    {
-    "name": "Black",
-    "file": "/products/steelseries/arctis-gamebuds--black.png"
-   },
-   {
     "name": "White",
     "file": "/products/steelseries/arctis-gamebuds--white.png"
+   },
+   {
+    "name": "Black",
+    "file": "/products/steelseries/arctis-gamebuds--black.png"
    }
   ]
  },
@@ -12180,16 +12180,16 @@
   "source": "https://steelseries.com/gaming-headsets/arctis-nova-7-gen-2",
   "colors": [
    {
+    "name": "Black",
+    "file": "/products/steelseries/arctis-nova-7-gen-2--black.png"
+   },
+   {
     "name": "White",
     "file": "/products/steelseries/arctis-nova-7-gen-2--white.png"
    },
    {
     "name": "Magenta",
     "file": "/products/steelseries/arctis-nova-7-gen-2--magenta.png"
-   },
-   {
-    "name": "Black",
-    "file": "/products/steelseries/arctis-nova-7-gen-2--black.png"
    }
   ]
  },
@@ -12340,12 +12340,6 @@
   "name": "Turtle Beach Rematch Wireless Controller Nintendo Switch",
   "file": "/products/turtlebeach/rematch-wireless-controller-nintendo-switch.png",
   "source": "https://www.turtlebeach.com/products/rematch-wireless-controller-nintendo-switch"
- },
- {
-  "brand": "turtlebeach",
-  "name": "Turtle Beach Rematch Wireless Controller Nintendo Switch 2",
-  "file": "/products/turtlebeach/rematch-wireless-controller-nintendo-switch-2.png",
-  "source": "https://www.turtlebeach.com/products/rematch-wireless-controller-nintendo-switch-2"
  },
  {
   "brand": "turtlebeach",

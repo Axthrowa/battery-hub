@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { isEstimated, levelNumber, type DeviceReading } from "../lib/bridge";
 import type { DeviceColour } from "../lib/deviceImage";
+import { TransportIcon } from "./TransportIcon";
 import { keepsCardBackground } from "../lib/images";
 import { BrandLogo, brandAccent } from "./BrandLogo";
 import { levelColor } from "./BatteryRing";
@@ -278,7 +279,7 @@ export function DeviceCard({
             <span
               className="device-status-dot"
             />
-            {online ? device.transport || detectedLabel : device.present ? detectedLabel : offlineLabel}
+            {online ? (device.transport ? <TransportIcon transport={device.transport} /> : detectedLabel) : device.present ? detectedLabel : offlineLabel}
           </span>
         </div>
         <DeviceArtwork

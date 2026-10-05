@@ -38,6 +38,8 @@ export interface Settings {
   autostart: boolean;
   theme: Theme;
   interfaceTheme: InterfaceTheme;
+  /** Panels see-through like the glass style, in whichever style is chosen. */
+  translucent: boolean;
   deviceColumns: 1 | 2;
   /** Hex from `ACCENTS`, or any colour previously stored. */
   accent: string;
@@ -61,6 +63,7 @@ const DEFAULTS: Settings = {
   autostart: false,
   theme: "dark",
   interfaceTheme: "classic",
+  translucent: false,
   deviceColumns: 2,
   accent: DEFAULT_ACCENT,
   background: DEFAULT_BACKGROUND,
@@ -84,6 +87,7 @@ function paint(settings: Settings) {
   root.dataset.theme =
     settings.theme === "system" ? (prefersDark() ? "dark" : "light") : settings.theme;
   root.dataset.ui = settings.interfaceTheme;
+  root.dataset.translucent = String(settings.translucent);
   root.dataset.deviceColumns = String(settings.deviceColumns);
   // A picture wins over the chosen ground; without one the ground stands.
   root.dataset.bg = settings.backgroundImage ? "image" : settings.background;
@@ -152,6 +156,7 @@ function sanitize(raw: unknown): Settings {
       value.interfaceTheme === "folio"
         ? value.interfaceTheme
         : DEFAULTS.interfaceTheme,
+    translucent: value.translucent === true,
     deviceColumns: value.deviceColumns === 1 ? 1 : 2,
     accent:
       typeof value.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(value.accent)

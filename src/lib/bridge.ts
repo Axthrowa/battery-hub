@@ -74,6 +74,9 @@ export interface DeviceReading {
   batteryActiveMs?: number | null;
   /** The same for the previous completed cycle. */
   previousBatteryActiveMs?: number | null;
+  /** Points used per time in use over the device's recent life. */
+  drainPoints?: number | null;
+  drainMs?: number | null;
   batteryRuntimeComplete?: boolean;
   /** Sensor settings, for mice that let them be read back. */
   mouseConfig?: MouseConfig;
