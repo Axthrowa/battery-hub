@@ -1,7 +1,7 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import { useTranslation } from "react-i18next";
 import type { DeviceReading } from "../lib/bridge";
-import { formatRuntime, remainingRuntimeMs } from "../lib/chargeStats";
+import { formatRuntime, remainingEstimate } from "../lib/chargeStats";
 
 interface ChargeStatsModalProps {
   device: DeviceReading | null;
@@ -29,7 +29,7 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
   const consumed = device.consumedPercent ?? null;
   const previousElapsed = device.previousBatteryRuntimeMs ?? null;
   const previousConsumed = device.previousConsumedPercent ?? null;
-  const remaining = remainingRuntimeMs(device);
+  const remaining = remainingEstimate(device);
   const duration = (ms: number | null) =>
     ms != null && ms > 0
       ? formatRuntime(ms, t("dayShort"), t("hourShort"), t("minuteShort"))
@@ -88,7 +88,11 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
           </div>
           <div>
             <dt>{t("remainingEstimate")}</dt>
-            <dd>{remaining != null ? duration(remaining) : t("noEstimate")}</dd>
+            <dd>
+              {remaining != null
+                ? `${remaining.typical ? "≈ " : ""}${duration(remaining.ms)}${remaining.typical ? ` (${t("typicalEstimate")})` : ""}`
+                : t("noEstimate")}
+            </dd>
           </div>
         </dl>
       </div>

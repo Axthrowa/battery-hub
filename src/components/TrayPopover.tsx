@@ -14,6 +14,7 @@ import {
   showDashboard,
 } from "../lib/bridge";
 import { levelNumber, type DeviceReading, type DeviceSnapshot } from "../lib/bridge";
+import { TransportIcon } from "./TransportIcon";
 import { deviceIdentity } from "../lib/identity";
 import { useCardImages } from "../lib/images";
 
@@ -107,7 +108,9 @@ export function TrayPopover() {
                 ? t("fullyCharged")
                 : device.charging
                   ? t("charging")
-                  : device.transport || device.brandLabel;
+                  : device.transport
+                    ? <TransportIcon transport={device.transport} />
+                    : device.brandLabel;
             return (
               <li
                 key={device.deviceId || `${device.vendorId}-${name}`}

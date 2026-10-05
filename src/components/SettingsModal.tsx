@@ -432,6 +432,14 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
                 );
               })}
             </div>
+            <div className="mt-3">
+              <Toggle
+                label={t("translucentPanels")}
+                hint={t("translucentPanelsHint")}
+                checked={settings.translucent}
+                onChange={(value) => void update({ translucent: value })}
+              />
+            </div>
           </Section>
 
           <Section title={t("accentColor")}>
