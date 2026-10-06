@@ -1,5 +1,7 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
+mod api;
 mod charge;
+mod cli;
 mod commands;
 #[cfg(windows)]
 mod device_watch;
@@ -10,6 +12,7 @@ mod image_db;
 mod images;
 mod notify;
 mod poll;
+mod push;
 mod report;
 mod samples;
 mod shortcut;
@@ -46,6 +49,7 @@ const EVENT_OPEN_SETTINGS: &str = "ui://open-settings";
 const ARG_REQUIRE_DONGLE: &str = "--require-dongle";
 const ARG_MINIMIZED: &str = "--minimized";
 const ARG_SCAN_DEVICES: &str = "--scan-devices";
+const ARG_JSON: &str = "--json";
 
 struct Shared {
     poll_seconds: AtomicU64,
@@ -99,6 +103,8 @@ struct Shared {
     eighty_notified: Mutex<HashSet<String>>,
     /// The global shortcut registered now, if any.
     shortcut: Mutex<Option<tauri_plugin_global_shortcut::Shortcut>>,
+    /// The local API server, when switched on; see `api`.
+    api: api::ApiState,
 }
 
 impl Shared {
@@ -134,6 +140,7 @@ impl Shared {
             reminded: Mutex::new(HashMap::new()),
             eighty_notified: Mutex::new(HashSet::new()),
             shortcut: Mutex::new(None),
+            api: api::ApiState::default(),
         }
     }
 
@@ -194,6 +201,11 @@ fn launched_for_dongle() -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // `--json`: print every device's state once and exit, for scripts.
+    if std::env::args().any(|arg| arg == ARG_JSON) {
+        std::process::exit(cli::print_json());
+    }
+
     // Support path: run the add-device scan, write the result to
     // diagnostics.log and exit without starting the UI.
     if std::env::args().any(|arg| arg == ARG_SCAN_DEVICES) {
@@ -274,6 +286,10 @@ pub fn run() {
             commands::system_sounds,
             export::export_csv,
             shortcut::set_global_shortcut,
+            commands::set_api_config,
+            push::push_secret_status,
+            push::set_push_secret,
+            push::test_push,
             commands::device_rated_hours
         ])
         .on_window_event(|window, event| {
@@ -360,6 +376,9 @@ pub fn run() {
             samples::load(app.handle(), &state, now_ms());
             let stored_shortcut = store::stored_setting(app.handle(), "globalShortcut");
             shortcut::apply_stored(app.handle(), &state, stored_shortcut.as_deref());
+            if let Err(err) = state.api.apply(store::stored_api_config(app.handle()), None) {
+                devices::diagnostics::emit_line(&format!("[api] not started: {err}"));
+            }
             let mut tray = TrayIconBuilder::with_id(TRAY_ID)
                 .show_menu_on_left_click(false)
                 .tooltip("Battery Hub")

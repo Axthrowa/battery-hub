@@ -86,6 +86,22 @@ pub(crate) fn stored_setting(app: &AppHandle, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The local API's settings as stored: off unless switched on.
+pub(crate) fn stored_api_config(app: &AppHandle) -> crate::api::ApiConfig {
+    let Some(value) = app.store(SETTINGS_STORE_FILE).ok().and_then(|s| s.get(SETTINGS_KEY)) else {
+        return crate::api::ApiConfig::default();
+    };
+    crate::api::ApiConfig {
+        enabled: value.get("apiEnabled").and_then(|v| v.as_bool()).unwrap_or(false),
+        port: value
+            .get("apiPort")
+            .and_then(|v| v.as_u64())
+            .and_then(|p| u16::try_from(p).ok())
+            .unwrap_or(crate::api::DEFAULT_PORT),
+        token: value.get("apiToken").and_then(|v| v.as_str()).map(str::to_string).filter(|t| !t.is_empty()),
+    }
+}
+
 pub(crate) fn load_settings_from_store(app: &AppHandle, shared: &Shared) {
     let Ok(store) = app.store(SETTINGS_STORE_FILE) else {
         return;

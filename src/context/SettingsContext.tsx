@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { BACKGROUNDS, DEFAULT_ACCENT, DEFAULT_BACKGROUND } from "../i18n/resources";
 import type { Background, Locale } from "../i18n/resources";
+import type { PushChannel } from "../lib/bridge";
 import {
   applyLocalization,
   isTauri,
@@ -66,6 +67,16 @@ export interface Settings {
   gameMode: boolean;
   /** Opens the tray card from anywhere; "" is off. Registered by the tray. */
   globalShortcut: string;
+  /** The local API on 127.0.0.1 (off by default) and its optional token. */
+  apiEnabled: boolean;
+  apiPort: number;
+  apiToken: string;
+  /** Phone notifications; the topic and keys are in Credential Manager, not here. */
+  pushChannel: PushChannel;
+  ntfyServer: string;
+  pushLow: boolean;
+  pushFull: boolean;
+  pushReminder: boolean;
   /** Names of the chosen sound files, for showing which is which. The files
    *  themselves live beside the settings, written by Rust. */
   soundFileFull: string | null;
@@ -96,6 +107,14 @@ const DEFAULTS: Settings = {
   soundSystemLow: null,
   gameMode: true,
   globalShortcut: "Ctrl+Alt+B",
+  apiEnabled: false,
+  apiPort: 47821,
+  apiToken: "",
+  pushChannel: "off",
+  ntfyServer: "https://ntfy.sh",
+  pushLow: true,
+  pushFull: false,
+  pushReminder: true,
   soundFileFull: null,
   soundFileLow: null,
   backgroundImage: null,
@@ -216,6 +235,20 @@ function sanitize(raw: unknown): Settings {
       typeof value.globalShortcut === "string" && value.globalShortcut.length <= 40
         ? value.globalShortcut
         : DEFAULTS.globalShortcut,
+    apiEnabled: value.apiEnabled === true,
+    apiPort:
+      typeof value.apiPort === "number" && Number.isInteger(value.apiPort) && value.apiPort >= 1024 && value.apiPort <= 65535
+        ? value.apiPort
+        : DEFAULTS.apiPort,
+    apiToken: typeof value.apiToken === "string" && /^[A-Za-z0-9_-]{0,64}$/.test(value.apiToken) ? value.apiToken : "",
+    pushChannel: value.pushChannel === "ntfy" || value.pushChannel === "pushover" ? value.pushChannel : "off",
+    ntfyServer:
+      typeof value.ntfyServer === "string" && /^https?:\/\/\S+$/.test(value.ntfyServer) && value.ntfyServer.length <= 200
+        ? value.ntfyServer
+        : DEFAULTS.ntfyServer,
+    pushLow: value.pushLow !== false,
+    pushFull: value.pushFull === true,
+    pushReminder: value.pushReminder !== false,
     soundFileFull: fileName(value.soundFileFull),
     soundFileLow: fileName(value.soundFileLow),
     backgroundImage: dataUri(value.backgroundImage),
@@ -316,6 +349,11 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       soundSystemFull: settings.soundSystemFull,
       soundSystemLow: settings.soundSystemLow,
       gameMode: settings.gameMode,
+      pushChannel: settings.pushChannel,
+      ntfyServer: settings.ntfyServer,
+      pushLow: settings.pushLow,
+      pushFull: settings.pushFull,
+      pushReminder: settings.pushReminder,
     });
   }, [
     ready,
@@ -326,6 +364,11 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     settings.soundSystemFull,
     settings.soundSystemLow,
     settings.gameMode,
+    settings.pushChannel,
+    settings.ntfyServer,
+    settings.pushLow,
+    settings.pushFull,
+    settings.pushReminder,
   ]);
 
   // Painted before `ready` too, so the first frame is not the wrong theme.
