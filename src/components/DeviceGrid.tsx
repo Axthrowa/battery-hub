@@ -4,12 +4,17 @@ import { useTranslation } from "react-i18next";
 import { brandHasMark } from "./BrandLogo";
 import { DeviceCard } from "./DeviceCard";
 import { useSettings } from "../context/SettingsContext";
+import { useBatteryHistory } from "../hooks/useBatteryHistory";
 import type { BatteryReading, DeviceReading } from "../lib/bridge";
 import { rememberCharge, type ChargeMemory } from "../lib/chargeMemory";
+import { formatDuration, remainingEstimate } from "../lib/chargeStats";
+import { levelRange } from "../lib/history";
 import { forgetAutoImage, markAutoImage, type DeviceColour } from "../lib/deviceImage";
 import { deviceIdentity } from "../lib/identity";
 import type { useCardImages } from "../lib/images";
 import type { useLogos } from "../lib/logos";
+
+const TREND_DAYS = 7;
 
 interface DeviceGridProps {
   frameRef: RefObject<HTMLElement | null>;
@@ -47,6 +52,11 @@ export function DeviceGrid({
   const { settings } = useSettings();
   const { logoFor, clearLogo } = logos;
   const { cardImageFor, setCardImage, clearCardImage } = cardImages;
+  const history = useBatteryHistory(
+    cards.map((device) => device.historyKey).filter((key): key is string => !!key),
+    TREND_DAYS,
+  );
+  const units = { day: t("dayLong"), hour: t("hourLong"), minute: t("minuteLong") };
 
   return (
     <section
@@ -97,6 +107,10 @@ export function DeviceGrid({
           const clearImageKey = stableCardImage
             ? artwork
             : legacyKeys.find((key) => cardImageFor(key)) ?? artwork;
+          const samples = device.historyKey ? history[device.historyKey] : undefined;
+          const range = samples ? levelRange(samples, Date.now() - TREND_DAYS * 86_400_000) : null;
+          // Only while it is running on its own battery, and only from its own measured use.
+          const remaining = device.ok && !device.charging ? remainingEstimate(device) : null;
           return (
             <DeviceCard
               key={artwork || `${device.brand}-${index}`}
@@ -145,6 +159,9 @@ export function DeviceGrid({
               }
               mouseSettingsLabel={t("mouseSettings")}
               noBatteryLabel={t("noBattery")}
+              history={samples}
+              trendLabel={range ? t("trendLabel", { days: TREND_DAYS, min: range[0], max: range[1] }) : undefined}
+              remainingText={remaining != null ? t("estimatedLeft", { time: formatDuration(remaining, units) }) : null}
               onOpenStats={() => onOpenStats(artwork, device)}
             />
           );

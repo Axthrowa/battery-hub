@@ -30,10 +30,11 @@ export function previewDevices(): DeviceSnapshot {
     previousBatteryRuntimeMs: 52 * 60 * 60 * 1000,
     consumedPercent: 22,
     previousConsumedPercent: 61,
+    batteryActiveMs: 10 * 60 * 60 * 1000,
     batteryRuntimeComplete: false,
     updatedAtMs: now,
   };
-  const devices: DeviceReading[] = [
+  const devices: DeviceReading[] = ([
     {
       ...base,
       deviceId: "preview-mouse",
@@ -135,7 +136,12 @@ export function previewDevices(): DeviceSnapshot {
       transport: "Bluetooth",
       catalogImage: "/devices/soundcore-select-4-go.png",
     },
-  ];
+  ] satisfies DeviceReading[]).map((device) => ({
+    ...device,
+    historyKey: `preview:${device.deviceId}`,
+    lowThreshold: ({ mouse: 20, keyboard: 15, headset: 10, speaker: 10, gamepad: 15, device: 20 } as const)[device.kind],
+    ...(device.kind === "mouse" && device.deviceId === "preview-mouse" ? { hoursPerFull: 61.5, healthPercent: 91 } : {}),
+  }));
   return {
     devices,
     online: devices,
@@ -150,4 +156,26 @@ export function previewDevices(): DeviceSnapshot {
       updatedAtMs: now,
     },
   };
+}
+
+/**
+ * A believable fortnight for a preview card: a weekday drain, an evening
+ * charge every few days, and a night the app was not running. Browser-only.
+ */
+export function previewHistory(key: string, days: number): [number, number, number][] {
+  const seed = [...key].reduce((sum, c) => sum + c.charCodeAt(0), 0);
+  const now = Math.floor(Date.now() / 1000);
+  const start = now - days * 86_400;
+  const out: [number, number, number][] = [];
+  let level = 60 + (seed % 35);
+  for (let t = start; t <= now; t += 900) {
+    const hour = new Date(t * 1000).getHours();
+    const day = Math.floor((t - start) / 86_400);
+    if (day === 3 && hour < 9) continue;
+    const charging = hour >= 19 && hour < 21 && day % 3 === seed % 3 && level < 95;
+    if (charging) level = Math.min(100, level + 6);
+    else if (hour >= 9 && hour < 23) level = Math.max(3, level - ((seed + hour) % 3 === 0 ? 1 : 0));
+    out.push([t, level, charging ? 1 : 0]);
+  }
+  return out;
 }

@@ -573,6 +573,31 @@
 .device-state-pill.is-neutral { color: var(--ui-muted); }
 .device-state-pill.is-warning { color: #e5b462; }
 .device-state-pill.is-low { color: #ed777d; }
+.device-trend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 24px;
+  margin-top: 8px;
+  color: var(--ui-muted);
+}
+.battery-sparkline {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  overflow: visible;
+}
+.device-remaining {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.battery-chart { display: block; width: 100%; height: auto; margin: 4px 0 10px; }
+.battery-chart-grid { stroke: var(--ui-line); stroke-width: 0.6; }
+.battery-chart-threshold { stroke: #ed777d; stroke-width: 0.8; stroke-dasharray: 3 3; }
+.battery-chart-axis { fill: var(--ui-muted); font-size: 8px; font-variant-numeric: tabular-nums; }
 .device-meta {
   display: flex;
   align-items: center;
@@ -963,6 +988,15 @@
 :root[data-ui="studio"] .device-battery-reading { flex-direction: row-reverse; gap: 5px; }
 :root[data-ui="studio"] .battery-glyph { width: 43px; height: 26px; }
 :root[data-ui="studio"] .device-meta { grid-column: 1 / -1; grid-row: 2; }
+:root[data-ui="studio"] .device-trend,
+:root[data-ui="compact"] .device-trend { grid-column: 1 / -1; grid-row: 2; }
+:root[data-ui="studio"] .device-trend ~ .device-meta,
+:root[data-ui="compact"] .device-trend ~ .device-meta { grid-row: 3; }
+:root[data-ui="studio"] .device-grid[data-columns="2"] .device-trend,
+:root[data-ui="compact"] .device-grid[data-columns="2"] .device-trend { grid-column: auto; grid-row: auto; }
+:root[data-ui="mosaic"] .device-trend { gap: 6px; min-height: 18px; margin-top: 5px; }
+:root[data-ui="mosaic"] .battery-sparkline { height: 18px; }
+:root[data-ui="mosaic"] .device-remaining { font-size: 9px; }
 :root[data-ui="studio"] .device-maker, :root[data-ui="studio"] .overview-label { letter-spacing: 0.13em; }
 :root[data-ui="studio"] .device-grid[data-columns="2"] .device-card,
 :root[data-ui="compact"] .device-grid[data-columns="2"] .device-card {
