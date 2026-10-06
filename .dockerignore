@@ -4,3 +4,4 @@ dist
 out
 src-tauri/target
 src-tauri/tauri.local.conf.json
+src-tauri/report-webhook.url

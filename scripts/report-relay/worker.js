@@ -1,0 +1,139 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
+//
+// Battery Hub device-report relay (Cloudflare Worker).
+//
+// The app used to carry the developer's Discord webhook inside its binary, and
+// anything inside a binary is public: whoever has the exe has the webhook. The
+// app now posts here instead, and only this Worker knows the webhook, kept as
+// the `DISCORD_WEBHOOK` secret. What reaches Discord is decided here, not by
+// the caller: the message text is built from the report, every mention is
+// switched off, and a request that is not a Battery Hub device report of a
+// sensible size is refused before Discord is asked anything.
+
+/** Largest report accepted. Real reports are a few hundred KB at most. */
+export const MAX_BYTES = 1024 * 1024;
+/** More entries than any real PC has; a guard against padding, not a quota. */
+export const MAX_SEEN = 64;
+export const MAX_HID = 512;
+/** How many devices the message lists before "…". */
+const SUMMARY_LINES = 12;
+const VERSION = /^\d{1,3}\.\d{1,3}\.\d{1,4}$/;
+
+function json(status, body) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+}
+
+/** Device names come from hardware and users; they must not format the message. */
+export function plain(value, max = 60) {
+  return String(value ?? "")
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/[`*_~|>@#[\]()<\\]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
+}
+
+function hex4(value) {
+  const number = Number(value);
+  return Number.isInteger(number) && number >= 0 && number <= 0xffff
+    ? number.toString(16).padStart(4, "0")
+    : "????";
+}
+
+/** Why a body is not a device report, or `null` when it is one. */
+export function invalidReason(report, headerVersion) {
+  if (!report || typeof report !== "object" || Array.isArray(report)) return "not an object";
+  if (report.kind !== "battery-hub-device-report") return "wrong kind";
+  if (report.format !== 1) return "unknown format";
+  if (typeof report.appVersion !== "string" || !VERSION.test(report.appVersion)) {
+    return "bad version";
+  }
+  if (headerVersion !== report.appVersion) return "version header mismatch";
+  if (!Array.isArray(report.seen) || report.seen.length > MAX_SEEN) return "bad device list";
+  if (!Array.isArray(report.hid) || report.hid.length > MAX_HID) return "bad hid list";
+  if (!report.seen.every((device) => device && typeof device === "object")) return "bad device";
+  return null;
+}
+
+export function summary(report) {
+  const lines = report.seen.slice(0, SUMMARY_LINES).map((device) => {
+    const name = plain(device.model || device.product || "device");
+    const brand = plain(device.brandLabel, 24);
+    const level =
+      device.ok && Number.isInteger(device.percent) ? `${device.percent}%` : device.present ? "—" : "offline";
+    return `• ${brand} ${name} (${hex4(device.vendorId)}:${hex4(device.productId)}) ${level}`;
+  });
+  if (report.seen.length > SUMMARY_LINES) lines.push("…");
+  if (lines.length === 0) lines.push("(no devices seen yet)");
+  return `Battery Hub ${report.appVersion} device report\n${lines.join("\n")}`;
+}
+
+async function forward(env, report, text) {
+  const form = new FormData();
+  form.append(
+    "payload_json",
+    JSON.stringify({ content: summary(report), allowed_mentions: { parse: [] } }),
+  );
+  form.append(
+    "files[0]",
+    new Blob([text], { type: "application/json" }),
+    `battery-hub-device-report-${Math.floor(Date.now() / 1000)}.json`,
+  );
+  return fetch(env.DISCORD_WEBHOOK, { method: "POST", body: form });
+}
+
+/** One request per client a minute, and a ceiling for everyone together. */
+async function limited(env, ip) {
+  for (const [limiter, key] of [
+    [env.REPORT_LIMITER, ip],
+    [env.GLOBAL_LIMITER, "global"],
+  ]) {
+    if (!limiter) continue;
+    const { success } = await limiter.limit({ key });
+    if (!success) return true;
+  }
+  return false;
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname !== "/report") return json(404, { error: "not found" });
+    if (request.method !== "POST") return json(405, { error: "method not allowed" });
+    if (!env.DISCORD_WEBHOOK) return json(503, { error: "relay not configured" });
+
+    const type = request.headers.get("content-type") ?? "";
+    if (!type.toLowerCase().startsWith("application/json")) {
+      return json(415, { error: "json only" });
+    }
+    if (!(request.headers.get("user-agent") ?? "").startsWith("BatteryHub/")) {
+      return json(403, { error: "unknown client" });
+    }
+    // The header is checked first so an honest client is told at once, but it
+    // can lie: the body is measured again once read.
+    const declared = Number(request.headers.get("content-length") ?? "0");
+    if (declared > MAX_BYTES) return json(413, { error: "report too large" });
+
+    const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
+    if (await limited(env, ip)) return json(429, { error: "too many reports" });
+
+    const buffer = await request.arrayBuffer();
+    if (buffer.byteLength > MAX_BYTES) return json(413, { error: "report too large" });
+    const text = new TextDecoder().decode(buffer);
+    let report;
+    try {
+      report = JSON.parse(text);
+    } catch {
+      return json(400, { error: "invalid json" });
+    }
+    const reason = invalidReason(report, request.headers.get("x-battery-hub-version"));
+    if (reason) return json(400, { error: reason });
+
+    const answer = await forward(env, report, JSON.stringify(report, null, 2));
+    if (!answer.ok) return json(502, { error: `upstream ${answer.status}` });
+    return json(200, { ok: true });
+  },
+};
