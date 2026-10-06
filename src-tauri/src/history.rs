@@ -9,7 +9,7 @@ use tauri_plugin_store::StoreExt;
 
 use crate::charge::FULL_ENOUGH;
 use crate::devices::{DeviceReading, DeviceSnapshot};
-use crate::notify::can_alert_for;
+use crate::notify::{can_alert_for, low_threshold};
 use crate::{LockExt, Shared};
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -39,6 +39,93 @@ pub(crate) struct ChargeHistoryEntry {
     drain_ms: Option<u64>,
     /// When the device was last read, to tell use from a gap.
     last_read_ms: Option<u64>,
+    /// Completed full-to-recharge cycles long enough to measure, oldest
+    /// first: what the battery's health is estimated from.
+    pub(crate) cycles: Vec<CycleRecord>,
+}
+
+/// The charge a device is on now, for the CSV export.
+pub(crate) struct CurrentCharge {
+    pub(crate) full_at_ms: Option<u64>,
+    pub(crate) active_ms: Option<u64>,
+    pub(crate) consumed: Option<u8>,
+    pub(crate) runtime_ms: Option<u64>,
+}
+
+impl ChargeHistoryEntry {
+    pub(crate) fn current(&self) -> CurrentCharge {
+        CurrentCharge {
+            full_at_ms: self.full_at_ms,
+            active_ms: self.active_ms,
+            consumed: self.consumed_percent,
+            runtime_ms: self.last_runtime_ms,
+        }
+    }
+}
+
+/// One measured cycle: when it ended, the time in use and the points it took.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CycleRecord {
+    pub(crate) ended_ms: u64,
+    pub(crate) active_ms: u64,
+    pub(crate) consumed: u8,
+}
+
+impl CycleRecord {
+    /// Hours of use a full 100 points would have given at this cycle's rate.
+    pub(crate) fn hours_per_full(self) -> f32 {
+        self.active_ms as f32 / 3_600_000.0 * 100.0 / f32::from(self.consumed.max(1))
+    }
+}
+
+/// A cycle that used less, or ran for less time, says too little about the
+/// cell: one reading of jitter is a large share of a small drop.
+const MIN_CYCLE_CONSUMED: u8 = 30;
+const MIN_CYCLE_ACTIVE_MS: u64 = 3_600_000;
+const MAX_CYCLES: usize = 60;
+/// How long the record has to span before a change in it means ageing.
+const MIN_HEALTH_SPAN_MS: u64 = 30 * 24 * 3_600_000;
+const MIN_HEALTH_CYCLES: usize = 4;
+
+/// Hours of use per full charge lately, and the capacity that implies
+/// against the earliest cycles on record. Both are estimates, and only
+/// offered once there are enough cycles over a long enough time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Health {
+    pub(crate) hours_per_full: f32,
+    pub(crate) capacity_percent: Option<u8>,
+}
+
+fn median(mut values: Vec<f32>) -> f32 {
+    values.sort_by(|a, b| a.total_cmp(b));
+    let mid = values.len() / 2;
+    if values.len().is_multiple_of(2) {
+        (values[mid - 1] + values[mid]) / 2.0
+    } else {
+        values[mid]
+    }
+}
+
+pub(crate) fn health(cycles: &[CycleRecord]) -> Option<Health> {
+    if cycles.is_empty() {
+        return None;
+    }
+    let hours: Vec<f32> = cycles.iter().map(|c| c.hours_per_full()).collect();
+    let recent_n = hours.len().min(3);
+    let hours_per_full = median(hours[hours.len() - recent_n..].to_vec());
+    let span = cycles[cycles.len() - 1].ended_ms.saturating_sub(cycles[0].ended_ms);
+    let capacity_percent = (cycles.len() >= MIN_HEALTH_CYCLES && span >= MIN_HEALTH_SPAN_MS).then(|| {
+        // Disjoint ends of the record: at least two cycles each, three at most.
+        let k = (hours.len() / 2).min(3);
+        let baseline = median(hours[..k].to_vec());
+        let recent = median(hours[hours.len() - k..].to_vec());
+        ((recent / baseline).min(1.0) * 100.0).round() as u8
+    });
+    Some(Health {
+        hours_per_full,
+        capacity_percent,
+    })
 }
 
 /// Two reads at most this far apart mean the device was on in between; a
@@ -302,6 +389,18 @@ fn update_charge_history_entry(
         }
         entry.previous_active_ms = entry.active_ms;
         entry.cycle_complete = true;
+        if let (Some(active_ms), Some(consumed)) = (entry.active_ms, entry.consumed_percent) {
+            if consumed >= MIN_CYCLE_CONSUMED && active_ms >= MIN_CYCLE_ACTIVE_MS {
+                entry.cycles.push(CycleRecord {
+                    ended_ms: now,
+                    active_ms,
+                    consumed,
+                });
+                if entry.cycles.len() > MAX_CYCLES {
+                    entry.cycles.remove(0);
+                }
+            }
+        }
         return true;
     }
     if !entry.cycle_complete && !charging {
@@ -336,6 +435,8 @@ pub(crate) fn apply_charge_history(
 
     for (device, (key, endpoint)) in snapshot.devices.iter_mut().zip(keys) {
         adopt_endpoint_history(&mut history, &key, &endpoint);
+        device.low_threshold = Some(low_threshold(shared, device, &key));
+        device.history_key = Some(key.clone());
         let eligible = can_alert_for(device);
         if eligible {
             let entry = history.entry(key.clone()).or_default();
@@ -363,6 +464,10 @@ pub(crate) fn apply_charge_history(
             device.drain_points = entry.drain_points;
             device.drain_ms = entry.drain_ms;
             device.battery_runtime_complete = entry.cycle_complete;
+            if let Some(found) = health(&entry.cycles) {
+                device.hours_per_full = Some(found.hours_per_full);
+                device.health_percent = found.capacity_percent;
+            }
         }
     }
 
@@ -524,6 +629,59 @@ mod tests {
         // A new full charge starts the count again.
         update_charge_history_entry(&mut history, true, true, Some(100), true, false, 9 * 3_600_000);
         assert_eq!(history.active_ms, Some(0));
+    }
+
+    fn cycle(day: u64, hours: f32) -> CycleRecord {
+        // 50 points used in `hours / 2` hours: `hours` per full charge.
+        CycleRecord {
+            ended_ms: day * 24 * 3_600_000,
+            active_ms: (hours / 2.0 * 3_600_000.0) as u64,
+            consumed: 50,
+        }
+    }
+
+    #[test]
+    fn health_compares_recent_cycles_with_the_first_ones() {
+        assert_eq!(health(&[]), None);
+        // One cycle: a rate, but no capacity yet.
+        let one = health(&[cycle(0, 70.0)]).unwrap();
+        assert!((one.hours_per_full - 70.0).abs() < 0.1);
+        assert_eq!(one.capacity_percent, None);
+        // Four cycles inside a fortnight: still too short a record.
+        let short = [cycle(0, 70.0), cycle(4, 70.0), cycle(8, 60.0), cycle(12, 60.0)];
+        assert_eq!(health(&short).unwrap().capacity_percent, None);
+        // Over two months, from 70 h to about 60 h per charge: ≈ 86%.
+        let aged = [cycle(0, 70.0), cycle(10, 70.0), cycle(30, 66.0), cycle(45, 60.0), cycle(60, 60.0)];
+        let found = health(&aged).unwrap();
+        assert_eq!(found.capacity_percent, Some(86));
+        assert!((found.hours_per_full - 60.0).abs() < 0.1);
+        // A battery that lasts longer than it used to is not over 100%.
+        let better = [cycle(0, 50.0), cycle(20, 50.0), cycle(40, 70.0), cycle(60, 70.0)];
+        assert_eq!(health(&better).unwrap().capacity_percent, Some(100));
+    }
+
+    #[test]
+    fn only_long_enough_cycles_are_recorded() {
+        let hour = 3_600_000u64;
+        let mut history = ChargeHistoryEntry::default();
+        update_charge_history_entry(&mut history, true, true, Some(100), true, false, 0);
+        // Ten hours of use in one-minute reads, 100 down to 40.
+        let mut level = 100u8;
+        for minute in 1..=600u64 {
+            if minute % 10 == 0 {
+                level -= 1;
+            }
+            update_charge_history_entry(&mut history, false, false, Some(level), false, false, minute * 60_000);
+        }
+        update_charge_history_entry(&mut history, true, false, Some(level), false, false, 601 * 60_000);
+        assert_eq!(history.cycles.len(), 1);
+        assert_eq!(history.cycles[0].consumed, 60);
+        assert!((history.cycles[0].hours_per_full() - 16.67).abs() < 0.1);
+        // A short top-up cycle teaches nothing about the cell.
+        update_charge_history_entry(&mut history, true, true, Some(100), true, false, 20 * hour);
+        update_charge_history_entry(&mut history, false, false, Some(95), false, false, 20 * hour + 60_000);
+        update_charge_history_entry(&mut history, true, false, Some(95), false, false, 20 * hour + 120_000);
+        assert_eq!(history.cycles.len(), 1);
     }
 
     #[test]

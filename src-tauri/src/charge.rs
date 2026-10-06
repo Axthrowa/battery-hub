@@ -11,7 +11,7 @@ use crate::devices::DeviceSnapshot;
 use crate::history::{
     adopt_endpoint_history, apply_charge_history, charge_history_key, device_state_key,
 };
-use crate::notify::{can_alert_for, notify_full_charge};
+use crate::notify::{can_alert_for, notify_eighty, notify_full_charge};
 use crate::{now_ms, LockExt, Shared};
 
 // FULL_ENOUGH, FULL_STALL_MS, CHARGE_GRACE_MS, CHARGE_STALL_MS and
@@ -173,6 +173,16 @@ fn claim_full_completion(watch: &mut ChargeWatch, decision: Charge) -> bool {
     }
 }
 
+/// Where a charge can stop to spare the cell; see `notify_eighty`.
+const EIGHTY: u8 = 80;
+
+/// A believed charge has just climbed past 80%. The level before must have
+/// been read and below it, so a device put on the cable already above 80 says
+/// nothing, and neither does a flag with no climb behind it.
+fn reached_eighty(prior: Option<u8>, percent: u8, believed: bool) -> bool {
+    believed && percent >= EIGHTY && prior.is_some_and(|level| level < EIGHTY)
+}
+
 pub(crate) fn full_can_rearm(percent: Option<u8>, charging: bool, completed_now: bool) -> bool {
     percent.is_some_and(|level| level < FULL_ENOUGH) && !charging && !completed_now
 }
@@ -201,6 +211,8 @@ pub(crate) fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mu
     let now = now_ms();
     let mut watch = shared.charge_watch.locked();
     let mut previous = shared.last_valid_percent.locked();
+    let mut eighty_done = shared.eighty_notified.locked();
+    let mut eighty = Vec::new();
     let mut finished: Vec<String> = Vec::new();
     let mut unplugged: Vec<String> = Vec::new();
     let keys: Vec<(String, String)> = snapshot
@@ -226,6 +238,7 @@ pub(crate) fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mu
             continue;
         };
         let eligible = can_alert_for(device);
+        let prior = previous.get(&key).copied();
         if eligible && note_level(&mut previous, &key, percent) {
             // Some devices report no charging flag at all. Reaching 100%
             // after a lower reading is still a finish — including when the
@@ -258,7 +271,7 @@ pub(crate) fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mu
                     // Startup at 100% is a display state, not a newly
                     // completed charge. Only an observed climb may announce it.
                     if eligible && claim_full_completion(entry, decision) {
-                        finished.push(key);
+                        finished.push(key.clone());
                     }
                 }
                 Charge::Filling => device.full = false,
@@ -267,7 +280,12 @@ pub(crate) fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mu
                     device.full = false;
                 }
             }
+            let believed = decision == Charge::Filling && entry.climbed && !entry.stale;
+            if eligible && reached_eighty(prior, percent, believed) && eighty_done.insert(key.clone()) {
+                eighty.push(device.clone());
+            }
         } else if let Some(entry) = watch.get_mut(&key) {
+            eighty_done.remove(&key);
             device.full = topped_out_on_cable;
             if entry.active {
                 entry.active = false;
@@ -288,11 +306,13 @@ pub(crate) fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mu
                 watch.remove(&key);
             }
         } else {
+            eighty_done.remove(&key);
             device.full = topped_out_on_cable;
         }
     }
     drop(watch);
     drop(previous);
+    drop(eighty_done);
 
     apply_charge_history(app, shared, snapshot, &finished, &unplugged, now);
 
@@ -317,6 +337,11 @@ pub(crate) fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mu
         Ordering::Release,
     );
     notify_full_charge(app, shared, snapshot, &finished);
+    if shared.alerts.locked().notify_eighty {
+        for device in &eighty {
+            notify_eighty(app, shared, device);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -365,6 +390,16 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn eighty_is_announced_once_on_the_way_up_of_a_real_charge() {
+        assert!(reached_eighty(Some(79), 80, true));
+        assert!(reached_eighty(Some(78), 81, true));
+        assert!(!reached_eighty(Some(80), 81, true), "already past it");
+        assert!(!reached_eighty(None, 85, true), "plugged in above it");
+        assert!(!reached_eighty(Some(79), 80, false), "a flag with no climb behind it");
+        assert!(!reached_eighty(Some(70), 79, true));
     }
 
     #[test]

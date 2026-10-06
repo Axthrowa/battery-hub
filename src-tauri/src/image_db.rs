@@ -208,6 +208,10 @@ struct Bundled {
     /// The same product in each colour the store shows, when two or more.
     #[serde(default)]
     colors: Vec<BundledColour>,
+    /// Battery life the maker states, in hours of use, when it is known from
+    /// the maker's own specifications. Optional: never guessed.
+    #[serde(default, rename = "ratedHours")]
+    rated_hours: Option<f32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -247,6 +251,13 @@ const NEUTRAL_WORDS: &[&str] = &[
 /// The bundled picture (its path among the app's assets) for this model:
 /// every word that tells the model apart must be in the product's name, in
 /// the same order where they sit together, with the fewest words besides.
+/// The maker's stated battery life for a model, when the database has it.
+pub fn bundled_rated_hours(brand: &str, model: &str) -> Option<f32> {
+    bundled_entry(brand, model)
+        .and_then(|entry| entry.rated_hours)
+        .filter(|hours| *hours > 0.0)
+}
+
 fn bundled_entry(brand: &str, model: &str) -> Option<&'static Bundled> {
     let brand_key = bundled_brand(brand);
     let brand_words = name_words(brand);
