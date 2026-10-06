@@ -1,0 +1,329 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
+//! Tauri commands the WebView calls that belong to no narrower module.
+
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_notification::NotificationExt;
+
+use crate::devices::discover::DeviceCandidate;
+use crate::devices::learned::LearnedDevice;
+use crate::devices::{BatteryReading, DeviceSnapshot, MouseChange, MouseConfig};
+use crate::notify::{sound_file_path, with_sound, SoundKind, SOUND_FILE_MAX};
+use crate::poll::MIN_POLL_SECONDS;
+use crate::store::{flush_state, graceful_shutdown};
+use crate::tray::{
+    apply_tray, close_window_to_tray, hide_tray_card, listener_alive, show_main_window,
+};
+use crate::{devices, image_db, now_ms, updater, Shared, EVENT_DEVICES, EVENT_OPEN_SETTINGS};
+
+/// Deep scan for hardware whose battery byte the user can confirm by sight.
+#[tauri::command(async)]
+pub(crate) fn scan_devices(state: State<'_, Arc<Shared>>) -> Vec<DeviceCandidate> {
+    let answered = state
+        .last_snapshot
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|snapshot| {
+            snapshot
+                .devices
+                .iter()
+                .filter(|device| device.ok && device.vendor_id != 0)
+                .map(|device| (device.vendor_id, device.product_id))
+                .collect()
+        })
+        .unwrap_or_default();
+    devices::discover::scan_except(&answered)
+}
+
+#[tauri::command]
+pub(crate) fn learned_devices() -> Vec<LearnedDevice> {
+    devices::learned::all()
+}
+
+#[tauri::command]
+pub(crate) fn add_learned_device(
+    state: State<'_, Arc<Shared>>,
+    device: LearnedDevice,
+) -> Result<Vec<LearnedDevice>, String> {
+    let list = devices::learned::add(device)?;
+    state.nudge(true);
+    Ok(list)
+}
+
+#[tauri::command]
+pub(crate) fn remove_learned_device(
+    state: State<'_, Arc<Shared>>,
+    id: String,
+) -> Result<Vec<LearnedDevice>, String> {
+    let list = devices::learned::remove(&id)?;
+    state.nudge(true);
+    Ok(list)
+}
+
+#[tauri::command]
+pub(crate) fn last_reading(state: State<'_, Arc<Shared>>) -> Option<BatteryReading> {
+    state.last.lock().unwrap().clone()
+}
+
+#[tauri::command]
+pub(crate) fn last_devices(state: State<'_, Arc<Shared>>) -> Option<DeviceSnapshot> {
+    state.last_snapshot.lock().unwrap().clone()
+}
+
+/// Change a mouse's DPI, stage or report rate. The reply is what the mouse
+/// holds afterwards, read back from it; the published snapshot is patched at
+/// once so every window shows it without waiting for the next poll.
+#[tauri::command(async)]
+pub(crate) fn set_mouse_setting(
+    app: AppHandle,
+    state: State<'_, Arc<Shared>>,
+    target: String,
+    change: MouseChange,
+) -> Result<MouseConfig, String> {
+    let config = devices::apply_mouse_change(&target, &change)?;
+    devices::diagnostics::emit_line(&format!(
+        "[mouse] {target} set {change:?} -> dpi {:?} stage {:?} rate {:?}",
+        config.dpi, config.stage, config.polling_hz
+    ));
+    let patched = {
+        let mut guard = state.last_snapshot.lock().unwrap();
+        guard.as_mut().map(|snapshot| {
+            for device in snapshot.devices.iter_mut() {
+                if device.mouse_config.as_ref().is_some_and(|c| c.target == config.target) {
+                    device.mouse_config = Some(config.clone());
+                }
+            }
+            snapshot.clone()
+        })
+    };
+    if let Some(snapshot) = patched {
+        if listener_alive(&app) {
+            let _ = app.emit(EVENT_DEVICES, &snapshot);
+        }
+    }
+    Ok(config)
+}
+
+#[tauri::command]
+pub(crate) fn refresh_now(state: State<'_, Arc<Shared>>) {
+    // A scan that started before a cable was unplugged may contain the old
+    // endpoint. Queue one more pass in that case; the user should not need to
+    // click Refresh twice to observe the new wireless connection.
+    state.nudge(true);
+}
+
+#[tauri::command]
+pub(crate) fn set_poll_seconds(state: State<'_, Arc<Shared>>, seconds: u64) {
+    state
+        .poll_seconds
+        .store(seconds.clamp(MIN_POLL_SECONDS, 3600), Ordering::Relaxed);
+    state.nudge(false);
+}
+
+#[tauri::command]
+pub(crate) fn set_notification_sound(state: State<'_, Arc<Shared>>, enabled: bool) {
+    state.notify_sound.store(enabled, Ordering::Relaxed);
+}
+
+/// Turn experimental (unverified) device settings on or off, then poll again
+/// so cards gain or lose their settings at once.
+#[tauri::command]
+pub(crate) fn set_experimental_devices(state: State<'_, Arc<Shared>>, enabled: bool) {
+    devices::set_experimental(enabled);
+    state.nudge(true);
+}
+
+/// Store a sound the user picked, or clear it when given nothing.
+#[tauri::command]
+pub(crate) fn set_notification_sound_file(kind: SoundKind, data: Option<Vec<u8>>) -> Result<bool, String> {
+    let path = sound_file_path(kind).ok_or("No writable app data directory.")?;
+    match data {
+        Some(bytes) => {
+            if bytes.is_empty() {
+                return Err("The file is empty.".into());
+            }
+            if bytes.len() > SOUND_FILE_MAX {
+                return Err("The file is larger than 5 MB.".into());
+            }
+            // RIFF/WAVE is what PlaySound plays; anything else would be stored
+            // and then quietly do nothing, which is worse than saying so.
+            if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+                return Err("Only WAV files can be played.".into());
+            }
+            std::fs::write(&path, bytes).map_err(|err| err.to_string())?;
+            Ok(true)
+        }
+        None => {
+            let _ = std::fs::remove_file(&path);
+            Ok(false)
+        }
+    }
+}
+
+/// Play what a notification would play, so the choice can be heard before one
+/// arrives — which is otherwise a matter of waiting for a battery to run down.
+#[tauri::command]
+pub(crate) fn test_notification_sound(app: AppHandle, state: State<'_, Arc<Shared>>, kind: SoundKind) {
+    let tr = state.locale.lock().unwrap().starts_with("tr");
+    let (title, body) = match (tr, kind) {
+        (true, SoundKind::Full) => ("Battery Hub", "Şarj tamamlandı — ses denemesi"),
+        (true, SoundKind::Low) => ("Battery Hub", "Düşük pil — ses denemesi"),
+        (false, SoundKind::Full) => ("Battery Hub", "Charging complete — sound test"),
+        (false, SoundKind::Low) => ("Battery Hub", "Low battery — sound test"),
+    };
+    let toast = with_sound(
+        &state,
+        app.notification().builder().title(title).body(body),
+        kind,
+    );
+    match toast.show() {
+        Ok(()) => devices::diagnostics::emit_line("[notify] test sent"),
+        Err(err) => devices::diagnostics::emit_line(&format!("[notify] test FAILED — {err}")),
+    }
+}
+
+#[tauri::command]
+pub(crate) fn update_status(updates: State<'_, Arc<updater::UpdateState>>) -> updater::UpdateStatus {
+    updates.status()
+}
+
+#[tauri::command]
+pub(crate) fn set_auto_update_check(updates: State<'_, Arc<updater::UpdateState>>, enabled: bool) {
+    updates.set_auto_check(enabled);
+}
+
+/// The "Check now" button: asks GitHub straight away, whatever the schedule.
+#[tauri::command]
+pub(crate) async fn check_for_update(
+    app: AppHandle,
+    updates: State<'_, Arc<updater::UpdateState>>,
+) -> Result<updater::UpdateStatus, String> {
+    let updates = updates.inner().clone();
+    updater::check(&app, &updates, now_ms()).await?;
+    Ok(updates.status())
+}
+
+/// Download, verify and run the new setup program. It replaces this process,
+/// so on success nothing returns; the state is saved first.
+#[tauri::command]
+pub(crate) async fn install_update(
+    app: AppHandle,
+    updates: State<'_, Arc<updater::UpdateState>>,
+) -> Result<(), String> {
+    let updates = updates.inner().clone();
+    let flush_app = app.clone();
+    updater::install(&app, &updates, move || {
+        flush_state(&flush_app, "update-install");
+    })
+    .await
+}
+
+/// For a copy that cannot update itself: the release page, in the browser.
+#[tauri::command]
+pub(crate) fn open_releases_page() {
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("explorer")
+            .arg(updater::RELEASES_URL)
+            .spawn();
+    }
+}
+
+#[tauri::command]
+pub(crate) fn apply_localization(
+    app: AppHandle,
+    state: State<'_, Arc<Shared>>,
+    locale: String,
+    show: String,
+    settings: String,
+    quit: String,
+    empty: String,
+) {
+    let _ = (show, settings, quit, empty);
+    *state.locale.lock().unwrap() = locale;
+    *state.last_tooltip.lock().unwrap() = String::new();
+    *state.last_tray_fingerprint.lock().unwrap() = String::new();
+    apply_tray(&app, &state);
+}
+
+#[tauri::command]
+pub(crate) async fn lookup_device_image(app: AppHandle, brand: String, model: String) -> Result<Option<String>, String> {
+    // The product database bundled with the app answers first, offline.
+    if let Some(path) = image_db::bundled_path(&brand, &model) {
+        // A missing asset resolves to index.html; only real PNG bytes count.
+        if let Some(asset) = app
+            .asset_resolver()
+            .get(path)
+            .filter(|asset| asset.bytes.starts_with(&[0x89, b'P', b'N', b'G']))
+        {
+            use base64::Engine as _;
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&asset.bytes);
+            return Ok(Some(format!("data:image/png;base64,{encoded}")));
+        }
+    }
+    tauri::async_runtime::spawn_blocking(move || image_db::product(&brand, &model))
+        .await
+        .map_err(|err| err.to_string())
+}
+
+/// One colour of a model in the bundled product database.
+#[derive(serde::Serialize)]
+pub(crate) struct DeviceColour {
+    name: String,
+    image: String,
+}
+
+/// The colours a model comes in, each with its picture, so a card can show
+/// the user's own one. Empty when the database knows a single colour.
+#[tauri::command]
+pub(crate) fn device_colours(app: AppHandle, brand: String, model: String) -> Vec<DeviceColour> {
+    use base64::Engine as _;
+    image_db::bundled_colours(&brand, &model)
+        .into_iter()
+        .filter_map(|(name, path)| {
+            let asset = app.asset_resolver().get(path)?;
+            asset.bytes.starts_with(&[0x89, b'P', b'N', b'G']).then(|| DeviceColour {
+                name,
+                image: format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&asset.bytes)),
+            })
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub(crate) async fn lookup_brand_logo(brand: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || image_db::logo(&brand))
+        .await
+        .map_err(|err| err.to_string())
+}
+
+// Async on purpose: these can rebuild the main window, and building a webview
+// from a synchronous command deadlocks on Windows — the window came up black
+// and would not close.
+#[tauri::command]
+pub(crate) async fn show_dashboard(app: AppHandle) {
+    hide_tray_card(&app);
+    show_main_window(&app);
+}
+
+#[tauri::command]
+pub(crate) async fn open_dashboard_settings(app: AppHandle) {
+    hide_tray_card(&app);
+    show_main_window(&app);
+    let _ = app.emit(EVENT_OPEN_SETTINGS, ());
+}
+
+#[tauri::command]
+pub(crate) fn quit_app(app: AppHandle) {
+    graceful_shutdown(&app, "user-quit");
+}
+
+#[tauri::command]
+pub(crate) fn close_to_tray(app: AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        close_window_to_tray(&window.as_ref().window_ref());
+    }
+}

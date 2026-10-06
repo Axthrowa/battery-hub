@@ -1,0 +1,196 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
+//! The settings and session stores, and the narrow door the WebView gets to them.
+
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+
+use tauri::{AppHandle, Manager};
+use tauri_plugin_store::StoreExt;
+
+use crate::poll::MIN_POLL_SECONDS;
+use crate::{devices, now_ms, updater, Shared};
+
+const SETTINGS_STORE_FILE: &str = "settings.json";
+const SETTINGS_KEY: &str = "settings";
+const SESSION_STORE_FILE: &str = "session.json";
+const SESSION_KEY: &str = "lastSession";
+/// Only these three user-facing stores may cross the WebView/Rust boundary.
+/// Session state is written by Rust alone.
+const LOGOS_STORE_FILE: &str = "logos.json";
+const CARD_IMAGES_STORE_FILE: &str = "card-images.json";
+const APP_STORE_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+fn allowed_app_store(file: &str, key: &str) -> bool {
+    matches!(
+        (file, key),
+        (SETTINGS_STORE_FILE, SETTINGS_KEY)
+            | (LOGOS_STORE_FILE, "logos")
+            | (CARD_IMAGES_STORE_FILE, "cardImages")
+    )
+}
+
+#[tauri::command]
+pub(crate) fn app_store_get(
+    app: AppHandle,
+    file: String,
+    key: String,
+) -> Result<Option<serde_json::Value>, String> {
+    if !allowed_app_store(&file, &key) {
+        return Err("Store access denied".into());
+    }
+    let store = app.store(file).map_err(|err| err.to_string())?;
+    Ok(store.get(&key))
+}
+
+#[tauri::command]
+pub(crate) fn app_store_set(
+    app: AppHandle,
+    file: String,
+    key: String,
+    value: serde_json::Value,
+) -> Result<(), String> {
+    if !allowed_app_store(&file, &key) {
+        return Err("Store access denied".into());
+    }
+    if serde_json::to_vec(&value)
+        .map_err(|err| err.to_string())?
+        .len()
+        > APP_STORE_MAX_BYTES
+    {
+        return Err("Store value exceeds the 16 MB limit".into());
+    }
+    let store = app.store(file).map_err(|err| err.to_string())?;
+    store.set(&key, value);
+    store.save().map_err(|err| err.to_string())
+}
+
+fn store_write(app: &AppHandle, key: &str, value: serde_json::Value) {
+    match app.store(SESSION_STORE_FILE) {
+        Ok(store) => {
+            store.set(key, value);
+            if let Err(err) = store.save() {
+                eprintln!("session store save failed: {err}");
+            }
+        }
+        Err(err) => eprintln!("session store unavailable: {err}"),
+    }
+}
+
+pub(crate) fn load_settings_from_store(app: &AppHandle, shared: &Shared) {
+    let Ok(store) = app.store(SETTINGS_STORE_FILE) else {
+        return;
+    };
+    let Some(value) = store.get(SETTINGS_KEY) else {
+        return;
+    };
+    if let Some(locale) = value.get("locale").and_then(|v| v.as_str()) {
+        *shared.locale.lock().unwrap() = locale.to_string();
+    }
+    if let Some(seconds) = value.get("pollSeconds").and_then(|v| v.as_u64()) {
+        shared
+            .poll_seconds
+            .store(seconds.clamp(MIN_POLL_SECONDS, 3600), Ordering::Relaxed);
+    }
+    if let Some(on) = value.get("notificationSound").and_then(|v| v.as_bool()) {
+        shared.notify_sound.store(on, Ordering::Relaxed);
+    }
+    devices::set_experimental(
+        value
+            .get("experimentalDevices")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+    );
+    if let Some(updates) = app.try_state::<Arc<updater::UpdateState>>() {
+        updates.set_auto_check(
+            value
+                .get("autoUpdateCheck")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
+        );
+    }
+}
+
+/// Windows keeps the login entry as a full path to the executable, and it is
+/// written once — when the switch is flipped. Anything that moves the binary
+/// (an install over a portable copy, a version that lands in a new folder, a
+/// build that was toggled on from `target\debug`) leaves the entry pointing at
+/// a path that no longer exists, and Windows then skips it without a word: the
+/// switch still reads "on" while nothing starts. Re-asserting the stored
+/// preference on every launch keeps the entry pointing at the running binary.
+#[cfg(desktop)]
+pub(crate) fn reconcile_autostart(app: &AppHandle) {
+    use tauri_plugin_autostart::ManagerExt;
+
+    let Some(wanted) = app
+        .store(SETTINGS_STORE_FILE)
+        .ok()
+        .and_then(|store| store.get(SETTINGS_KEY))
+        .and_then(|value| value.get("autostart").and_then(|flag| flag.as_bool()))
+    else {
+        return;
+    };
+
+    let manager = app.autolaunch();
+    let outcome = if wanted {
+        manager.enable()
+    } else if manager.is_enabled().unwrap_or(false) {
+        manager.disable()
+    } else {
+        Ok(())
+    };
+    if let Err(err) = outcome {
+        eprintln!("autostart reconcile failed: {err}");
+    }
+}
+
+pub(crate) fn flush_state(app: &AppHandle, reason: &str) -> bool {
+    let Some(shared) = app.try_state::<Arc<Shared>>().map(|s| s.inner().clone()) else {
+        return false;
+    };
+    if shared.shutting_down.swap(true, Ordering::AcqRel) {
+        return false;
+    }
+
+    // Device thumbnails are recoverable Windows metadata, not session state.
+    // Keeping base64 images here would make every graceful shutdown rewrite a
+    // potentially multi-megabyte JSON store.
+    let mut last_snapshot = shared.last_snapshot.lock().unwrap().clone();
+    if let Some(snapshot) = &mut last_snapshot {
+        for device in snapshot
+            .devices
+            .iter_mut()
+            .chain(snapshot.online.iter_mut())
+        {
+            device.image = None;
+        }
+    }
+    let payload = serde_json::json!({
+        "reason": reason,
+        "exitedAtMs": now_ms(),
+        "lastReading": shared.last.lock().unwrap().clone(),
+        "lastSnapshot": last_snapshot,
+    });
+
+    store_write(app, SESSION_KEY, payload);
+    true
+}
+
+pub(crate) fn graceful_shutdown(app: &AppHandle, reason: &str) {
+    flush_state(app, reason);
+    app.exit(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn webview_store_access_is_limited_to_known_file_key_pairs() {
+        assert!(allowed_app_store("settings.json", "settings"));
+        assert!(allowed_app_store("logos.json", "logos"));
+        assert!(allowed_app_store("card-images.json", "cardImages"));
+        assert!(!allowed_app_store("session.json", "lastSession"));
+        assert!(!allowed_app_store("../../other.json", "settings"));
+        assert!(!allowed_app_store("settings.json", "other"));
+    }
+}
