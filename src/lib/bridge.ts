@@ -271,6 +271,8 @@ export interface AlertSettings {
   deviceThresholds: Record<string, number>;
   soundSystemFull: string | null;
   soundSystemLow: string | null;
+  /** Hold toasts back during full-screen games; only a critical level speaks. */
+  gameMode: boolean;
 }
 export const setAlertSettings = (settings: AlertSettings) =>
   safeInvoke<void>("set_alert_settings", { settings });
@@ -284,6 +286,9 @@ export const systemSounds = () => safeInvoke<string[]>("system_sounds");
 
 /** Saves the history and charge CSVs to the desktop; resolves to their paths. Rejects with the reason. */
 export const exportCsv = (key?: string) => invoke<string[]>("export_csv", { key: key ?? null });
+
+/** Registers the global shortcut ("" turns it off). Rejects with the reason; the old one then stays. */
+export const setGlobalShortcut = (shortcut: string) => invoke<void>("set_global_shortcut", { shortcut });
 
 /** The maker's stated battery life in hours, when the product database has it. */
 export const deviceRatedHours = (brand: string, model: string) =>

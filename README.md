@@ -203,6 +203,29 @@ until the device's own measured use supports it.
 - **Alert sounds.** Your own WAV, or one of the Windows sounds this machine
   has, for each of "charge complete" and "low battery".
 
+## Playing games
+
+- **Tray number.** The tray icon shows the lowest battery level. It is red
+  when any device is below its own warning level and amber within 20 points
+  of it, even when that device is not the lowest. The icon is drawn at the
+  size the taskbar shows it (16, 20, 24 or 32 px, following the display
+  scale) instead of being drawn at 32 px and shrunk, which blurred the
+  digits. `cargo test dump_tray_icons -- --ignored` with
+  `BATTERY_HUB_ICON_DUMP=<dir>` writes every size out as PNG.
+- **Game mode.** While a full-screen game or a presentation runs (Windows'
+  own "do not disturb" signal, `SHQueryUserNotificationState`), Battery Hub
+  holds its toasts back. Low-battery warnings come when the game ends, and
+  the evening reminder is not lost. Only a device at 5% or below gets a word
+  in, as a short, silent toast. **Settings → Alerts → Game mode** turns this
+  off.
+- **Shortcut.** Ctrl+Alt+B opens and closes the battery card from anywhere.
+  **Settings → General → Shortcut** sets another combination or turns it
+  off. A combination Windows will not give (another app holds it) is refused
+  and the previous one stays.
+- **Xbox Game Bar.** A Game Bar widget would have to be a separate UWP app.
+  See [docs/game-bar-widget.md](docs/game-bar-widget.md) for what it would
+  take.
+
 ## Updates
 
 Battery Hub checks GitHub Releases for a new version once a day, from the tray
