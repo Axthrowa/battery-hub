@@ -273,7 +273,37 @@ export interface AlertSettings {
   soundSystemLow: string | null;
   /** Hold toasts back during full-screen games; only a critical level speaks. */
   gameMode: boolean;
+  /** Phone notifications: the channel and which alerts go to it. Keys are kept apart. */
+  pushChannel: PushChannel;
+  ntfyServer: string;
+  pushLow: boolean;
+  pushFull: boolean;
+  pushReminder: boolean;
 }
+
+export type PushChannel = "off" | "ntfy" | "pushover";
+export type PushSecretName = "ntfyTopic" | "pushoverToken" | "pushoverUser";
+export interface PushSecretStatus {
+  ntfyTopic: boolean;
+  pushoverToken: boolean;
+  pushoverUser: boolean;
+}
+/** Which secrets Credential Manager holds, never their values. */
+export const pushSecretStatus = () => safeInvoke<PushSecretStatus>("push_secret_status");
+/** Stores a secret in Credential Manager ("" clears it). Rejects with the reason. */
+export const setPushSecret = (name: PushSecretName, value: string) =>
+  invoke<void>("set_push_secret", { name, value });
+/** Sends a test message. Rejects with what went wrong. */
+export const testPush = () => invoke<void>("test_push");
+
+/** The local API, as Settings → General sets it. */
+export interface ApiConfig {
+  enabled: boolean;
+  port: number;
+  token: string | null;
+}
+/** Starts, moves or stops the server. Rejects with the reason (a port in use). */
+export const setApiConfig = (config: ApiConfig) => invoke<void>("set_api_config", { config });
 export const setAlertSettings = (settings: AlertSettings) =>
   safeInvoke<void>("set_alert_settings", { settings });
 

@@ -226,6 +226,162 @@ until the device's own measured use supports it.
   See [docs/game-bar-widget.md](docs/game-bar-widget.md) for what it would
   take.
 
+## Local API and command line
+
+**Settings → General → Local API** starts a small server inside the tray
+process. It is off by default, listens on `127.0.0.1` only (port 47821 unless
+you choose another), and keeps running with the window closed.
+
+| Request | Answer |
+|---------|--------|
+| `GET /devices` | The current state as JSON (below) |
+| `WS /events` | The same JSON on connect, then again whenever anything but the time changes; pinged every 30 s |
+
+Access rules:
+
+- The `Host` header must be `127.0.0.1:<port>` or `localhost:<port>`. This
+  stops a web page from reaching the API through DNS rebinding.
+- Requests from a web page on another origin, including `Origin: null`, are
+  refused unless they carry the token.
+- With a **token** set, every request needs it, as `Authorization: Bearer
+  <token>` or `?token=<token>`. Only requests that carry the token receive
+  CORS headers.
+
+A browser-based client, such as an OBS browser source or a local HTML file,
+therefore needs a token.
+
+```json
+{
+  "schema": 1,
+  "app": "battery-hub",
+  "version": "0.3.37",
+  "updatedAt": 1791300000000,
+  "lowest": 42,
+  "devices": [
+    {
+      "id": "model:logitech:proxsuperlight2",
+      "name": "Logitech PRO X SUPERLIGHT 2",
+      "brand": "Logitech",
+      "kind": "mouse",
+      "connected": true,
+      "percent": 42,
+      "charging": false,
+      "full": false,
+      "low": false,
+      "lowThreshold": 20,
+      "estimatedMinutesLeft": 2160,
+      "transport": "2.4 GHz"
+    }
+  ]
+}
+```
+
+- `schema` changes only when a field changes meaning or goes away. New
+  fields can appear without a new `schema`.
+- `id` stays the same for a device across polls, restarts and moves between
+  its cable and its dongle.
+- `kind` is one of `mouse`, `keyboard`, `headset`, `speaker`, `gamepad` or
+  `device`.
+- `percent` is `null` when the device is connected but its level cannot be
+  read. It is never guessed.
+- `low` means below the device's own `lowThreshold`, the same test the toast
+  uses.
+- `estimatedMinutesLeft` is an estimate from the device's own measured use.
+  It is `null` until enough use has been measured, and while the device
+  charges.
+- `lowest` is the lowest `percent` of all devices, or `null`.
+
+**Command line.** `battery-hub.exe --json` reads every device once, prints the
+same JSON and exits, without starting the tray. It does not load the history,
+so `estimatedMinutesLeft` is `null` and `lowThreshold` is the default for the
+kind of device.
+
+```powershell
+battery-hub.exe --json > state.json
+(battery-hub.exe --json | ConvertFrom-Json).lowest
+```
+
+### Examples
+
+**Rainmeter.** A meter showing the lowest level (WebParser, polled every
+60 s):
+
+```ini
+[MeasureBattery]
+Measure=WebParser
+URL=http://127.0.0.1:47821/devices
+RegExp=(?siU)"lowest":(\d+)
+UpdateRate=60
+StringIndex=1
+
+[MeterBattery]
+Meter=String
+MeasureName=MeasureBattery
+Text=Battery %1%
+```
+
+**OBS.** A browser source pointing at a local HTML file. A local file is a
+browser page, so it needs the token:
+
+```html
+<div id="b" style="font: 600 28px system-ui; color: white"></div>
+<script>
+  const ws = new WebSocket("ws://127.0.0.1:47821/events?token=YOUR_TOKEN");
+  ws.onmessage = (e) => {
+    const s = JSON.parse(e.data);
+    b.textContent = s.devices.map((d) => `${d.name} ${d.percent ?? "—"}%`).join("  ·  ");
+  };
+</script>
+```
+
+**Stream Deck.** In a plugin built with the Stream Deck SDK (Node.js), poll
+the API and set the key title:
+
+```js
+const res = await fetch("http://127.0.0.1:47821/devices");
+const { devices } = await res.json();
+const mouse = devices.find((d) => d.kind === "mouse");
+await action.setTitle(mouse?.percent != null ? `${mouse.percent}%` : "—");
+```
+
+**Home Assistant.** The API answers on this PC only, so Home Assistant
+running on another machine cannot call it. Let this PC push to a Home
+Assistant webhook instead, for example every 5 minutes from Task Scheduler:
+
+```powershell
+$state = Invoke-RestMethod http://127.0.0.1:47821/devices
+Invoke-RestMethod -Method Post -ContentType application/json `
+  -Uri http://homeassistant.local:8123/api/webhook/battery-hub `
+  -Body ($state | ConvertTo-Json -Depth 4)
+```
+
+```yaml
+template:
+  - trigger:
+      - platform: webhook
+        webhook_id: battery-hub
+        local_only: true
+    sensor:
+      - name: "PC lowest battery"
+        unit_of_measurement: "%"
+        device_class: battery
+        state: "{{ trigger.json.lowest }}"
+```
+
+## Phone notifications
+
+**Settings → Alerts → Phone notifications** sends the alerts you choose (low
+battery, charging complete, the evening reminder) to your phone through
+[ntfy](https://ntfy.sh) or [Pushover](https://pushover.net). The tray process
+sends them, so they keep working with the window closed and during a game.
+The ntfy topic and the Pushover keys are stored in **Windows Credential
+Manager** ("Battery Hub/…"), not in the settings file. The settings panel can
+store or clear them but never shows them again. **Send test** reports
+whether the message got through and, if not, why.
+
+An ntfy topic on the public server is readable by anyone who knows its name.
+Pick a long random one, or point **Server** at your own ntfy.
+
 ## Updates
 
 Battery Hub checks GitHub Releases for a new version once a day, from the tray

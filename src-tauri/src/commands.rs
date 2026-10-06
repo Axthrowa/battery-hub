@@ -271,6 +271,14 @@ pub(crate) fn device_rated_hours(brand: String, model: String) -> Option<f32> {
     image_db::bundled_rated_hours(&brand, &model)
 }
 
+/// Settings → General → Local API: start, move or stop the server. A port
+/// that cannot be taken comes back as the reason.
+#[tauri::command]
+pub(crate) fn set_api_config(state: State<'_, Arc<Shared>>, config: crate::api::ApiConfig) -> Result<(), String> {
+    let snapshot = state.last_snapshot.locked().clone();
+    state.api.apply(config, snapshot.as_ref())
+}
+
 /// The Windows sounds an alert can use on this machine.
 #[tauri::command]
 pub(crate) fn system_sounds() -> Vec<String> {
