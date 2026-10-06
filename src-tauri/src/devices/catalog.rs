@@ -3,7 +3,8 @@
 //! bundle, while matching happens here so every reader receives the same
 //! canonical brand, model, logo and illustration after source merging.
 
-use super::{normalize_name, Brand, DeviceKind, DeviceReading};
+use super::merge::normalize_name;
+use super::{Brand, DeviceKind, DeviceReading};
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::sync::OnceLock;
