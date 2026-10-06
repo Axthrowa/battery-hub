@@ -85,6 +85,8 @@ export interface DeviceReading {
   /** Hours of use per full charge lately, and the capacity that implies. Estimates. */
   hoursPerFull?: number | null;
   healthPercent?: number | null;
+  /** Firmware version, where the vendor protocol reports one. */
+  firmware?: string | null;
   /** Sensor settings, for mice that let them be read back. */
   mouseConfig?: MouseConfig;
   updatedAtMs: number;
@@ -302,6 +304,22 @@ export interface ApiConfig {
   port: number;
   token: string | null;
 }
+export interface AudioOutput {
+  id: string;
+  name: string;
+  default: boolean;
+}
+/** Windows' audio outputs, and the one a headset of this name matches. Rejects with the reason. */
+export const audioOutputs = (name: string, brand: string) =>
+  invoke<{ outputs: AudioOutput[]; matched: string | null }>("audio_outputs", { name, brand });
+export const setAudioSettings = (settings: { enabled: boolean; overrides: Record<string, string> }) =>
+  safeInvoke<void>("set_audio_settings", { settings });
+
+/** Exactly what sharing a learned device sends, for the consent step. Rejects with the reason. */
+export const learnedSharePreview = (id: string) => invoke<string>("learned_share_preview", { id });
+/** Sends it to the community catalogue. Rejects with the reason. */
+export const shareLearnedDevice = (id: string) => invoke<void>("share_learned_device", { id });
+
 /** Starts, moves or stops the server. Rejects with the reason (a port in use). */
 export const setApiConfig = (config: ApiConfig) => invoke<void>("set_api_config", { config });
 export const setAlertSettings = (settings: AlertSettings) =>

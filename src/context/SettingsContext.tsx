@@ -19,6 +19,7 @@ import {
   openAppStore,
   setExperimentalDevices,
   setAlertSettings,
+  setAudioSettings,
   setAutoUpdateCheck,
   setNotificationSound,
   setPollSeconds,
@@ -77,6 +78,10 @@ export interface Settings {
   pushLow: boolean;
   pushFull: boolean;
   pushReminder: boolean;
+  /** Move Windows' audio output to a headset that comes on (off by default). */
+  audioSwitch: boolean;
+  /** The output picked by hand for a headset, by history key. */
+  audioOverrides: Record<string, string>;
   /** Names of the chosen sound files, for showing which is which. The files
    *  themselves live beside the settings, written by Rust. */
   soundFileFull: string | null;
@@ -115,6 +120,8 @@ const DEFAULTS: Settings = {
   pushLow: true,
   pushFull: false,
   pushReminder: true,
+  audioSwitch: false,
+  audioOverrides: {},
   soundFileFull: null,
   soundFileLow: null,
   backgroundImage: null,
@@ -186,6 +193,16 @@ function thresholds(value: unknown): Record<string, number> {
   return out;
 }
 
+/** String to string, short entries only; anything else is dropped. */
+function stringMap(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object") return {};
+  const out: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof item === "string" && item.length <= 200 && key.length <= 200) out[key] = item;
+  }
+  return out;
+}
+
 function dataUri(value: unknown): string | null {
   return typeof value === "string" && value.startsWith("data:image/") ? value : null;
 }
@@ -249,6 +266,8 @@ function sanitize(raw: unknown): Settings {
     pushLow: value.pushLow !== false,
     pushFull: value.pushFull === true,
     pushReminder: value.pushReminder !== false,
+    audioSwitch: value.audioSwitch === true,
+    audioOverrides: stringMap(value.audioOverrides),
     soundFileFull: fileName(value.soundFileFull),
     soundFileLow: fileName(value.soundFileLow),
     backgroundImage: dataUri(value.backgroundImage),
@@ -370,6 +389,11 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     settings.pushFull,
     settings.pushReminder,
   ]);
+
+  useEffect(() => {
+    if (!ready) return;
+    void setAudioSettings({ enabled: settings.audioSwitch, overrides: settings.audioOverrides });
+  }, [ready, settings.audioSwitch, settings.audioOverrides]);
 
   // Painted before `ready` too, so the first frame is not the wrong theme.
   useEffect(() => {

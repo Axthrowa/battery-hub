@@ -120,6 +120,13 @@ pub(crate) fn load_settings_from_store(app: &AppHandle, shared: &Shared) {
     if let Some(on) = value.get("notificationSound").and_then(|v| v.as_bool()) {
         shared.notify_sound.store(on, Ordering::Relaxed);
     }
+    shared.audio.locked().settings = crate::audio::AudioSettings {
+        enabled: value.get("audioSwitch").and_then(|v| v.as_bool()).unwrap_or(false),
+        overrides: value
+            .get("audioOverrides")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default(),
+    };
     match serde_json::from_value::<crate::notify::AlertSettings>(value.clone()) {
         Ok(alerts) => *shared.alerts.locked() = alerts,
         Err(err) => devices::diagnostics::emit_line(&format!("[settings] alert settings unreadable: {err}")),

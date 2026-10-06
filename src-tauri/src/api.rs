@@ -62,6 +62,8 @@ pub(crate) struct PublicDevice {
     /// supports one, and while it charges.
     pub(crate) estimated_minutes_left: Option<u32>,
     pub(crate) transport: String,
+    /// The firmware version, where the vendor protocol reports one.
+    pub(crate) firmware: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -131,6 +133,7 @@ pub(crate) fn public_device(device: &DeviceReading) -> PublicDevice {
         low_threshold: threshold,
         estimated_minutes_left: estimated_minutes_left(device),
         transport: device.transport.clone(),
+        firmware: device.firmware.clone(),
     }
 }
 

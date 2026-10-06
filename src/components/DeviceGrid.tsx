@@ -10,6 +10,7 @@ import { rememberCharge, type ChargeMemory } from "../lib/chargeMemory";
 import { formatDuration, remainingEstimate } from "../lib/chargeStats";
 import { levelRange } from "../lib/history";
 import { forgetAutoImage, markAutoImage, type DeviceColour } from "../lib/deviceImage";
+import { hasDeviceSettings } from "../lib/capabilities";
 import { deviceIdentity } from "../lib/identity";
 import type { useCardImages } from "../lib/images";
 import type { useLogos } from "../lib/logos";
@@ -28,7 +29,7 @@ interface DeviceGridProps {
   onPickLogo: (key: string) => void;
   onPickCardImage: (key: string, frame: HTMLElement | null) => void;
   onForget: (key: string) => void;
-  onOpenMouse: (target: string | null) => void;
+  onOpenSettings: (key: string) => void;
   onOpenStats: (key: string, device: DeviceReading) => void;
 }
 
@@ -45,7 +46,7 @@ export function DeviceGrid({
   onPickLogo,
   onPickCardImage,
   onForget,
-  onOpenMouse,
+  onOpenSettings,
   onOpenStats,
 }: DeviceGridProps) {
   const { t } = useTranslation();
@@ -152,12 +153,9 @@ export function DeviceGrid({
               healthyLabel={t("batteryNormal")}
               fullAtLabel={t("fullAt")}
               statsLabel={t("stats")}
-              onOpenMouse={
-                device.ok && device.mouseConfig
-                  ? () => onOpenMouse(device.mouseConfig?.target ?? null)
-                  : undefined
-              }
-              mouseSettingsLabel={t("mouseSettings")}
+              onOpenSettings={device.ok && hasDeviceSettings(device) ? () => onOpenSettings(artwork) : undefined}
+              settingsLabel={t("deviceSettings")}
+              firmwareLabel={t("firmware")}
               noBatteryLabel={t("noBattery")}
               history={samples}
               trendLabel={range ? t("trendLabel", { days: TREND_DAYS, min: range[0], max: range[1] }) : undefined}

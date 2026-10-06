@@ -1,6 +1,6 @@
 [package]
 name = "battery-hub"
-version = "0.3.37"
+version = "0.3.38"
 description = "Battery Hub — multi-brand wireless battery monitor (Razer, Logitech, Ajazz, Soundcore)"
 authors = ["AxthrowA"]
 publish = false
@@ -51,12 +51,20 @@ windows = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Security_Credentials",
+  "Win32_Media_Audio",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Variant",
+  "Win32_Devices_FunctionDiscovery",
+  "Win32_UI_Shell_PropertiesSystem",
   "Win32_System_Console",
   "Win32_System_WinRT",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
 ] }
 windows-collections = "0.2"
+# The COM interface macro (IPolicyConfig in audio.rs) names this crate directly.
+windows-core = "0.61"
 
 [profile.release]
 opt-level = "s"

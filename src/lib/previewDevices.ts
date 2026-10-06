@@ -140,7 +140,9 @@ export function previewDevices(): DeviceSnapshot {
     ...device,
     historyKey: `preview:${device.deviceId}`,
     lowThreshold: ({ mouse: 20, keyboard: 15, headset: 10, speaker: 10, gamepad: 15, device: 20 } as const)[device.kind],
-    ...(device.kind === "mouse" && device.deviceId === "preview-mouse" ? { hoursPerFull: 61.5, healthPercent: 91 } : {}),
+    ...(device.kind === "mouse" && device.deviceId === "preview-mouse"
+      ? { hoursPerFull: 61.5, healthPercent: 91, firmware: "MPM 42.00.B0011" }
+      : {}),
   }));
   return {
     devices,

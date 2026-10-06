@@ -573,6 +573,33 @@
 .device-state-pill.is-neutral { color: var(--ui-muted); }
 .device-state-pill.is-warning { color: #e5b462; }
 .device-state-pill.is-low { color: #ed777d; }
+.device-firmware {
+  margin-left: 6px;
+  color: var(--ui-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.device-settings-section { margin-top: 14px; }
+.device-settings-section h3 { margin-bottom: 8px; font-size: 12px; font-weight: 650; }
+.device-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+.device-settings-row select {
+  max-width: 62%;
+  border: 1px solid var(--ui-line);
+  border-radius: 8px;
+  background: transparent;
+  padding: 4px 6px;
+  color: inherit;
+}
+.device-settings-toggle { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; }
+.device-settings-toggle small { display: block; margin-top: 2px; color: var(--ui-muted); font-size: 11px; }
 .device-trend {
   display: flex;
   align-items: center;
