@@ -14,29 +14,13 @@ use crate::history::{
 use crate::notify::{can_alert_for, notify_full_charge};
 use crate::{now_ms, LockExt, Shared};
 
-/// Close enough to full that a device dropping its charging flag means it has
-/// finished rather than been unplugged early.
-pub(crate) const FULL_ENOUGH: u8 = 95;
+// FULL_ENOUGH, FULL_STALL_MS, CHARGE_GRACE_MS, CHARGE_STALL_MS and
+// CHARGE_DROP_TOLERANCE, with their reasons, from charge-rules.json (see build.rs).
+include!(concat!(env!("OUT_DIR"), "/charge_rules.rs"));
+
 /// A completion that Windows temporarily blocks may be delivered shortly
 /// after notifications are enabled, but must not appear hours later.
 const FULL_NOTIFICATION_PENDING_MS: u64 = 10 * 60 * 1000;
-/// How long a charge has to sit still before it counts as done. Gauges on these
-/// devices are read off the voltage, so a keyboard can stop at 99 and never
-/// claim the last point — it charges to full and simply says 99 until the cable
-/// comes out, at which point it settles back to what the cell really holds.
-const FULL_STALL_MS: u64 = 15 * 60 * 1000;
-/// How long a charging claim that has not yet been seen to gain a single point
-/// may stand on nothing but its own word. A charge that is really happening
-/// moves the gauge inside this: a mouse filling from empty gains a point every
-/// minute or two. A receiver repeating a frame it heard an hour ago does not.
-const CHARGE_GRACE_MS: u64 = 3 * 60 * 1000;
-/// How long a charge that HAS been seen to climb may then sit still, short of
-/// full, before it is treated as over rather than ongoing.
-const CHARGE_STALL_MS: u64 = 10 * 60 * 1000;
-/// How far the level may fall below the peak before the fall counts as real
-/// rather than as gauge jitter. One point of wobble is ordinary on a gauge read
-/// off the cell voltage; two in a row is the battery going down.
-const CHARGE_DROP_TOLERANCE: u8 = 2;
 
 /// What has been seen of one device's charge.
 pub(crate) struct ChargeWatch {
@@ -349,6 +333,37 @@ mod tests {
             stale: false,
             active: true,
             completion_seen: false,
+        }
+    }
+
+    /// The scenarios in charge-cases.json, which scripts/test_charge_rules.py
+    /// runs against the Python transcription as well: the two cannot drift
+    /// apart without one of the suites failing.
+    #[test]
+    fn shared_charge_cases_hold() {
+        let cases: serde_json::Value =
+            serde_json::from_str(include_str!("../charge-cases.json")).unwrap();
+        let cases = cases["cases"].as_array().unwrap();
+        assert!(cases.len() >= 10);
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let mut watch = watch_at(case["start"].as_u64().unwrap() as u8, 0);
+            for poll in case["polls"].as_array().unwrap() {
+                let now = poll["atMs"].as_u64().unwrap();
+                let percent = poll["percent"].as_u64().unwrap() as u8;
+                let wired = poll["wired"].as_bool().unwrap_or(false);
+                let expected = match poll["expect"].as_str().unwrap() {
+                    "filling" => Charge::Filling,
+                    "full" => Charge::Full,
+                    "disbelieved" => Charge::Disbelieved,
+                    other => panic!("{name}: unknown expectation {other}"),
+                };
+                assert_eq!(
+                    judge_charge_on(&mut watch, percent, now, wired),
+                    expected,
+                    "{name}, at {now} ms"
+                );
+            }
         }
     }
 

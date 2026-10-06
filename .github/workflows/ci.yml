@@ -34,6 +34,10 @@ jobs:
       - name: Report relay tests
         run: node --test scripts/report-relay/worker.test.mjs
 
+      # The Python charge rule runs the scenarios cargo test runs below.
+      - name: Charge rule tests (Python)
+        run: python -m unittest discover -s scripts -p "test_*.py"
+
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2

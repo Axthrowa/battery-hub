@@ -1,0 +1,111 @@
+{
+  "$comment": "Scenarios for judge_charge, run by the Rust tests (src/charge.rs) and the Python tests (scripts/test_charge_rules.py). Each starts a watch at `start` percent, then judges each poll in turn; `atMs` counts from the start and `expect` is filling, full or disbelieved.",
+  "cases": [
+    {
+      "name": "a charge that climbs keeps its flag",
+      "start": 60,
+      "polls": [
+        { "atMs": 120000, "percent": 61, "expect": "filling" },
+        { "atMs": 240000, "percent": 62, "expect": "filling" },
+        { "atMs": 420000, "percent": 63, "expect": "filling" },
+        { "atMs": 1800000, "percent": 70, "expect": "filling" }
+      ]
+    },
+    {
+      "name": "a claim that never gains a point stops being believed, and stays so",
+      "start": 92,
+      "polls": [
+        { "atMs": 60000, "percent": 92, "expect": "filling" },
+        { "atMs": 179999, "percent": 92, "expect": "filling" },
+        { "atMs": 180000, "percent": 92, "expect": "disbelieved" },
+        { "atMs": 900000, "percent": 92, "expect": "disbelieved" }
+      ]
+    },
+    {
+      "name": "a level falling under the claim ends it at once",
+      "start": 95,
+      "polls": [
+        { "atMs": 60000, "percent": 95, "expect": "filling" },
+        { "atMs": 120000, "percent": 93, "expect": "disbelieved" }
+      ]
+    },
+    {
+      "name": "a single point of wobble is not a fall",
+      "start": 60,
+      "polls": [
+        { "atMs": 60000, "percent": 61, "expect": "filling" },
+        { "atMs": 120000, "percent": 60, "expect": "filling" }
+      ]
+    },
+    {
+      "name": "a disbelieved claim is taken back once the level gains",
+      "start": 80,
+      "polls": [
+        { "atMs": 180000, "percent": 80, "expect": "disbelieved" },
+        { "atMs": 240000, "percent": 81, "expect": "filling" }
+      ]
+    },
+    {
+      "name": "a charge after a drain is believed from the new level",
+      "start": 95,
+      "polls": [
+        { "atMs": 60000, "percent": 88, "expect": "disbelieved" },
+        { "atMs": 120000, "percent": 89, "expect": "filling" }
+      ]
+    },
+    {
+      "name": "a stall near full after a real climb is a finished charge",
+      "start": 96,
+      "polls": [
+        { "atMs": 60000, "percent": 97, "expect": "filling" },
+        { "atMs": 959999, "percent": 97, "expect": "filling" },
+        { "atMs": 960000, "percent": 97, "expect": "full" }
+      ]
+    },
+    {
+      "name": "a stall near full that never climbed announces nothing",
+      "start": 95,
+      "polls": [
+        { "atMs": 900000, "percent": 95, "expect": "disbelieved" }
+      ]
+    },
+    {
+      "name": "ninety-nine stays the reported level",
+      "start": 90,
+      "polls": [
+        { "atMs": 60000, "percent": 99, "expect": "filling" }
+      ]
+    },
+    {
+      "name": "a hundred percent is full however it got there",
+      "start": 96,
+      "polls": [
+        { "atMs": 60000, "percent": 100, "expect": "full" }
+      ]
+    },
+    {
+      "name": "a climb that stalls short of full is over after the stall time",
+      "start": 50,
+      "polls": [
+        { "atMs": 60000, "percent": 51, "expect": "filling" },
+        { "atMs": 659999, "percent": 51, "expect": "filling" },
+        { "atMs": 660000, "percent": 51, "expect": "disbelieved" }
+      ]
+    },
+    {
+      "name": "a reading over the cable that stands still near full keeps its bolt",
+      "start": 99,
+      "polls": [
+        { "atMs": 180000, "percent": 99, "wired": true, "expect": "filling" },
+        { "atMs": 180001, "percent": 96, "wired": true, "expect": "disbelieved" }
+      ]
+    },
+    {
+      "name": "the same reading over the radio does not",
+      "start": 99,
+      "polls": [
+        { "atMs": 180000, "percent": 99, "expect": "disbelieved" }
+      ]
+    }
+  ]
+}
