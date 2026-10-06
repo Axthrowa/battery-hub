@@ -12,7 +12,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { useSettings } from "./context/SettingsContext";
 import { useAutoArtwork } from "./hooks/useAutoArtwork";
 import { useDeviceStream } from "./hooks/useDeviceStream";
-import type { DeviceReading } from "./lib/bridge";
+import { isLow, type DeviceReading } from "./lib/bridge";
 import { ImageCropModal } from "./components/ImageCropModal";
 import { rememberCharge, visibleDevices, type ChargeMemory } from "./lib/chargeMemory";
 import { loadRemembered, saveRemembered, withRemembered } from "./lib/rememberedCards";
@@ -129,9 +129,7 @@ export default function App() {
     }
   }, []);
   const onlineCount = cards.filter((device) => device.ok).length;
-  const lowCount = cards.filter(
-    (device) => device.ok && device.percent !== null && device.percent <= 20,
-  ).length;
+  const lowCount = cards.filter(isLow).length;
   const chargingCount = cards.filter((device) => device.ok && device.charging && !device.full).length;
 
   return (

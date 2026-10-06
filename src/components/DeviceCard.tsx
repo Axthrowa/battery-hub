@@ -1,7 +1,9 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import { isEstimated, levelNumber, type DeviceReading } from "../lib/bridge";
+import { isEstimated, isLow, levelNumber, type DeviceReading } from "../lib/bridge";
+import type { HistorySample } from "../lib/history";
+import { BatterySparkline } from "./BatteryTrend";
 import type { DeviceColour } from "../lib/deviceImage";
 import { TransportIcon } from "./TransportIcon";
 import { keepsCardBackground } from "../lib/images";
@@ -112,6 +114,12 @@ interface DeviceCardProps {
   mouseSettingsLabel?: string;
   /** Shown instead of a level for a wired device that has no battery. */
   noBatteryLabel?: string;
+  /** The last seven days of readings, for the sparkline. */
+  history?: HistorySample[];
+  /** What the sparkline shows, for screen readers. */
+  trendLabel?: string;
+  /** "Tahmini ≈ 2 gün 4 saat", or nothing when there is no estimate. */
+  remainingText?: string | null;
 }
 
 export function DeviceCard({
@@ -151,6 +159,9 @@ export function DeviceCard({
   onOpenMouse,
   mouseSettingsLabel,
   noBatteryLabel,
+  history,
+  trendLabel,
+  remainingText,
 }: DeviceCardProps) {
   const frame = useRef<HTMLElement>(null);
   const [colourMenu, setColourMenu] = useState(false);
@@ -245,7 +256,7 @@ export function DeviceCard({
     <article
       ref={frame}
       className={`device-card card-enter group${image ? " has-image" : ""}${cutout ? " has-cutout" : ""}`}
-      data-state={!online ? (device.present ? "detected" : "offline") : device.full ? "full" : device.charging ? "charging" : percent !== null && percent <= 20 ? "low" : "normal"}
+      data-state={!online ? (device.present ? "detected" : "offline") : device.full ? "full" : device.charging ? "charging" : isLow(device) ? "low" : "normal"}
       style={{
         "--device-accent": accent,
         animationDelay: `${index * 55}ms`,
@@ -327,7 +338,7 @@ export function DeviceCard({
             {device.full ? <FullMark color={color} title={fullLabel} /> : <ChargingBolt color={color} title={chargingLabel} />}
             {device.full ? fullLabel : chargingLabel}
           </span>
-        ) : online && percent !== null && percent <= 20 ? (
+        ) : isLow(device) ? (
           <span className="device-state-pill is-low">{lowBatteryLabel}</span>
         ) : (
           <span className="device-state-pill is-neutral">
@@ -341,6 +352,17 @@ export function DeviceCard({
           </span>
         )}
       </div>
+
+      {(history && history.length > 1) || remainingText ? (
+        <div className="device-trend">
+          {history && history.length > 1 ? (
+            <BatterySparkline samples={history} days={7} color={online ? color : "currentColor"} label={trendLabel ?? ""} />
+          ) : (
+            <span className="battery-sparkline" aria-hidden="true" />
+          )}
+          {remainingText ? <span className="device-remaining">{remainingText}</span> : null}
+        </div>
+      ) : null}
 
       <div className="device-meta">
         {online && sensorLabel ? (

@@ -167,6 +167,42 @@ autostart (`--minimized`) and receiver-triggered launches stay tray-only.
 The console window is suppressed via `windows_subsystem = "windows"` in
 `src-tauri/src/main.rs`.
 
+## Battery history, estimates and alerts
+
+Everything here is worked out by the tray process, so it keeps going with the
+window closed. Estimates are always labelled as estimates, and none is shown
+until the device's own measured use supports it.
+
+- **History.** Every device's level is kept for 30 days in
+  `battery-samples.json`: a reading when the level or the cable changes, and
+  otherwise every 15 minutes at most. Cards show the last 7 days as a
+  sparkline; **Statistics** shows 7 or 30 days with the warning level marked.
+  Time on the cable is drawn in blue, and a gap in the line is time nothing
+  was read (asleep, off, the app not running).
+- **Time left.** "Est. ≈ 1 d 11 h left" on the card, from the device's own
+  rate of use. Before enough has been measured there is no estimate at all.
+- **Evening reminder.** After 20:00, once a day, for a device that will not
+  last until tomorrow evening by its usual hour-by-hour use over the last
+  14 days (5 days of history needed).
+- **Warning level per device.** Defaults by kind: mouse 20%, keyboard and
+  gamepad 15%, headset and speaker 10%, other 20%. Each device's own level
+  can be set in **Statistics**. The card, the overview and the toast all use it.
+- **Charge toasts.** "Charging complete" (on by default) and an optional
+  "80% reached" for anyone who unplugs early to spare the cell.
+- **Battery health.** Hours of use per full charge are measured from every
+  complete cycle that used at least 30 points over at least an hour. After
+  4 such cycles spread over 30 days, recent cycles are compared with the
+  first ones: "Capacity ≈ 91%". The product database may carry a maker's
+  `ratedHours` to set beside the measurement. It is filled only from makers'
+  own specifications, and none is guessed.
+- **CSV export.** One device from **Statistics**, or all of them from
+  **Settings → General**. Two files land on the desktop: every reading, and
+  each device's current charge and measured cycles. They are standard CSV
+  (comma-separated, dot decimals, UTF-8). In a Turkish-locale Excel, import
+  them through Data → From Text/CSV.
+- **Alert sounds.** Your own WAV, or one of the Windows sounds this machine
+  has, for each of "charge complete" and "low battery".
+
 ## Updates
 
 Battery Hub checks GitHub Releases for a new version once a day, from the tray

@@ -9,6 +9,8 @@ import {
   checkForUpdate,
   createDeviceReport,
   deviceReportCanSend,
+  exportCsv,
+  systemSounds,
   getUpdateStatus,
   installUpdate,
   openReleasesPage,
@@ -209,6 +211,70 @@ function Toggle({
   );
 }
 
+/** A Windows sound for one alert, played when no file of the user's is chosen. */
+function SystemSoundSelect({
+  label,
+  value,
+  options,
+  defaultLabel,
+  onChange,
+}: {
+  label: string;
+  value: string | null;
+  options: string[];
+  defaultLabel: string;
+  onChange: (value: string | null) => void;
+}) {
+  return (
+    <label className="mt-1.5 flex items-center justify-between gap-3 rounded-xl border border-white/5 bg-ink-800/60 px-3 py-2 text-xs text-neutral-300">
+      <span>{label}</span>
+      <select
+        className="max-w-[60%] rounded-lg border border-white/10 bg-ink-900 px-2 py-1 text-neutral-100 outline-none focus:border-accent/60"
+        value={value ?? ""}
+        onChange={(event) => onChange(event.target.value || null)}
+      >
+        <option value="">{defaultLabel}</option>
+        {options.map((name) => (
+          <option key={name} value={name}>
+            {name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** Settings → General: every device's history and charge statistics as CSV. */
+function ExportSection() {
+  const { t } = useTranslation();
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const run = async () => {
+    setResult(null);
+    try {
+      const paths = await exportCsv();
+      setResult({ ok: true, text: t("exportCsvDone", { path: paths[0] ?? "" }) });
+    } catch (error) {
+      setResult({ ok: false, text: String(error) });
+    }
+  };
+  return (
+    <Section title={t("dataTitle")} hint={t("exportCsvHint")}>
+      <button
+        type="button"
+        onClick={() => void run()}
+        className="rounded-lg border border-white/10 px-2.5 py-1 text-xs text-neutral-300 transition hover:border-white/25"
+      >
+        {t("exportCsvAll")}
+      </button>
+      {result ? (
+        <p className={`mt-2 text-xs ${result.ok ? "text-emerald-400" : "text-red-400"}`} role="status">
+          {result.text}
+        </p>
+      ) : null}
+    </Section>
+  );
+}
+
 /** Settings → General: the daily check switch, and checking or installing by hand. */
 function UpdateSection({ visible }: { visible: boolean }) {
   const { t } = useTranslation();
@@ -320,6 +386,17 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
   const [soundError, setSoundError] = useState<Partial<Record<SoundKind, string>>>({});
   const [notificationStatus, setNotificationStatus] = useState<NotificationStatus | null>(null);
   const [activeTab, setActiveTab] = useState<SettingsTab>("appearance");
+  const [sounds, setSounds] = useState<string[]>([]);
+  useEffect(() => {
+    if (!open || activeTab !== "notifications") return;
+    let cancelled = false;
+    void systemSounds().then((names) => {
+      if (!cancelled && names) setSounds(names);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, activeTab]);
   const [reportBusy, setReportBusy] = useState(false);
   const [reportResult, setReportResult] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -680,18 +757,38 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
                 {t("notificationStatusRefresh")}
               </button>
             </div>
-            <Toggle
-              label={t("notificationSound")}
-              hint={t("notificationSoundHint")}
-              checked={settings.notificationSound}
-              onChange={(value) => void update({ notificationSound: value })}
-            />
+            <div className="space-y-2">
+              <Toggle
+                label={t("notifyFull")}
+                hint={t("notifyFullHint")}
+                checked={settings.notifyFull}
+                onChange={(value) => void update({ notifyFull: value })}
+              />
+              <Toggle
+                label={t("notifyEighty")}
+                hint={t("notifyEightyHint")}
+                checked={settings.notifyEighty}
+                onChange={(value) => void update({ notifyEighty: value })}
+              />
+              <Toggle
+                label={t("chargeReminder")}
+                hint={t("chargeReminderHint")}
+                checked={settings.chargeReminder}
+                onChange={(value) => void update({ chargeReminder: value })}
+              />
+              <Toggle
+                label={t("notificationSound")}
+                hint={t("notificationSoundHint")}
+                checked={settings.notificationSound}
+                onChange={(value) => void update({ notificationSound: value })}
+              />
+            </div>
 
             <p className="mt-2 text-xs text-neutral-500">{t("soundFileHint")}</p>
             <PickRow
               label={t("soundFull")}
               current={settings.soundFileFull}
-              fallback={t("soundFileDefault")}
+              fallback={settings.soundSystemFull ?? t("soundFileDefault")}
               error={soundError.full}
               onChoose={() => chooseSound("full")}
               onClear={() => void clearSound("full")}
@@ -700,10 +797,17 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
               clearLabel={t("remove")}
               testLabel={t("test")}
             />
+            <SystemSoundSelect
+              label={t("soundSystem")}
+              value={settings.soundSystemFull}
+              options={sounds}
+              defaultLabel={t("soundSystemDefault")}
+              onChange={(value) => void update({ soundSystemFull: value })}
+            />
             <PickRow
               label={t("soundLow")}
               current={settings.soundFileLow}
-              fallback={t("soundFileDefault")}
+              fallback={settings.soundSystemLow ?? t("soundFileDefault")}
               error={soundError.low}
               onChoose={() => chooseSound("low")}
               onClear={() => void clearSound("low")}
@@ -711,6 +815,13 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
               chooseLabel={t("choose")}
               clearLabel={t("remove")}
               testLabel={t("test")}
+            />
+            <SystemSoundSelect
+              label={t("soundSystem")}
+              value={settings.soundSystemLow}
+              options={sounds}
+              defaultLabel={t("soundSystemDefault")}
+              onChange={(value) => void update({ soundSystemLow: value })}
             />
             <input
               ref={soundInput}
@@ -759,6 +870,10 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
 
           <div className="mt-5">
             <UpdateSection visible={open && activeTab === "general"} />
+          </div>
+
+          <div className="mt-5">
+            <ExportSection />
           </div>
 
           <div className="mt-5">
