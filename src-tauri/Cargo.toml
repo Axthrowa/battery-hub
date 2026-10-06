@@ -1,6 +1,6 @@
 [package]
 name = "battery-hub"
-version = "0.3.35"
+version = "0.3.36"
 description = "Battery Hub — multi-brand wireless battery monitor (Razer, Logitech, Ajazz, Soundcore)"
 authors = ["AxthrowA"]
 publish = false
@@ -27,6 +27,7 @@ tauri-plugin-autostart = "2.5.1"
 tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
+tauri-plugin-global-shortcut = "2"
 # Local time for the evening charge reminder and the CSV export.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls", "json", "charset", "multipart"] }

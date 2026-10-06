@@ -12,6 +12,7 @@ mod notify;
 mod poll;
 mod report;
 mod samples;
+mod shortcut;
 mod store;
 mod tray;
 mod tray_battery;
@@ -96,6 +97,8 @@ struct Shared {
     reminded: Mutex<HashMap<String, i64>>,
     /// Devices told about 80% during the charge they are on now.
     eighty_notified: Mutex<HashSet<String>>,
+    /// The global shortcut registered now, if any.
+    shortcut: Mutex<Option<tauri_plugin_global_shortcut::Shortcut>>,
 }
 
 impl Shared {
@@ -130,6 +133,7 @@ impl Shared {
             alerts: Mutex::new(notify::AlertSettings::default()),
             reminded: Mutex::new(HashMap::new()),
             eighty_notified: Mutex::new(HashSet::new()),
+            shortcut: Mutex::new(None),
         }
     }
 
@@ -229,6 +233,7 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(shortcut::plugin())
         .manage(shared)
         .manage(Arc::new(updater::UpdateState::default()))
         .invoke_handler(tauri::generate_handler![
@@ -268,6 +273,7 @@ pub fn run() {
             commands::battery_history,
             commands::system_sounds,
             export::export_csv,
+            shortcut::set_global_shortcut,
             commands::device_rated_hours
         ])
         .on_window_event(|window, event| {
@@ -352,6 +358,8 @@ pub fn run() {
             load_settings_from_store(app.handle(), &state);
             load_charge_history(app.handle(), &state);
             samples::load(app.handle(), &state, now_ms());
+            let stored_shortcut = store::stored_setting(app.handle(), "globalShortcut");
+            shortcut::apply_stored(app.handle(), &state, stored_shortcut.as_deref());
             let mut tray = TrayIconBuilder::with_id(TRAY_ID)
                 .show_menu_on_left_click(false)
                 .tooltip("Battery Hub")

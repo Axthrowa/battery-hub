@@ -166,13 +166,15 @@ pub async fn install(app: &AppHandle, state: &UpdateState, before_exit: impl FnO
     outcome
 }
 
-/// The background check. `announce` is handed each newly found version once;
-/// failures are logged and retried at the next due time, never fatal.
+/// The background check. `announce` is handed each newly found version and
+/// says whether it reached the user; a version it could not announce (a game
+/// was running) is announced at the next check instead.
+/// Failures are logged and retried at the next due time, never fatal.
 pub fn spawn_loop(
     app: AppHandle,
     state: std::sync::Arc<UpdateState>,
     now_ms: fn() -> u64,
-    announce: impl Fn(&AppHandle, &UpdateInfo) + Send + 'static,
+    announce: impl Fn(&AppHandle, &UpdateInfo) -> bool + Send + 'static,
     log: fn(&str),
 ) {
     std::thread::spawn(move || {
@@ -188,7 +190,9 @@ pub fn spawn_loop(
                             *notified = Some(found.version.clone());
                             drop(notified);
                             log(&format!("[update] {} available", found.version));
-                            announce(&app, &found);
+                            if !announce(&app, &found) {
+                                *state.notified_version.locked() = None;
+                            }
                         }
                     }
                     Ok(None) => log("[update] up to date"),

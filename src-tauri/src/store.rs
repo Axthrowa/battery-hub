@@ -76,6 +76,16 @@ fn store_write(app: &AppHandle, key: &str, value: serde_json::Value) {
     }
 }
 
+/// One string from the stored settings, as the WebView last saved them.
+pub(crate) fn stored_setting(app: &AppHandle, key: &str) -> Option<String> {
+    app.store(SETTINGS_STORE_FILE)
+        .ok()?
+        .get(SETTINGS_KEY)?
+        .get(key)?
+        .as_str()
+        .map(str::to_string)
+}
+
 pub(crate) fn load_settings_from_store(app: &AppHandle, shared: &Shared) {
     let Ok(store) = app.store(SETTINGS_STORE_FILE) else {
         return;

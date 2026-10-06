@@ -42,13 +42,17 @@ fn tooltip_for(snapshot: Option<&DeviceSnapshot>, locale: &str) -> String {
     }
 }
 
+/// Everything the tray icon is drawn from: a change in any of it redraws.
+/// The warning levels colour it and the shell's icon size shapes it, so a
+/// new level in Statistics or a new display scale shows without a new reading.
 fn tray_fingerprint(snapshot: &DeviceSnapshot) -> String {
-    snapshot
+    let devices = snapshot
         .devices
         .iter()
-        .map(|d| format!("{}:{}:{:?}:{}", d.product, d.ok, d.percent, d.charging))
+        .map(|d| format!("{}:{}:{:?}:{}:{:?}", d.product, d.ok, d.percent, d.charging, d.low_threshold))
         .collect::<Vec<_>>()
-        .join(";")
+        .join(";");
+    format!("{}|{devices}", tray_battery::shell_icon_size())
 }
 
 pub(crate) const TRAY_CARD_LABEL: &str = "tray-card";
@@ -221,10 +225,11 @@ pub(crate) fn apply_tray(app: &AppHandle, shared: &Shared) {
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let _ = tray.set_tooltip(Some(&tip));
         let charging = snapshot.as_ref().is_some_and(tray_battery::any_charging);
-        if let Some(percent) = snapshot.as_ref().and_then(tray_battery::lowest_percent) {
-            let _ = tray.set_icon(Some(tray_battery::icon(percent, charging)));
+        let size = tray_battery::shell_icon_size();
+        if let Some((percent, tone)) = snapshot.as_ref().and_then(tray_battery::tray_tone) {
+            let _ = tray.set_icon(Some(tray_battery::icon(percent, tone, charging, size)));
         } else if charging {
-            let _ = tray.set_icon(Some(tray_battery::charging_icon()));
+            let _ = tray.set_icon(Some(tray_battery::charging_icon(size)));
         } else if let Ok(icon) =
             tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))
         {
