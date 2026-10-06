@@ -4,12 +4,14 @@ mod commands;
 #[cfg(windows)]
 mod device_watch;
 mod devices;
+mod export;
 mod history;
 mod image_db;
 mod images;
 mod notify;
 mod poll;
 mod report;
+mod samples;
 mod store;
 mod tray;
 mod tray_battery;
@@ -86,6 +88,14 @@ struct Shared {
     /// Full-charge timestamps and measured battery runtimes, persisted across
     /// tray restarts and application upgrades.
     charge_history: Mutex<HashMap<String, ChargeHistoryEntry>>,
+    /// Thirty days of readings per device; see `samples`.
+    samples: Mutex<samples::SampleLog>,
+    /// Alert choices from Settings; see `notify::AlertSettings`.
+    alerts: Mutex<notify::AlertSettings>,
+    /// The local day each device was last reminded to charge on.
+    reminded: Mutex<HashMap<String, i64>>,
+    /// Devices told about 80% during the charge they are on now.
+    eighty_notified: Mutex<HashSet<String>>,
 }
 
 impl Shared {
@@ -116,6 +126,10 @@ impl Shared {
             charge_watch: Mutex::new(HashMap::new()),
             last_valid_percent: Mutex::new(HashMap::new()),
             charge_history: Mutex::new(HashMap::new()),
+            samples: Mutex::new(samples::SampleLog::default()),
+            alerts: Mutex::new(notify::AlertSettings::default()),
+            reminded: Mutex::new(HashMap::new()),
+            eighty_notified: Mutex::new(HashSet::new()),
         }
     }
 
@@ -249,7 +263,12 @@ pub fn run() {
             commands::set_auto_update_check,
             commands::check_for_update,
             commands::install_update,
-            commands::open_releases_page
+            commands::open_releases_page,
+            commands::set_alert_settings,
+            commands::battery_history,
+            commands::system_sounds,
+            export::export_csv,
+            commands::device_rated_hours
         ])
         .on_window_event(|window, event| {
             if window.label() == TRAY_CARD_LABEL {
@@ -332,6 +351,7 @@ pub fn run() {
             let state = app.state::<Arc<Shared>>().inner().clone();
             load_settings_from_store(app.handle(), &state);
             load_charge_history(app.handle(), &state);
+            samples::load(app.handle(), &state, now_ms());
             let mut tray = TrayIconBuilder::with_id(TRAY_ID)
                 .show_menu_on_left_click(false)
                 .tooltip("Battery Hub")

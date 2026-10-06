@@ -151,6 +151,14 @@ fn enrich_identity(target: &mut DeviceReading, source: &DeviceReading) {
 /// the card until the completed poll writes the new one, or the statistics
 /// vanish for every reader that answers early.
 fn carry_charge_record(target: &mut DeviceReading, source: &DeviceReading) {
+    // The keys and estimates the history attached, so an interim card keeps
+    // its battery graph and its warning level between full polls.
+    if target.history_key.is_none() {
+        target.history_key.clone_from(&source.history_key);
+        target.low_threshold = source.low_threshold;
+        target.hours_per_full = source.hours_per_full;
+        target.health_percent = source.health_percent;
+    }
     if target.full_charged_at_ms.is_some() || source.full_charged_at_ms.is_none() {
         return;
     }

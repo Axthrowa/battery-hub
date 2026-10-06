@@ -250,6 +250,33 @@ pub(crate) fn apply_localization(
     apply_tray(&app, &state);
 }
 
+/// The alert choices from Settings, whenever they change: the tray raises
+/// these toasts itself, with the window closed or not.
+#[tauri::command]
+pub(crate) fn set_alert_settings(state: State<'_, Arc<Shared>>, settings: crate::notify::AlertSettings) {
+    *state.alerts.locked() = settings;
+}
+
+/// One device's readings over the last `days` days (30 at most), oldest
+/// first, as `[seconds, percent, charging]`.
+#[tauri::command]
+pub(crate) fn battery_history(state: State<'_, Arc<Shared>>, key: String, days: u64) -> Vec<crate::samples::Sample> {
+    let since = crate::now_ms().saturating_sub(days.min(30) * 24 * 3_600_000);
+    state.samples.locked().since(&key, since)
+}
+
+/// The maker's stated battery life in hours, to set beside the measured one.
+#[tauri::command]
+pub(crate) fn device_rated_hours(brand: String, model: String) -> Option<f32> {
+    image_db::bundled_rated_hours(&brand, &model)
+}
+
+/// The Windows sounds an alert can use on this machine.
+#[tauri::command]
+pub(crate) fn system_sounds() -> Vec<String> {
+    crate::notify::system_sounds()
+}
+
 #[tauri::command]
 pub(crate) async fn lookup_device_image(app: AppHandle, brand: String, model: String) -> Result<Option<String>, String> {
     // The product database bundled with the app answers first, offline.
