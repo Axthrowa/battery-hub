@@ -12,7 +12,7 @@ use tauri_plugin_notification::NotificationExt;
 use crate::charge::{full_can_rearm, full_pending_is_recent};
 use crate::devices::{DeviceReading, DeviceSnapshot};
 use crate::history::{charge_history_key, device_state_key};
-use crate::{devices, now_ms, updater, Shared};
+use crate::{devices, now_ms, updater, LockExt, Shared};
 
 /// Per-device low-battery threshold (exclusive: notify when percent < this).
 const LOW_BATTERY_THRESHOLD: u8 = 20;
@@ -245,7 +245,7 @@ pub(crate) fn newly_connected<'a>(
 }
 
 pub(crate) fn notify_connected(app: &AppHandle, shared: &Shared, devices: &[&DeviceReading]) {
-    let tr = shared.locale.lock().unwrap().starts_with("tr");
+    let tr = shared.locale.locked().starts_with("tr");
     let summary = devices
         .iter()
         .map(|device| device.tray_line())
@@ -264,8 +264,8 @@ pub(crate) fn notify_connected(app: &AppHandle, shared: &Shared, devices: &[&Dev
 /// Warn once after two consecutive low readings, and again only after a valid
 /// reading proves recovery. A missing/faulty poll cannot re-arm the warning.
 pub(crate) fn notify_low_battery(app: &AppHandle, shared: &Shared, snapshot: &DeviceSnapshot) {
-    let tr = shared.locale.lock().unwrap().starts_with("tr");
-    let mut alerts = shared.low_battery_alerts.lock().unwrap();
+    let tr = shared.locale.locked().starts_with("tr");
+    let mut alerts = shared.low_battery_alerts.locked();
     let mut seen = HashSet::new();
     for device in &snapshot.devices {
         let key = device_state_key(device);
@@ -356,9 +356,9 @@ pub(crate) fn notify_full_charge(
     snapshot: &DeviceSnapshot,
     finished: &[String],
 ) {
-    let tr = shared.locale.lock().unwrap().starts_with("tr");
-    let mut notified = shared.full_charge_notified.lock().unwrap();
-    let mut pending = shared.full_charge_pending.lock().unwrap();
+    let tr = shared.locale.locked().starts_with("tr");
+    let mut notified = shared.full_charge_notified.locked();
+    let mut pending = shared.full_charge_pending.locked();
     let now = now_ms();
 
     // Anything charging again, or run down since, may announce itself afresh.
@@ -426,8 +426,7 @@ pub(crate) fn announce_update(app: &AppHandle, update: &updater::UpdateInfo) {
         .map(|shared| {
             shared
                 .locale
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .locked()
                 .starts_with("tr")
         })
         .unwrap_or(true);

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Manager, State};
 
-use crate::{devices, now_ms, Shared};
+use crate::{devices, now_ms, LockExt, Shared};
 
 /// Write a device report to the desktop and show it in Explorer. It holds
 /// what is needed to add support for a device and nothing that identifies the
@@ -16,7 +16,7 @@ use crate::{devices, now_ms, Shared};
 /// or device paths.
 #[tauri::command(async)]
 pub(crate) fn create_device_report(app: AppHandle, state: State<'_, Arc<Shared>>) -> Result<String, String> {
-    let snapshot = state.last_snapshot.lock().unwrap().clone();
+    let snapshot = state.last_snapshot.locked().clone();
     let report = devices::report::build(snapshot.as_ref(), env!("CARGO_PKG_VERSION"));
     let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
     let dir = app
@@ -89,7 +89,7 @@ fn relay_error(status: u16) -> String {
 /// no serial numbers, device paths or personal data.
 #[tauri::command]
 pub(crate) async fn send_device_report(app: AppHandle, state: State<'_, Arc<Shared>>) -> Result<ReportOutcome, String> {
-    let snapshot = state.last_snapshot.lock().unwrap().clone();
+    let snapshot = state.last_snapshot.locked().clone();
     let report = devices::report::build(snapshot.as_ref(), env!("CARGO_PKG_VERSION"));
     let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
     let dir = app

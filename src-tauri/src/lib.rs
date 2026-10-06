@@ -17,7 +17,7 @@ mod updater;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use devices::{BatteryReading, DeviceSnapshot};
@@ -135,9 +135,25 @@ impl Shared {
 
     fn nudge(&self, refresh: bool) {
         if refresh {
-            *self.refresh_requested.lock().unwrap() = true;
+            *self.refresh_requested.locked() = true;
         }
         self.wake.notify_all();
+    }
+}
+
+/// Lock a mutex whether or not a thread panicked while holding it.
+///
+/// A poisoned lock still holds the last value written, and every value these
+/// locks guard is a cache or a set of flags that the next poll rewrites.
+/// Carrying on with it beats `unwrap()`, which in a release build (where a
+/// panic aborts) would take the whole tray process down.
+pub(crate) trait LockExt<T> {
+    fn locked(&self) -> MutexGuard<'_, T>;
+}
+
+impl<T> LockExt<T> for Mutex<T> {
+    fn locked(&self) -> MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -415,4 +431,22 @@ pub fn run() {
             }
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_poisoned_lock_still_hands_over_its_value() {
+        let lock = Arc::new(Mutex::new(7));
+        let held = Arc::clone(&lock);
+        let _ = std::thread::spawn(move || {
+            let _guard = held.lock();
+            panic!("poisoning the lock on purpose");
+        })
+        .join();
+        assert!(lock.is_poisoned());
+        assert_eq!(*lock.locked(), 7);
+    }
 }

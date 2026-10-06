@@ -16,15 +16,16 @@ use crate::store::{flush_state, graceful_shutdown};
 use crate::tray::{
     apply_tray, close_window_to_tray, hide_tray_card, listener_alive, show_main_window,
 };
-use crate::{devices, image_db, now_ms, updater, Shared, EVENT_DEVICES, EVENT_OPEN_SETTINGS};
+use crate::{
+    devices, image_db, now_ms, updater, LockExt, Shared, EVENT_DEVICES, EVENT_OPEN_SETTINGS,
+};
 
 /// Deep scan for hardware whose battery byte the user can confirm by sight.
 #[tauri::command(async)]
 pub(crate) fn scan_devices(state: State<'_, Arc<Shared>>) -> Vec<DeviceCandidate> {
     let answered = state
         .last_snapshot
-        .lock()
-        .unwrap()
+        .locked()
         .as_ref()
         .map(|snapshot| {
             snapshot
@@ -65,12 +66,12 @@ pub(crate) fn remove_learned_device(
 
 #[tauri::command]
 pub(crate) fn last_reading(state: State<'_, Arc<Shared>>) -> Option<BatteryReading> {
-    state.last.lock().unwrap().clone()
+    state.last.locked().clone()
 }
 
 #[tauri::command]
 pub(crate) fn last_devices(state: State<'_, Arc<Shared>>) -> Option<DeviceSnapshot> {
-    state.last_snapshot.lock().unwrap().clone()
+    state.last_snapshot.locked().clone()
 }
 
 /// Change a mouse's DPI, stage or report rate. The reply is what the mouse
@@ -89,7 +90,7 @@ pub(crate) fn set_mouse_setting(
         config.dpi, config.stage, config.polling_hz
     ));
     let patched = {
-        let mut guard = state.last_snapshot.lock().unwrap();
+        let mut guard = state.last_snapshot.locked();
         guard.as_mut().map(|snapshot| {
             for device in snapshot.devices.iter_mut() {
                 if device.mouse_config.as_ref().is_some_and(|c| c.target == config.target) {
@@ -167,7 +168,7 @@ pub(crate) fn set_notification_sound_file(kind: SoundKind, data: Option<Vec<u8>>
 /// arrives — which is otherwise a matter of waiting for a battery to run down.
 #[tauri::command]
 pub(crate) fn test_notification_sound(app: AppHandle, state: State<'_, Arc<Shared>>, kind: SoundKind) {
-    let tr = state.locale.lock().unwrap().starts_with("tr");
+    let tr = state.locale.locked().starts_with("tr");
     let (title, body) = match (tr, kind) {
         (true, SoundKind::Full) => ("Battery Hub", "Şarj tamamlandı — ses denemesi"),
         (true, SoundKind::Low) => ("Battery Hub", "Düşük pil — ses denemesi"),
@@ -243,9 +244,9 @@ pub(crate) fn apply_localization(
     empty: String,
 ) {
     let _ = (show, settings, quit, empty);
-    *state.locale.lock().unwrap() = locale;
-    *state.last_tooltip.lock().unwrap() = String::new();
-    *state.last_tray_fingerprint.lock().unwrap() = String::new();
+    *state.locale.locked() = locale;
+    *state.last_tooltip.locked() = String::new();
+    *state.last_tray_fingerprint.locked() = String::new();
     apply_tray(&app, &state);
 }
 
