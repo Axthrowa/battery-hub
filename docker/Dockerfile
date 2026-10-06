@@ -19,6 +19,8 @@ RUN npm ci --no-audit --no-fund
 COPY tsconfig.json tsconfig.node.json vite.config.ts index.html ./
 COPY src ./src
 COPY public ./public
+# The dashboard imports the app icon straight from the Tauri icon set.
+COPY src-tauri/icons ./src-tauri/icons
 RUN npm run build
 
 FROM rust:1-bookworm AS backend
