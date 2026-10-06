@@ -28,3 +28,4 @@ dist-ssr
 *.sln
 *.sw?
 src-tauri/report-webhook.url
+src-tauri/report-relay.url

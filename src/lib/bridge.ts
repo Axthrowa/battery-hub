@@ -228,6 +228,33 @@ export const testNotificationSound = (kind: SoundKind) =>
   safeInvoke<void>("test_notification_sound", { kind });
 export const closeToTray = () => safeInvoke<void>("close_to_tray");
 
+export interface UpdateInfo {
+  version: string;
+  currentVersion: string;
+  notes: string | null;
+  /** Publication time, Unix milliseconds. */
+  dateMs: number | null;
+}
+
+export interface UpdateStatus {
+  autoCheck: boolean;
+  currentVersion: string;
+  available: UpdateInfo | null;
+  lastCheckMs: number | null;
+  /** Installed by the setup program, so it can replace itself in place. */
+  installable: boolean;
+}
+
+/** The tray process checks once a day; the panel only reads what it found. */
+export const getUpdateStatus = () => safeInvoke<UpdateStatus>("update_status");
+export const setAutoUpdateCheck = (enabled: boolean) =>
+  safeInvoke<void>("set_auto_update_check", { enabled });
+/** Rejects with the reason, so the panel can show it. */
+export const checkForUpdate = () => invoke<UpdateStatus>("check_for_update");
+/** Ends this process on success: the setup program takes over and restarts it. */
+export const installUpdate = () => invoke<void>("install_update");
+export const openReleasesPage = () => safeInvoke<void>("open_releases_page");
+
 /** A byte the scan believes could be a state of charge. */
 export interface CandidateValue {
   usagePage: number;

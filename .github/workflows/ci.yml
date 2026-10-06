@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Tests (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --no-audit --no-fund
+
+      # `npm run build` is `tsc && vite build`: the type check, and the dist/
+      # folder that the Rust build embeds and refuses to compile without.
+      - name: Type check and build frontend
+        run: npm run build
+
+      - name: Frontend tests
+        run: npm run test --if-present
+
+      - name: Report relay tests
+        run: node --test scripts/report-relay/worker.test.mjs
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: cargo test
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+  clippy:
+    name: Clippy (Windows target, Docker)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      # The same `--target test` stage the README describes: clippy with
+      # -D warnings against x86_64-pc-windows-gnu, so the cfg(windows) device
+      # layer is what gets linted.
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: test
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
