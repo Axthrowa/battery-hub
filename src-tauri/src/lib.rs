@@ -1,5 +1,6 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 mod api;
+mod audio;
 mod charge;
 mod cli;
 mod commands;
@@ -105,6 +106,8 @@ struct Shared {
     shortcut: Mutex<Option<tauri_plugin_global_shortcut::Shortcut>>,
     /// The local API server, when switched on; see `api`.
     api: api::ApiState,
+    /// Moving the default audio output to a headset; see `audio`.
+    audio: Mutex<audio::AudioSwitch>,
 }
 
 impl Shared {
@@ -141,6 +144,7 @@ impl Shared {
             eighty_notified: Mutex::new(HashSet::new()),
             shortcut: Mutex::new(None),
             api: api::ApiState::default(),
+            audio: Mutex::new(audio::AudioSwitch::default()),
         }
     }
 
@@ -290,6 +294,10 @@ pub fn run() {
             push::push_secret_status,
             push::set_push_secret,
             push::test_push,
+            commands::audio_outputs,
+            commands::set_audio_settings,
+            report::learned_share_preview,
+            report::share_learned_device,
             commands::device_rated_hours
         ])
         .on_window_event(|window, event| {

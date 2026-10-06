@@ -109,9 +109,11 @@ interface DeviceCardProps {
   fullAtLabel: string;
   statsLabel: string;
   onOpenStats: () => void;
-  /** Opens the DPI / report rate dialog; absent when the mouse offers none. */
-  onOpenMouse?: () => void;
-  mouseSettingsLabel?: string;
+  /** Opens the device settings; absent when the device offers none. */
+  onOpenSettings?: () => void;
+  settingsLabel?: string;
+  /** "Firmware", for the version shown on the card. */
+  firmwareLabel?: string;
   /** Shown instead of a level for a wired device that has no battery. */
   noBatteryLabel?: string;
   /** The last seven days of readings, for the sparkline. */
@@ -156,8 +158,9 @@ export function DeviceCard({
   fullAtLabel,
   statsLabel,
   onOpenStats,
-  onOpenMouse,
-  mouseSettingsLabel,
+  onOpenSettings,
+  settingsLabel,
+  firmwareLabel,
   noBatteryLabel,
   history,
   trendLabel,
@@ -291,6 +294,11 @@ export function DeviceCard({
               className="device-status-dot"
             />
             {online ? (device.transport ? <TransportIcon transport={device.transport} /> : detectedLabel) : device.present ? detectedLabel : offlineLabel}
+            {online && device.firmware ? (
+              <span className="device-firmware" title={`${firmwareLabel ?? "Firmware"} ${device.firmware}`}>
+                FW {device.firmware}
+              </span>
+            ) : null}
           </span>
         </div>
         <DeviceArtwork
@@ -300,8 +308,8 @@ export function DeviceCard({
           photo={image}
           accent={accent}
           title={displayName}
-          onClick={online ? onOpenMouse : undefined}
-          clickLabel={mouseSettingsLabel}
+          onClick={online ? onOpenSettings : undefined}
+          clickLabel={settingsLabel}
         />
       </div>
 
@@ -366,12 +374,12 @@ export function DeviceCard({
 
       <div className="device-meta">
         {online && sensorLabel ? (
-          onOpenMouse ? (
+          onOpenSettings ? (
             <button
               type="button"
               className="device-sensor is-button"
-              title={sensorTitle ? `${mouseSettingsLabel} · ${sensorTitle}` : mouseSettingsLabel}
-              onClick={onOpenMouse}
+              title={sensorTitle ? `${settingsLabel} · ${sensorTitle}` : settingsLabel}
+              onClick={onOpenSettings}
             >
               {sensorLabel}
             </button>

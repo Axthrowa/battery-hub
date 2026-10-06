@@ -226,6 +226,44 @@ until the device's own measured use supports it.
   See [docs/game-bar-widget.md](docs/game-bar-widget.md) for what it would
   take.
 
+## Device settings
+
+Clicking a device's picture, or its DPI badge, opens **Device settings**. It
+shows only the sections that device has actually answered for:
+
+- **Mouse.** DPI stages, report rate and Logitech HITS analog buttons, read
+  back from the mouse. These are Logitech HID++ and Ajazz settings proven on
+  hardware, plus Razer's, built from its published protocol, behind
+  **Experimental device support**.
+- **Firmware.** The version the vendor protocol reports: Logitech HID++
+  `0x0003`, for example `MPM 42.00.B0011`. It also appears on the card and in
+  the local API. A device whose protocol does not report a version shows
+  none.
+- **Audio output** (headsets). When the headset comes on, Windows' default
+  output switches to it. Once it has been gone for two polls, the output
+  goes back to the previous one, unless you changed the output yourself in
+  the meantime. The output is matched by the model's name, so Windows'
+  "BlackShark V2 HS 2.4" matches a BlackShark V2 HyperSpeed. If the names do
+  not line up, pick the output from the list. This is off by default. Windows
+  has no documented way to set the default output, so Battery Hub uses the
+  same undocumented interface (`IPolicyConfig`) as SoundSwitch and
+  EarTrumpet. If a Windows update breaks it, only this feature stops.
+
+**Headset and keyboard settings** (sidetone, EQ, auto-off, sleep timer, RGB)
+are not offered. The headsets and keyboards Battery Hub reads speak protocols
+it only knows battery queries for: Razer, Aula, Ajazz and the SteelSeries,
+Corsair, HyperX and Logitech headset families. Setting anything else would
+mean sending commands no one has verified on that hardware. The settings
+window is built so such a section can be added once a protocol is
+documented and tested.
+
+**Community catalogue.** A device taught through **Add device** can be shared
+from its row (**Share**), in builds that know the report relay. The exact
+JSON that will be sent is shown first: the confirmed location
+(`VID:PID:usage page:report ID:byte offset`, interface, usage, maximum) and
+the name you gave the device. No serial number, device path or reading is
+included, and nothing is sent until you press **Send**.
+
 ## Local API and command line
 
 **Settings → General → Local API** starts a small server inside the tray

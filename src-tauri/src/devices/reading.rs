@@ -111,6 +111,8 @@ pub struct DeviceReading {
     /// enough cycles have been measured.
     pub hours_per_full: Option<f32>,
     pub health_percent: Option<u8>,
+    /// Firmware version, where the vendor protocol reports one.
+    pub firmware: Option<String>,
     /// Sensor settings read back from a mouse that exposes them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mouse_config: Option<MouseConfig>,
@@ -158,6 +160,7 @@ impl DeviceReading {
             low_threshold: None,
             hours_per_full: None,
             health_percent: None,
+            firmware: None,
             mouse_config: None,
             transport: transport.into(),
             product,
@@ -316,6 +319,7 @@ impl DeviceReading {
             low_threshold: None,
             hours_per_full: None,
             health_percent: None,
+            firmware: None,
             mouse_config: None,
             transport: transport.into(),
             product,

@@ -43,9 +43,33 @@ function hex4(value) {
     : "????";
 }
 
-/** Why a body is not a device report, or `null` when it is one. */
+const HEX4 = /^[0-9a-f]{4}$/;
+
+/** Why a learned device is not one, or `null`. Every field has a fixed shape. */
+export function invalidLearned(device) {
+  if (!device || typeof device !== "object" || Array.isArray(device)) return "no device";
+  const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+  if (typeof device.name !== "string" || !device.name.trim() || device.name.length > 64) return "bad name";
+  if (!HEX4.test(device.vendorId) || !HEX4.test(device.productId) || !HEX4.test(device.usagePage)) return "bad ids";
+  if (device.usage != null && !HEX4.test(device.usage)) return "bad usage";
+  if (device.interface != null && !int(device.interface, -1, 32)) return "bad interface";
+  if (!int(device.reportId, 0, 255) || !int(device.byteOffset, 0, 64) || !int(device.maxValue, 0, 255)) {
+    return "bad location";
+  }
+  const allowed = new Set(["name", "vendorId", "productId", "usagePage", "usage", "interface", "reportId", "byteOffset", "maxValue"]);
+  if (Object.keys(device).some((key) => !allowed.has(key))) return "unexpected field";
+  return null;
+}
+
+/** Why a body is not a device report or a learned device, or `null`. */
 export function invalidReason(report, headerVersion) {
   if (!report || typeof report !== "object" || Array.isArray(report)) return "not an object";
+  if (report.kind === "battery-hub-learned-device") {
+    if (report.format !== 1) return "unknown format";
+    if (typeof report.appVersion !== "string" || !VERSION.test(report.appVersion)) return "bad version";
+    if (headerVersion !== report.appVersion) return "version header mismatch";
+    return invalidLearned(report.device);
+  }
   if (report.kind !== "battery-hub-device-report") return "wrong kind";
   if (report.format !== 1) return "unknown format";
   if (typeof report.appVersion !== "string" || !VERSION.test(report.appVersion)) {
@@ -59,6 +83,13 @@ export function invalidReason(report, headerVersion) {
 }
 
 export function summary(report) {
+  if (report.kind === "battery-hub-learned-device") {
+    const d = report.device;
+    return (
+      `Battery Hub ${report.appVersion} learned device: ${plain(d.name)} (${d.vendorId}:${d.productId})\n` +
+      `usage page ${d.usagePage}, report ${d.reportId}, byte ${d.byteOffset}, max ${d.maxValue}`
+    );
+  }
   const lines = report.seen.slice(0, SUMMARY_LINES).map((device) => {
     const name = plain(device.model || device.product || "device");
     const brand = plain(device.brandLabel, 24);
@@ -77,10 +108,11 @@ async function forward(env, report, text) {
     "payload_json",
     JSON.stringify({ content: summary(report), allowed_mentions: { parse: [] } }),
   );
+  const kind = report.kind === "battery-hub-learned-device" ? "learned-device" : "device-report";
   form.append(
     "files[0]",
     new Blob([text], { type: "application/json" }),
-    `battery-hub-device-report-${Math.floor(Date.now() / 1000)}.json`,
+    `battery-hub-${kind}-${Math.floor(Date.now() / 1000)}.json`,
   );
   return fetch(env.DISCORD_WEBHOOK, { method: "POST", body: form });
 }

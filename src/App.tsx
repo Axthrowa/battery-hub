@@ -5,7 +5,7 @@ import { AppFooter } from "./components/AppFooter";
 import { AppHeader } from "./components/AppHeader";
 import { ChargeStatsModal } from "./components/ChargeStatsModal";
 import { DeviceGrid } from "./components/DeviceGrid";
-import { MouseSettingsModal } from "./components/MouseSettingsModal";
+import { DeviceSettingsModal } from "./components/DeviceSettingsModal";
 import { OverviewPanel } from "./components/OverviewPanel";
 import { PollingTestModal } from "./components/PollingTestModal";
 import { SettingsModal } from "./components/SettingsModal";
@@ -36,7 +36,7 @@ export default function App() {
   const { setLogo, clearLogo, moveLogo, logoFor } = logos;
   const { setCardImage, moveCardImage } = cardImages;
   const [statsId, setStatsId] = useState<string | null>(null);
-  const [mouseTarget, setMouseTarget] = useState<string | null>(null);
+  const [settingsId, setSettingsId] = useState<string | null>(null);
   const [statsHold, setStatsHold] = useState<DeviceReading | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pollingOpen, setPollingOpen] = useState(false);
@@ -155,7 +155,7 @@ export default function App() {
         onPickLogo={(key) => void pickLogo(key)}
         onPickCardImage={(key, frame) => void pickCardImage(key, frame)}
         onForget={forgetCard}
-        onOpenMouse={setMouseTarget}
+        onOpenSettings={setSettingsId}
         onOpenStats={(key, device) => {
           setStatsId(key);
           setStatsHold(device);
@@ -195,13 +195,13 @@ export default function App() {
         onClearLogo={clearLogo}
         onRenameLogo={renameArtwork}
       />
-      <MouseSettingsModal
+      <DeviceSettingsModal
         device={
-          mouseTarget
-            ? visibleDevices(devices).find((device) => device.ok && device.mouseConfig?.target === mouseTarget) ?? null
+          settingsId
+            ? visibleDevices(devices).find((device) => device.ok && deviceIdentity(device) === settingsId) ?? null
             : null
         }
-        onClose={() => setMouseTarget(null)}
+        onClose={() => setSettingsId(null)}
       />
       <ChargeStatsModal
         device={

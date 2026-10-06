@@ -20,6 +20,11 @@ What the Worker enforces before Discord is asked anything:
 
 The app also waits five minutes between its own sends.
 
+It also accepts a second kind, `battery-hub-learned-device`, for the
+community catalogue. It holds one device: name, hex IDs, interface, usage,
+report ID, byte offset and maximum. Every field has a fixed shape, and any
+other field gets the request refused.
+
 These checks are a filter, not authentication. Nothing a public binary carries
 can prove that a request came from it. They keep the channel from being flooded
 and keep the message from being anything other than a device list.
