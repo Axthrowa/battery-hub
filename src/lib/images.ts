@@ -134,10 +134,15 @@ export function fittedCrop(
   };
 }
 
-/** A PNG keeps its empty pixels, so the card surface can show through them. */
+/**
+ * A PNG keeps its empty pixels, so the card surface can show through them.
+ * So does a stored WebP: those come from the product database, whose
+ * pictures are cut-outs. (A WebP the user imports is cropped to JPEG, as
+ * before.)
+ */
 export function keepsCardBackground(file: { type: string; name: string } | string | null | undefined): boolean {
   if (!file) return false;
-  if (typeof file === "string") return file.startsWith("data:image/png");
+  if (typeof file === "string") return file.startsWith("data:image/png") || file.startsWith("data:image/webp");
   return file.type === "image/png" || file.name.toLowerCase().endsWith(".png");
 }
 

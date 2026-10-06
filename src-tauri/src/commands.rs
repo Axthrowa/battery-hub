@@ -254,15 +254,12 @@ pub(crate) fn apply_localization(
 pub(crate) async fn lookup_device_image(app: AppHandle, brand: String, model: String) -> Result<Option<String>, String> {
     // The product database bundled with the app answers first, offline.
     if let Some(path) = image_db::bundled_path(&brand, &model) {
-        // A missing asset resolves to index.html; only real PNG bytes count.
-        if let Some(asset) = app
+        if let Some(uri) = app
             .asset_resolver()
             .get(path)
-            .filter(|asset| asset.bytes.starts_with(&[0x89, b'P', b'N', b'G']))
+            .and_then(|asset| image_db::bundled_uri(&asset.bytes))
         {
-            use base64::Engine as _;
-            let encoded = base64::engine::general_purpose::STANDARD.encode(&asset.bytes);
-            return Ok(Some(format!("data:image/png;base64,{encoded}")));
+            return Ok(Some(uri));
         }
     }
     tauri::async_runtime::spawn_blocking(move || image_db::product(&brand, &model))
@@ -281,15 +278,11 @@ pub(crate) struct DeviceColour {
 /// the user's own one. Empty when the database knows a single colour.
 #[tauri::command]
 pub(crate) fn device_colours(app: AppHandle, brand: String, model: String) -> Vec<DeviceColour> {
-    use base64::Engine as _;
     image_db::bundled_colours(&brand, &model)
         .into_iter()
         .filter_map(|(name, path)| {
-            let asset = app.asset_resolver().get(path)?;
-            asset.bytes.starts_with(&[0x89, b'P', b'N', b'G']).then(|| DeviceColour {
-                name,
-                image: format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&asset.bytes)),
-            })
+            let image = image_db::bundled_uri(&app.asset_resolver().get(path)?.bytes)?;
+            Some(DeviceColour { name, image })
         })
         .collect()
 }
