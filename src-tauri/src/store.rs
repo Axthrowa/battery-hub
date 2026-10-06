@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_store::StoreExt;
 
 use crate::poll::MIN_POLL_SECONDS;
-use crate::{devices, now_ms, updater, Shared};
+use crate::{devices, now_ms, updater, LockExt, Shared};
 
 const SETTINGS_STORE_FILE: &str = "settings.json";
 const SETTINGS_KEY: &str = "settings";
@@ -84,7 +84,7 @@ pub(crate) fn load_settings_from_store(app: &AppHandle, shared: &Shared) {
         return;
     };
     if let Some(locale) = value.get("locale").and_then(|v| v.as_str()) {
-        *shared.locale.lock().unwrap() = locale.to_string();
+        *shared.locale.locked() = locale.to_string();
     }
     if let Some(seconds) = value.get("pollSeconds").and_then(|v| v.as_u64()) {
         shared
@@ -154,7 +154,7 @@ pub(crate) fn flush_state(app: &AppHandle, reason: &str) -> bool {
     // Device thumbnails are recoverable Windows metadata, not session state.
     // Keeping base64 images here would make every graceful shutdown rewrite a
     // potentially multi-megabyte JSON store.
-    let mut last_snapshot = shared.last_snapshot.lock().unwrap().clone();
+    let mut last_snapshot = shared.last_snapshot.locked().clone();
     if let Some(snapshot) = &mut last_snapshot {
         for device in snapshot
             .devices
@@ -167,7 +167,7 @@ pub(crate) fn flush_state(app: &AppHandle, reason: &str) -> bool {
     let payload = serde_json::json!({
         "reason": reason,
         "exitedAtMs": now_ms(),
-        "lastReading": shared.last.lock().unwrap().clone(),
+        "lastReading": shared.last.locked().clone(),
         "lastSnapshot": last_snapshot,
     });
 

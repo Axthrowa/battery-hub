@@ -12,7 +12,7 @@ use crate::charge::apply_charge_state;
 use crate::notify::{newly_connected, notify_connected, notify_low_battery};
 use crate::store::graceful_shutdown;
 use crate::tray::{apply_tray, listener_alive};
-use crate::{devices, now_ms, Shared, EVENT_BATTERY, EVENT_DEVICES};
+use crate::{devices, now_ms, LockExt, Shared, EVENT_BATTERY, EVENT_DEVICES};
 
 pub(crate) const DEFAULT_POLL_SECONDS: u64 = 60;
 pub(crate) const MIN_POLL_SECONDS: u64 = 5;
@@ -48,7 +48,7 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
     loop {
         let poll_started = Instant::now();
         shared.scanning.store(true, Ordering::Release);
-        let previous = shared.last_snapshot.lock().unwrap().clone();
+        let previous = shared.last_snapshot.locked().clone();
         // Publish each live reader batch immediately, retaining cards that
         // have not answered yet. The complete result below can remove them.
         let mut snapshot = devices::read_all_with_partial(true, |partial| {
@@ -61,8 +61,8 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
             }
             let mut displayed = devices::overlay_previous(partial, previous.as_ref());
             devices::keep_known_names(&mut displayed);
-            *shared.last_snapshot.lock().unwrap() = Some(displayed.clone());
-            *shared.last.lock().unwrap() = Some(displayed.primary.clone());
+            *shared.last_snapshot.locked() = Some(displayed.clone());
+            *shared.last.locked() = Some(displayed.primary.clone());
             apply_tray(&app, &shared);
             if listener_alive(&app) {
                 let _ = app.emit(EVENT_BATTERY, &displayed.primary);
@@ -98,8 +98,8 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
             };
             devices::diagnostics::emit_line(&line);
         }
-        *shared.last.lock().unwrap() = Some(snapshot.primary.clone());
-        *shared.last_snapshot.lock().unwrap() = Some(snapshot.clone());
+        *shared.last.locked() = Some(snapshot.primary.clone());
+        *shared.last_snapshot.locked() = Some(snapshot.clone());
         apply_tray(&app, &shared);
         notify_low_battery(&app, &shared, &snapshot);
 
@@ -108,7 +108,7 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
             let _ = app.emit(EVENT_DEVICES, &snapshot);
         }
 
-        let fresh = newly_connected(&mut shared.last_seen_ms.lock().unwrap(), &snapshot.online, now_ms());
+        let fresh = newly_connected(&mut shared.last_seen_ms.locked(), &snapshot.online, now_ms());
         if !fresh.is_empty() {
             notify_connected(&app, &shared, &fresh);
         }
@@ -147,7 +147,7 @@ fn wait_for_next_poll(shared: &Shared, poll_started: Instant) {
     // need to wait a whole extra interval just because another reader was slow.
     // Give the hardware at least one second of rest after a long scan.
     let rest_started = Instant::now();
-    let mut requested = shared.refresh_requested.lock().unwrap();
+    let mut requested = shared.refresh_requested.locked();
     while !*requested {
         let until_cadence = shared
             .poll_interval()

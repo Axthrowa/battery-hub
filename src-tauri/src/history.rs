@@ -10,7 +10,7 @@ use tauri_plugin_store::StoreExt;
 use crate::charge::FULL_ENOUGH;
 use crate::devices::{DeviceReading, DeviceSnapshot};
 use crate::notify::can_alert_for;
-use crate::Shared;
+use crate::{LockExt, Shared};
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -190,14 +190,14 @@ pub(crate) fn load_charge_history(app: &AppHandle, shared: &Shared) {
     };
     match serde_json::from_value::<HashMap<String, ChargeHistoryEntry>>(value) {
         Ok(history) => {
-            let mut seen = shared.last_valid_percent.lock().unwrap();
+            let mut seen = shared.last_valid_percent.locked();
             for (key, entry) in &history {
                 if let Some(level) = entry.last_percent {
                     seen.insert(key.clone(), level);
                 }
             }
             drop(seen);
-            *shared.charge_history.lock().unwrap() = history;
+            *shared.charge_history.locked() = history;
         }
         Err(err) => eprintln!("charge history could not be read: {err}"),
     }
@@ -321,7 +321,7 @@ pub(crate) fn apply_charge_history(
     unplugged: &[String],
     now: u64,
 ) {
-    let mut history = shared.charge_history.lock().unwrap();
+    let mut history = shared.charge_history.locked();
     let mut changed = false;
     let keys: Vec<(String, String)> = snapshot
         .devices

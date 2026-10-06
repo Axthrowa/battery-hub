@@ -12,7 +12,7 @@ use crate::history::{
     adopt_endpoint_history, apply_charge_history, charge_history_key, device_state_key,
 };
 use crate::notify::{can_alert_for, notify_full_charge};
-use crate::{now_ms, Shared};
+use crate::{now_ms, LockExt, Shared};
 
 /// Close enough to full that a device dropping its charging flag means it has
 /// finished rather than been unplugged early.
@@ -215,8 +215,8 @@ pub(crate) fn full_pending_is_recent(since: u64, now: u64) -> bool {
 /// describing this moment and is not shown as charging.
 pub(crate) fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mut DeviceSnapshot) {
     let now = now_ms();
-    let mut watch = shared.charge_watch.lock().unwrap();
-    let mut previous = shared.last_valid_percent.lock().unwrap();
+    let mut watch = shared.charge_watch.locked();
+    let mut previous = shared.last_valid_percent.locked();
     let mut finished: Vec<String> = Vec::new();
     let mut unplugged: Vec<String> = Vec::new();
     let keys: Vec<(String, String)> = snapshot
@@ -232,7 +232,7 @@ pub(crate) fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mu
 
     for (device, (key, endpoint)) in snapshot.devices.iter_mut().zip(keys) {
         {
-            let mut history = shared.charge_history.lock().unwrap();
+            let mut history = shared.charge_history.locked();
             adopt_endpoint_history(&mut history, &key, &endpoint);
             if let Some(level) = history.get(&key).and_then(|entry| entry.last_percent) {
                 previous.entry(key.clone()).or_insert(level);

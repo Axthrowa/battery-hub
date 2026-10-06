@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder, Window};
 
 use crate::devices::{DeviceReading, DeviceSnapshot};
-use crate::{tray_battery, Shared};
+use crate::{tray_battery, LockExt, Shared};
 
 /// Window creation itself emits resize events; only resizes while ready count as minimize.
 pub(crate) static WINDOW_READY: AtomicBool = AtomicBool::new(false);
@@ -203,14 +203,14 @@ pub(crate) fn show_tray_card(app: &AppHandle, position: PhysicalPosition<f64>) {
 }
 
 pub(crate) fn apply_tray(app: &AppHandle, shared: &Shared) {
-    let snapshot = shared.last_snapshot.lock().unwrap().clone();
-    let locale = shared.locale.lock().unwrap().clone();
+    let snapshot = shared.last_snapshot.locked().clone();
+    let locale = shared.locale.locked().clone();
     let tip = tooltip_for(snapshot.as_ref(), &locale);
     let fingerprint = snapshot.as_ref().map(tray_fingerprint).unwrap_or_default();
 
     {
-        let mut cached_tip = shared.last_tooltip.lock().unwrap();
-        let mut cached_fp = shared.last_tray_fingerprint.lock().unwrap();
+        let mut cached_tip = shared.last_tooltip.locked();
+        let mut cached_fp = shared.last_tray_fingerprint.locked();
         if *cached_tip == tip && *cached_fp == fingerprint {
             return;
         }
