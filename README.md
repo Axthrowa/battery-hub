@@ -77,10 +77,12 @@ product photos. The existing brand logos remain separate assets. Other devices
 still appear with their Windows name and thumbnail or a type silhouette.
 
 A card with no artwork first looks in the product database bundled with the
-app: `public/product-images.json` and `public/products/<brand>/*.png`, about
+app: `public/product-images.json` and `public/products/<brand>/*.webp`, about
 890 wireless mice, keyboards, headsets, earbuds, speakers and controllers
 from 18 brands (Aula included), each picture taken from the brand's own site
-and cut out to a transparent PNG of the product alone (at most 256 px).
+and cut out to a transparent picture of the product alone (at most 256 px),
+stored as lossless WebP: a quarter smaller than the PNGs it replaced, with
+every pixel the same.
 
 Of a product's pictures, a studio shot of the product by itself wins; a dock,
 box or wrist rest standing apart from it (or joined only by a glow or cable)

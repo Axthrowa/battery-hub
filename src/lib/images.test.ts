@@ -58,12 +58,14 @@ describe("crop geometry", () => {
 });
 
 describe("keepsCardBackground", () => {
-  it("is true for PNGs only", () => {
+  it("is true for PNG files and stored PNG or WebP cut-outs", () => {
     expect(keepsCardBackground({ type: "image/png", name: "a" })).toBe(true);
     expect(keepsCardBackground({ type: "", name: "Mouse.PNG" })).toBe(true);
     expect(keepsCardBackground({ type: "image/jpeg", name: "a.jpg" })).toBe(false);
     expect(keepsCardBackground("data:image/png;base64,AAAA")).toBe(true);
-    expect(keepsCardBackground("data:image/webp;base64,AAAA")).toBe(false);
+    expect(keepsCardBackground("data:image/webp;base64,AAAA")).toBe(true);
+    expect(keepsCardBackground("data:image/jpeg;base64,AAAA")).toBe(false);
+    expect(keepsCardBackground({ type: "image/webp", name: "a.webp" })).toBe(false);
     expect(keepsCardBackground(null)).toBe(false);
   });
 });
