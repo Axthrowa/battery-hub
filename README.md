@@ -213,6 +213,23 @@ npm install
 npm run tauri:dev
 ```
 
+Tests:
+
+```bash
+cargo test --manifest-path src-tauri/Cargo.toml          # Rust
+npm test                                                 # frontend (Vitest)
+python -m unittest discover -s scripts -p "test_*.py"   # charge rule, Python side
+node --test scripts/report-relay/worker.test.mjs         # report relay
+```
+
+The Rust side is split by job: `poll.rs` runs the reader loop, `charge.rs`
+judges charging claims, `history.rs` keeps full-charge and runtime records,
+`notify.rs` raises toasts, `tray.rs` owns the tray icon and windows,
+`store.rs` the settings stores, `report.rs` device reports and `commands.rs`
+the remaining WebView commands. Under `devices/`, `poll.rs` runs every reader,
+`merge.rs` folds their answers into one card per device and `reading.rs` holds
+the types they share.
+
 ## Build (Windows)
 
 ```bash
