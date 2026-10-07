@@ -74,6 +74,82 @@ pub(crate) fn device_report_can_send() -> bool {
     report_relay().is_some()
 }
 
+/// POST one JSON body to the relay, as this version of the app.
+fn post_to_relay(relay: &str, body: Vec<u8>) -> Result<(), String> {
+    let version = env!("CARGO_PKG_VERSION");
+    let response = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .user_agent(format!("BatteryHub/{version}"))
+        .build()
+        .map_err(|e| e.to_string())?
+        .post(relay)
+        .header("content-type", "application/json")
+        .header("x-battery-hub-version", version)
+        .body(body)
+        .send()
+        .map_err(|e| e.to_string())?;
+    if response.status().is_success() {
+        Ok(())
+    } else {
+        Err(relay_error(response.status().as_u16()))
+    }
+}
+
+/// What a shared learned device sends: the location the user confirmed and
+/// the name they gave it, nothing else — no serial number, path or reading.
+pub(crate) fn learned_share(device: &devices::learned::LearnedDevice, app_version: &str) -> serde_json::Value {
+    serde_json::json!({
+        "kind": "battery-hub-learned-device",
+        "format": 1,
+        "appVersion": app_version,
+        "device": {
+            "name": device.name,
+            "vendorId": format!("{:04x}", device.vendor_id),
+            "productId": format!("{:04x}", device.product_id),
+            "usagePage": format!("{:04x}", device.usage_page),
+            "usage": device.usage.map(|u| format!("{u:04x}")),
+            "interface": device.interface,
+            "reportId": device.report_id,
+            "byteOffset": device.byte_offset,
+            "maxValue": device.max_value,
+        },
+    })
+}
+
+fn learned_by_id(id: &str) -> Result<devices::learned::LearnedDevice, String> {
+    devices::learned::all()
+        .into_iter()
+        .find(|device| device.id == id)
+        .ok_or_else(|| "That device is no longer in the list.".to_string())
+}
+
+/// Exactly what "Share" will send, for the consent step to show.
+#[tauri::command]
+pub(crate) fn learned_share_preview(id: String) -> Result<String, String> {
+    serde_json::to_string_pretty(&learned_share(&learned_by_id(&id)?, env!("CARGO_PKG_VERSION"))).map_err(|e| e.to_string())
+}
+
+static LAST_SHARE_MS: AtomicU64 = AtomicU64::new(0);
+const SHARE_COOLDOWN_MS: u64 = 60 * 1000;
+
+/// Send one learned device to the community catalogue, after the user saw
+/// the preview and said yes. The same function builds both.
+#[tauri::command]
+pub(crate) async fn share_learned_device(id: String) -> Result<(), String> {
+    let relay = report_relay().ok_or("This build cannot send to the catalogue.")?;
+    let now = now_ms();
+    let last = LAST_SHARE_MS.load(Ordering::Relaxed);
+    if last != 0 && now.saturating_sub(last) < SHARE_COOLDOWN_MS {
+        return Err("One was just shared; try again in a minute.".into());
+    }
+    let body = serde_json::to_vec(&learned_share(&learned_by_id(&id)?, env!("CARGO_PKG_VERSION"))).map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || post_to_relay(relay, body))
+        .await
+        .map_err(|e| e.to_string())??;
+    LAST_SHARE_MS.store(now, Ordering::Relaxed);
+    Ok(())
+}
+
 /// What the relay's answer means to the person who pressed the button.
 fn relay_error(status: u16) -> String {
     match status {
@@ -120,27 +196,9 @@ pub(crate) async fn send_device_report(app: AppHandle, state: State<'_, Arc<Shar
             error: Some(relay_error(413)),
         });
     }
-    let sent = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
-        let version = env!("CARGO_PKG_VERSION");
-        let response = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(20))
-            .user_agent(format!("BatteryHub/{version}"))
-            .build()
-            .map_err(|e| e.to_string())?
-            .post(relay)
-            .header("content-type", "application/json")
-            .header("x-battery-hub-version", version)
-            .body(body)
-            .send()
-            .map_err(|e| e.to_string())?;
-        if response.status().is_success() {
-            Ok(())
-        } else {
-            Err(relay_error(response.status().as_u16()))
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())?;
+    let sent = tauri::async_runtime::spawn_blocking(move || post_to_relay(relay, body))
+        .await
+        .map_err(|e| e.to_string())?;
     match sent {
         Ok(()) => {
             LAST_REPORT_SENT_MS.store(now, Ordering::Relaxed);
@@ -166,6 +224,31 @@ mod tests {
         assert_eq!(usable_relay(None), None);
         // Whatever this build was given, it is not a webhook.
         assert!(REPORT_RELAY.is_none_or(|url| !url.to_ascii_lowercase().contains("/api/webhooks/")));
+    }
+
+    #[test]
+    fn a_shared_device_carries_its_location_and_name_only() {
+        let device: devices::learned::LearnedDevice = serde_json::from_value(serde_json::json!({
+            "id": "3554:fa09:ff02:13:3",
+            "name": "Aula F99",
+            "vendorId": 0x3554,
+            "productId": 0xfa09,
+            "usagePage": 0xff02,
+            "reportId": 0x13,
+            "byteOffset": 3,
+            "maxValue": 100,
+            "interface": 2,
+            "lastPayload": [1, 2, 3],
+        }))
+        .unwrap();
+        let shared = learned_share(&device, "0.3.38");
+        assert_eq!(shared["kind"], "battery-hub-learned-device");
+        assert_eq!(shared["device"]["vendorId"], "3554");
+        assert_eq!(shared["device"]["usagePage"], "ff02");
+        assert_eq!(shared["device"]["reportId"], 19);
+        assert_eq!(shared["device"]["byteOffset"], 3);
+        let text = shared.to_string();
+        assert!(!text.contains("lastPayload") && !text.contains("\"id\""), "nothing but the location: {text}");
     }
 
     #[test]

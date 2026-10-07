@@ -104,6 +104,7 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
         notify_low_battery(&app, &shared, &snapshot);
         crate::samples::apply(&app, &shared, &snapshot, now_ms());
         shared.api.publish(&snapshot);
+        crate::audio::apply(&shared, &snapshot);
 
         if listener_alive(&app) {
             let _ = app.emit(EVENT_BATTERY, &snapshot.primary);

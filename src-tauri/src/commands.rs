@@ -279,6 +279,33 @@ pub(crate) fn set_api_config(state: State<'_, Arc<Shared>>, config: crate::api::
     state.api.apply(config, snapshot.as_ref())
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AudioChoice {
+    outputs: Vec<crate::audio::Output>,
+    /// The output the headset's name matches, for "Automatic".
+    matched: Option<String>,
+}
+
+/// The audio outputs Windows has now, which is the default, and which one
+/// the headset named here would be switched to automatically.
+#[tauri::command]
+pub(crate) async fn audio_outputs(name: String, brand: String) -> Result<AudioChoice, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let outputs = crate::audio::outputs()?;
+        let matched = crate::audio::match_output(&name, &brand, &outputs).map(|o| o.id.clone());
+        Ok(AudioChoice { outputs, matched })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Settings → device → Audio output: the switch, and outputs picked by hand.
+#[tauri::command]
+pub(crate) fn set_audio_settings(state: State<'_, Arc<Shared>>, settings: crate::audio::AudioSettings) {
+    state.audio.locked().settings = settings;
+}
+
 /// The Windows sounds an alert can use on this machine.
 #[tauri::command]
 pub(crate) fn system_sounds() -> Vec<String> {

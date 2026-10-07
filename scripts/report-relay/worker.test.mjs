@@ -123,6 +123,49 @@ test("requests that are not device reports are refused", async () => {
   assert.equal(sent.length, 0);
 });
 
+function learned(overrides = {}) {
+  return {
+    kind: "battery-hub-learned-device",
+    format: 1,
+    appVersion: "0.3.32",
+    device: {
+      name: "Aula F99",
+      vendorId: "3554",
+      productId: "fa09",
+      usagePage: "ff02",
+      usage: null,
+      interface: 2,
+      reportId: 19,
+      byteOffset: 3,
+      maxValue: 100,
+      ...overrides,
+    },
+  };
+}
+
+test("a learned device is forwarded with its location in the message", async () => {
+  const env = { DISCORD_WEBHOOK: WEBHOOK };
+  const answer = await worker.fetch(request(learned()), env);
+  assert.equal(answer.status, 200);
+  const payload = JSON.parse(sent[0].init.body.get("payload_json"));
+  assert.match(payload.content, /learned device: Aula F99 \(3554:fa09\)/);
+  assert.match(payload.content, /report 19, byte 3/);
+});
+
+test("a learned device of the wrong shape is refused", async () => {
+  const env = { DISCORD_WEBHOOK: WEBHOOK };
+  for (const bad of [
+    learned({ vendorId: "zz" }),
+    learned({ byteOffset: 900 }),
+    learned({ name: "" }),
+    learned({ serial: "ABC123" }),
+    { ...learned(), device: null },
+  ]) {
+    assert.equal((await worker.fetch(request(bad), env)).status, 400);
+  }
+  assert.equal(sent.length, 0);
+});
+
 test("an unconfigured relay says so", async () => {
   assert.equal((await worker.fetch(request(report()), {})).status, 503);
 });
