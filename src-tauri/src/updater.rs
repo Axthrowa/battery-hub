@@ -18,7 +18,7 @@ use tauri_plugin_updater::UpdaterExt;
 use crate::LockExt;
 
 /// Where a build that cannot update itself sends the user instead.
-pub const RELEASES_URL: &str = "https://github.com/Axthrowa/battery-hub/releases/latest";
+pub const RELEASES_URL: &str = "https://github.com/Axthrowa/battery-hub-releases/releases/latest";
 /// Long enough after login for the first poll and the network to settle.
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(2 * 60);
 /// How often the background check runs when it is switched on.
