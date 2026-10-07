@@ -1,6 +1,7 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useDialog } from "../hooks/useDialog";
 import { useSettings } from "../context/SettingsContext";
 import { audioOutputs, setMouseSetting } from "../lib/bridge";
 import type { AnalogButton, AnalogChange, AudioOutput, DeviceReading, MouseChange, MouseConfig } from "../lib/bridge";
@@ -282,9 +283,10 @@ function AudioSection({ device }: { device: DeviceReading }) {
  */
 export function DeviceSettingsModal({ device, onClose }: DeviceSettingsModalProps) {
   const { t } = useTranslation();
-  if (!device) return null;
-  const found = deviceCapabilities(device);
-  if (!found.mouse && !found.firmware && !found.audio) return null;
+  const found = device ? deviceCapabilities(device) : null;
+  const shown = !!found && (found.mouse || found.firmware || found.audio);
+  const panel = useDialog<HTMLDivElement>(shown, onClose);
+  if (!device || !shown) return null;
   const name = device.model.trim() || device.product.trim() || device.brandLabel;
 
   return (
@@ -294,11 +296,14 @@ export function DeviceSettingsModal({ device, onClose }: DeviceSettingsModalProp
     >
       <div
         className="theme-dialog max-h-[92vh] w-full max-w-sm overflow-y-auto rounded-2xl border border-white/10 bg-ink-900/95 p-5 shadow-2xl shadow-black/60"
+        ref={panel}
         role="dialog"
+        aria-modal="true"
         aria-labelledby="device-settings-title"
+        tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
       >
-        <header className="mb-4 flex items-start justify-between gap-3">
+        <div className="mb-4 flex items-start justify-between gap-3">
           <div>
             <p className="text-[10px] font-semibold tracking-wide text-neutral-500 uppercase">
               {t("deviceSettings")}
@@ -315,7 +320,7 @@ export function DeviceSettingsModal({ device, onClose }: DeviceSettingsModalProp
           >
             ✕
           </button>
-        </header>
+        </div>
 
         {found.mouse && device.mouseConfig ? <MouseSection key={device.mouseConfig.target} config={device.mouseConfig} /> : null}
         {found.firmware ? (

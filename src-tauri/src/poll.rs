@@ -101,7 +101,10 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
         *shared.last.locked() = Some(snapshot.primary.clone());
         *shared.last_snapshot.locked() = Some(snapshot.clone());
         apply_tray(&app, &shared);
-        notify_low_battery(&app, &shared, &snapshot);
+        // Hidden devices are still read, recorded and served by the API; they
+        // only stop speaking up.
+        let shown = crate::notify::shown(&shared, &snapshot);
+        notify_low_battery(&app, &shared, &shown);
         crate::samples::apply(&app, &shared, &snapshot, now_ms());
         shared.api.publish(&snapshot);
         crate::audio::apply(&shared, &snapshot);
@@ -111,7 +114,7 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
             let _ = app.emit(EVENT_DEVICES, &snapshot);
         }
 
-        let fresh = newly_connected(&mut shared.last_seen_ms.locked(), &snapshot.online, now_ms());
+        let fresh = newly_connected(&mut shared.last_seen_ms.locked(), &shown.online, now_ms());
         if !fresh.is_empty() {
             notify_connected(&app, &shared, &fresh);
         }

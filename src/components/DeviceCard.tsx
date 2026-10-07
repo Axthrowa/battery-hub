@@ -1,5 +1,5 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { isEstimated, isLow, levelNumber, type DeviceReading } from "../lib/bridge";
 import type { HistorySample } from "../lib/history";
@@ -11,6 +11,7 @@ import { BrandLogo, brandAccent } from "./BrandLogo";
 import { levelColor } from "./BatteryRing";
 import { DeviceArtwork } from "./DeviceArtwork";
 import { BatteryGlyph } from "./BatteryGlyph";
+import { intlLocale } from "../i18n/locales";
 
 /** Nothing left to take — the cable can come out. */
 function FullMark({ color, title }: { color: string; title?: string }) {
@@ -80,6 +81,14 @@ interface DeviceCardProps {
   /** Offered on a card kept from an earlier connection. */
   onForget?: () => void;
   forgetLabel?: string;
+  /** Pinned cards come first; the button says which way it will go. */
+  pinned?: boolean;
+  onTogglePin?: () => void;
+  pinLabel?: string;
+  unpinLabel?: string;
+  /** Puts the card away; the tray then leaves it out as well. */
+  onHide?: () => void;
+  hideLabel?: string;
   detectedLabel: string;
   identifiedByHardwareLabel: string;
   identifiedByNameLabel: string;
@@ -132,6 +141,12 @@ export function DeviceCard({
   offlineLabel,
   onForget,
   forgetLabel,
+  pinned,
+  onTogglePin,
+  pinLabel,
+  unpinLabel,
+  onHide,
+  hideLabel,
   detectedLabel,
   identifiedByHardwareLabel,
   identifiedByNameLabel,
@@ -167,16 +182,24 @@ export function DeviceCard({
   remainingText,
 }: DeviceCardProps) {
   const frame = useRef<HTMLElement>(null);
+  const nameId = useId();
   const [colourMenu, setColourMenu] = useState(false);
   const colourAnchor = useRef<HTMLSpanElement>(null);
-  // A click anywhere outside the palette, or Escape, closes it.
+  const colourButton = useRef<HTMLButtonElement>(null);
+  // A click anywhere outside the palette, or Escape, closes it; opening it
+  // puts the keyboard on the first colour.
   useEffect(() => {
     if (!colourMenu) return;
+    colourAnchor.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
     const close = (event: PointerEvent) => {
       if (!colourAnchor.current?.contains(event.target as Node)) setColourMenu(false);
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setColourMenu(false);
+      if (event.key !== "Escape") return;
+      // Only this menu closes, not a dialog behind it.
+      event.preventDefault();
+      setColourMenu(false);
+      colourButton.current?.focus();
     };
     document.addEventListener("pointerdown", close);
     document.addEventListener("keydown", escape);
@@ -201,14 +224,14 @@ export function DeviceCard({
       : identifiedByNameLabel
     : undefined;
   const timeLabel = device.updatedAtMs
-    ? new Date(device.updatedAtMs).toLocaleTimeString(locale === "tr" ? "tr-TR" : "en-US", {
+    ? new Date(device.updatedAtMs).toLocaleTimeString(intlLocale(locale, "en-US"), {
         hour: "2-digit",
         minute: "2-digit",
         second: "2-digit",
       })
     : "--:--:--";
   const fullAt = device.fullChargedAtMs
-    ? new Date(device.fullChargedAtMs).toLocaleString(locale === "tr" ? "tr-TR" : "en-US", {
+    ? new Date(device.fullChargedAtMs).toLocaleString(intlLocale(locale, "en-US"), {
         day: "2-digit",
         month: "2-digit",
         year: "numeric",
@@ -258,6 +281,7 @@ export function DeviceCard({
   return (
     <article
       ref={frame}
+      aria-labelledby={nameId}
       className={`device-card card-enter group${image ? " has-image" : ""}${cutout ? " has-cutout" : ""}`}
       data-state={!online ? (device.present ? "detected" : "offline") : device.full ? "full" : device.charging ? "charging" : isLow(device) ? "low" : "normal"}
       style={{
@@ -281,6 +305,7 @@ export function DeviceCard({
         <div className="device-identity">
           <p className="device-maker">{makerLabel}</p>
           <h3
+            id={nameId}
             className="device-name"
             title={identityHint ? `${displayName} · ${identityHint}` : displayName}
           >
@@ -413,7 +438,9 @@ export function DeviceCard({
             {colours && colours.length > 1 && onPickColour ? (
               <span className="device-colour-anchor" ref={colourAnchor}>
                 <button
+                  ref={colourButton}
                   type="button"
+                  aria-haspopup="menu"
                   onClick={() => setColourMenu((open) => !open)}
                   title={colourLabel}
                   aria-label={colourLabel}
@@ -423,7 +450,19 @@ export function DeviceCard({
                   <PaletteIcon />
                 </button>
                 {colourMenu ? (
-                  <span className="device-colour-menu" role="menu" aria-label={colourLabel}>
+                  <span
+                    className="device-colour-menu"
+                    role="menu"
+                    aria-label={colourLabel}
+                    onKeyDown={(event) => {
+                      const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+                      const at = items.indexOf(document.activeElement as HTMLElement);
+                      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+                      if (step === undefined || items.length === 0) return;
+                      event.preventDefault();
+                      items[(at + step + items.length) % items.length].focus();
+                    }}
+                  >
                     {colours.map((colour) => (
                       <button
                         key={colour.name}
@@ -456,6 +495,33 @@ export function DeviceCard({
               </button>
             ) : null}
           </span>
+        ) : null}
+        {onTogglePin ? (
+          <button
+            type="button"
+            onClick={onTogglePin}
+            title={pinned ? unpinLabel : pinLabel}
+            aria-label={`${pinned ? unpinLabel : pinLabel}: ${displayName}`}
+            aria-pressed={pinned}
+            className={`device-image-button${pinned ? " is-on" : ""}`}
+          >
+            <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill={pinned ? "currentColor" : "none"} stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M9 3.5h6l-1 6 3.5 3.5h-11L10 9.5zM12 13v7.5" />
+            </svg>
+          </button>
+        ) : null}
+        {onHide ? (
+          <button
+            type="button"
+            onClick={onHide}
+            title={hideLabel}
+            aria-label={`${hideLabel}: ${displayName}`}
+            className="device-image-button"
+          >
+            <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M3 3l18 18M10.6 5.2A9.8 9.8 0 0 1 12 5c5 0 8.5 4.4 9.5 7a13 13 0 0 1-2.6 3.7M6.5 6.6C4.4 8 3 10 2.5 12c1 2.6 4.5 7 9.5 7 1.8 0 3.4-.5 4.8-1.4M9.9 9.9a3 3 0 0 0 4.2 4.2" />
+            </svg>
+          </button>
         ) : null}
         {onForget ? (
           <button

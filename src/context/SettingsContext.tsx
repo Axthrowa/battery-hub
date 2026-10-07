@@ -13,6 +13,8 @@ import { useTranslation } from "react-i18next";
 import { BACKGROUNDS, DEFAULT_ACCENT, DEFAULT_BACKGROUND } from "../i18n/resources";
 import type { Background, Locale } from "../i18n/resources";
 import type { PushChannel } from "../lib/bridge";
+import { isLocale } from "../i18n/locales";
+import { sanitizePinned } from "../lib/deviceOrder";
 import {
   applyLocalization,
   isTauri,
@@ -82,6 +84,11 @@ export interface Settings {
   audioSwitch: boolean;
   /** The output picked by hand for a headset, by history key. */
   audioOverrides: Record<string, string>;
+  /** Cards shown first, by card identity. */
+  pinnedDevices: string[];
+  /** Cards kept out of sight, card identity to history key: the tray leaves
+   *  them out of its icon and its alerts too. */
+  hiddenDevices: Record<string, string>;
   /** Names of the chosen sound files, for showing which is which. The files
    *  themselves live beside the settings, written by Rust. */
   soundFileFull: string | null;
@@ -122,6 +129,8 @@ const DEFAULTS: Settings = {
   pushReminder: true,
   audioSwitch: false,
   audioOverrides: {},
+  pinnedDevices: [],
+  hiddenDevices: {},
   soundFileFull: null,
   soundFileLow: null,
   backgroundImage: null,
@@ -210,7 +219,7 @@ function dataUri(value: unknown): string | null {
 function sanitize(raw: unknown): Settings {
   const value = (raw ?? {}) as Partial<Settings>;
   return {
-    locale: value.locale === "en" ? "en" : "tr",
+    locale: isLocale(value.locale) ? value.locale : DEFAULTS.locale,
     pollSeconds:
       typeof value.pollSeconds === "number" && value.pollSeconds >= 5
         ? Math.min(3600, Math.round(value.pollSeconds))
@@ -268,6 +277,8 @@ function sanitize(raw: unknown): Settings {
     pushReminder: value.pushReminder !== false,
     audioSwitch: value.audioSwitch === true,
     audioOverrides: stringMap(value.audioOverrides),
+    pinnedDevices: sanitizePinned(value.pinnedDevices),
+    hiddenDevices: stringMap(value.hiddenDevices),
     soundFileFull: fileName(value.soundFileFull),
     soundFileLow: fileName(value.soundFileLow),
     backgroundImage: dataUri(value.backgroundImage),
@@ -336,6 +347,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!ready) return;
     void i18n.changeLanguage(settings.locale);
+    // Screen readers pick their voice from this.
+    document.documentElement.lang = settings.locale;
     void setPollSeconds(settings.pollSeconds);
   }, [ready, settings.locale, settings.pollSeconds, i18n]);
 
@@ -373,6 +386,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       pushLow: settings.pushLow,
       pushFull: settings.pushFull,
       pushReminder: settings.pushReminder,
+      hiddenDevices: settings.hiddenDevices,
     });
   }, [
     ready,
@@ -388,6 +402,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     settings.pushLow,
     settings.pushFull,
     settings.pushReminder,
+    settings.hiddenDevices,
   ]);
 
   useEffect(() => {

@@ -272,15 +272,11 @@ pub(crate) fn set_push_secret(name: String, value: String) -> Result<(), String>
 /// The "Send test" button: says whether the message got through, and why not.
 #[tauri::command]
 pub(crate) async fn test_push(state: State<'_, Arc<Shared>>) -> Result<(), String> {
-    let (channel, server, tr) = {
+    let (channel, server, lang) = {
         let alerts = state.alerts.locked();
-        (alerts.push_channel.clone(), alerts.ntfy_server.clone(), state.locale.locked().starts_with("tr"))
+        (alerts.push_channel.clone(), alerts.ntfy_server.clone(), crate::i18n::Lang::of(&state.locale.locked()))
     };
-    let (title, body) = if tr {
-        ("Battery Hub", "Deneme bildirimi: telefon bildirimleri çalışıyor.")
-    } else {
-        ("Battery Hub", "Test notification: phone notifications work.")
-    };
+    let (title, body) = ("Battery Hub", lang.push_test());
     tauri::async_runtime::spawn_blocking(move || {
         request(&channel, &server, read_secret, PushEvent::Test, title, body).and_then(post)
     })
