@@ -1,6 +1,6 @@
 [package]
 name = "battery-hub"
-version = "0.3.32"
+version = "0.3.39"
 description = "Battery Hub — multi-brand wireless battery monitor (Razer, Logitech, Ajazz, Soundcore)"
 authors = ["AxthrowA"]
 publish = false
@@ -13,6 +13,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+serde_json = "1"
 
 [dependencies]
 tauri = { version = "2", features = ["image-png", "tray-icon"] }
@@ -26,7 +27,11 @@ tauri-plugin-autostart = "2.5.1"
 tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
+tauri-plugin-global-shortcut = "2"
+# Local time for the evening charge reminder and the CSV export.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls", "json", "charset", "multipart"] }
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
@@ -45,11 +50,21 @@ windows = { version = "0.61", features = [
   "UI_Notifications",
   "Win32_Foundation",
   "Win32_Security",
+  "Win32_Security_Credentials",
+  "Win32_Media_Audio",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Variant",
+  "Win32_Devices_FunctionDiscovery",
+  "Win32_UI_Shell_PropertiesSystem",
+  "Win32_System_Console",
   "Win32_System_WinRT",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
 ] }
 windows-collections = "0.2"
+# The COM interface macro (IPolicyConfig in audio.rs) names this crate directly.
+windows-core = "0.61"
 
 [profile.release]
 opt-level = "s"

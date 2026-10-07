@@ -130,6 +130,20 @@ fn png_uri(png: &[u8]) -> String {
     format!("data:image/png;base64,{}", STANDARD.encode(png))
 }
 
+/// A picture from the database bundled with the app, as a data URI. The
+/// bundle holds WebP; PNG is still accepted. A missing asset resolves to
+/// index.html, so anything that is not one of the two is refused.
+pub fn bundled_uri(bytes: &[u8]) -> Option<String> {
+    let mime = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        "image/png"
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else {
+        return None;
+    };
+    Some(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+}
+
 /// The bytes inside a `data:` URI.
 fn uri_bytes(uri: &str) -> Option<Vec<u8>> {
     let (head, body) = uri.split_once(',')?;
@@ -194,6 +208,10 @@ struct Bundled {
     /// The same product in each colour the store shows, when two or more.
     #[serde(default)]
     colors: Vec<BundledColour>,
+    /// Battery life the maker states, in hours of use, when it is known from
+    /// the maker's own specifications. Optional: never guessed.
+    #[serde(default, rename = "ratedHours")]
+    rated_hours: Option<f32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -233,6 +251,13 @@ const NEUTRAL_WORDS: &[&str] = &[
 /// The bundled picture (its path among the app's assets) for this model:
 /// every word that tells the model apart must be in the product's name, in
 /// the same order where they sit together, with the fewest words besides.
+/// The maker's stated battery life for a model, when the database has it.
+pub fn bundled_rated_hours(brand: &str, model: &str) -> Option<f32> {
+    bundled_entry(brand, model)
+        .and_then(|entry| entry.rated_hours)
+        .filter(|hours| *hours > 0.0)
+}
+
 fn bundled_entry(brand: &str, model: &str) -> Option<&'static Bundled> {
     let brand_key = bundled_brand(brand);
     let brand_words = name_words(brand);
@@ -303,14 +328,27 @@ mod tests {
     }
 
     #[test]
+    fn bundled_pictures_are_png_or_webp_and_nothing_else() {
+        assert!(bundled_uri(b"\x89PNG\r\n\x1a\nrest").unwrap().starts_with("data:image/png;base64,"));
+        assert!(bundled_uri(b"RIFF\x10\0\0\0WEBPVP8L").unwrap().starts_with("data:image/webp;base64,"));
+        assert_eq!(bundled_uri(b"<!doctype html><html>"), None, "a missing asset is index.html");
+        assert_eq!(bundled_uri(b"RIFF"), None);
+    }
+
+    #[test]
     fn bundled_database_is_consistent_and_matches_by_model_words() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../public");
         assert!(!bundled_index().is_empty());
         for entry in bundled_index() {
-            assert!(entry.file.starts_with("/products/") && entry.file.ends_with(".png"), "{}", entry.file);
+            assert!(entry.file.starts_with("/products/") && entry.file.ends_with(".webp"), "{}", entry.file);
             let bytes = std::fs::read(root.join(entry.file.trim_start_matches('/'))).unwrap();
-            assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']), "{} is not a PNG", entry.file);
+            assert!(
+                bundled_uri(&bytes).is_some_and(|uri| uri.starts_with("data:image/webp;")),
+                "{} is not a WebP",
+                entry.file
+            );
             for colour in &entry.colors {
+                assert!(colour.file.ends_with(".webp"), "{}", colour.file);
                 assert!(root.join(colour.file.trim_start_matches('/')).exists(), "{}", colour.file);
                 assert!(!colour.name.is_empty());
             }

@@ -616,6 +616,7 @@ fn probe_devices(
                 .measured_on(vendor_id, product_id)
                 .of_kind(kind);
             reading.mouse_config = mouse_config(dev, product_id, index);
+            reading.firmware = features_for(dev, product_id, index).firmware;
             out.push(reading);
         } else if index == DIRECT_INDEX && !is_receiver_name(product) {
             // A wired mouse with no battery still has settings worth a card.
@@ -635,6 +636,7 @@ fn probe_devices(
                     .measured_on(vendor_id, product_id)
                     .of_kind(kind);
                 reading.mouse_config = Some(config);
+                reading.firmware = features_for(dev, product_id, index).firmware;
                 out.push(reading);
             }
         }

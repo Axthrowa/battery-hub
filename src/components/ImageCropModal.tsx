@@ -1,6 +1,7 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useDialog } from "../hooks/useDialog";
 import { BACKDROP_BLUR, centredCrop, clampCrop, coverScale, fittedCrop, fitZoom, keepsCardBackground, renderCrop } from "../lib/images";
 import type { Crop, ImageTarget } from "../lib/images";
 
@@ -32,6 +33,7 @@ export function ImageCropModal({ file, target, onDone }: ImageCropModalProps) {
   const [crop, setCrop] = useState<Crop | null>(null);
   const [busy, setBusy] = useState(false);
   const drag = useRef<{ x: number; y: number; crop: Crop } | null>(null);
+  const panel = useDialog<HTMLDivElement>(true, () => onDone(null));
 
   const frameHeight = Math.round((FRAME_WIDTH * target.height) / target.width);
   // One number turns frame units into the pixels on screen, and back.
@@ -111,13 +113,43 @@ export function ImageCropModal({ file, target, onDone }: ImageCropModalProps) {
       onClick={() => onDone(null)}
     >
       <div
+        ref={panel}
         className="theme-dialog w-full max-w-sm rounded-2xl border border-white/10 bg-ink-900/95 p-5 shadow-2xl shadow-black/60"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="image-crop-title"
+        tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
       >
-        <h2 className="mb-3 text-base font-semibold text-neutral-100">{t("adjustImage")}</h2>
+        <h2 id="image-crop-title" className="mb-3 text-base font-semibold text-neutral-100">{t("adjustImage")}</h2>
 
         <div
-          className="relative mx-auto touch-none overflow-hidden rounded-xl border border-white/15"
+          className="crop-frame relative mx-auto touch-none overflow-hidden rounded-xl border border-white/15"
+          tabIndex={0}
+          role="application"
+          aria-roledescription={t("cropFrame")}
+          aria-label={t("cropKeys")}
+          onKeyDown={(event) => {
+            if (!crop || !size) return;
+            const step = (event.shiftKey ? 40 : 8) / display;
+            const delta: Record<string, [number, number]> = {
+              ArrowLeft: [-step, 0],
+              ArrowRight: [step, 0],
+              ArrowUp: [0, -step],
+              ArrowDown: [0, step],
+            };
+            const by = delta[event.key];
+            if (by) {
+              event.preventDefault();
+              setCrop(clampCrop({ zoom: crop.zoom, x: crop.x + by[0], y: crop.y + by[1] }, size, target));
+            } else if (event.key === "+" || event.key === "=") {
+              event.preventDefault();
+              zoomTo(Math.min(MAX_ZOOM, crop.zoom + 0.1));
+            } else if (event.key === "-") {
+              event.preventDefault();
+              zoomTo(Math.max(minZoom, crop.zoom - 0.1));
+            }
+          }}
           style={{
             width: FRAME_WIDTH,
             height: frameHeight,

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useDialog } from "../hooks/useDialog";
 import { keyboardRate, mouseRate, nearestStandard } from "../lib/pollingRate";
 
 interface PollingTestModalProps {
@@ -92,6 +93,7 @@ export function PollingTestModal({ open, onClose }: PollingTestModalProps) {
     return () => window.clearInterval(timer);
   }, [open, mode]);
 
+  const panel = useDialog<HTMLDivElement>(open, onClose);
   if (!open) return null;
 
   const shown = live;
@@ -102,11 +104,14 @@ export function PollingTestModal({ open, onClose }: PollingTestModalProps) {
     >
       <div
         className="theme-dialog w-full max-w-md rounded-2xl border border-white/10 bg-ink-900/95 p-5 shadow-2xl shadow-black/60"
+        ref={panel}
         role="dialog"
+        aria-modal="true"
         aria-labelledby="polling-test-title"
+        tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
       >
-        <header className="mb-4 flex items-start justify-between gap-3">
+        <div className="mb-4 flex items-start justify-between gap-3">
           <h2 id="polling-test-title" className="text-base font-semibold text-neutral-100">
             {t("pollingTest")}
           </h2>
@@ -118,7 +123,7 @@ export function PollingTestModal({ open, onClose }: PollingTestModalProps) {
           >
             ✕
           </button>
-        </header>
+        </div>
 
         <div className="mouse-choice-row mb-3" role="tablist">
           {(["mouse", "keyboard"] as const).map((item) => (

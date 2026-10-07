@@ -1,0 +1,336 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
+import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useDialog } from "../hooks/useDialog";
+import { useSettings } from "../context/SettingsContext";
+import { audioOutputs, setMouseSetting } from "../lib/bridge";
+import type { AnalogButton, AnalogChange, AudioOutput, DeviceReading, MouseChange, MouseConfig } from "../lib/bridge";
+import { deviceCapabilities } from "../lib/capabilities";
+import { dpiBounds, snapDpi } from "../lib/mouseDpi";
+
+interface DeviceSettingsModalProps {
+  device: DeviceReading | null;
+  onClose: () => void;
+}
+
+/** Sensor, report rate and analog buttons, as the mouse reported them. */
+function MouseSection({ config }: { config: MouseConfig }) {
+  const { t } = useTranslation();
+  const [stage, setStage] = useState<number | null>(null);
+  const [dpi, setDpi] = useState<number | null>(null);
+  const [rate, setRate] = useState<number | null>(null);
+  const [buttons, setButtons] = useState<AnalogButton[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Start from what the mouse holds; a different mouse mounts a new section.
+  useEffect(() => {
+    setStage(config.stage ?? null);
+    setDpi(config.dpi ?? null);
+    setRate(config.pollingHz ?? null);
+    setButtons(config.buttons ?? []);
+    setMessage(null);
+  }, [config.target]);
+
+  const bounds = useMemo(() => dpiBounds(config.dpiRanges), [config]);
+  const hasStages = config.stages.length > 0 && stage !== null;
+
+  const pickStage = (slot: number) => {
+    setStage(slot);
+    const value = config.stages[slot];
+    if (value) setDpi(value);
+  };
+
+  // Only what differs from the mouse is sent; the rest stays untouched.
+  const change: MouseChange = {};
+  if (rate !== null && rate !== config.pollingHz) change.pollingHz = rate;
+  if (hasStages && stage !== config.stage) change.stage = stage;
+  const baseline = hasStages ? config.stages[stage] || null : config.dpi;
+  if (dpi !== null && dpi !== baseline) change.dpi = dpi;
+  // One change per analog button, again only for what moved.
+  const buttonChanges: AnalogChange[] = buttons.flatMap((button, index) => {
+    const was = config.buttons[index];
+    if (!was) return [];
+    const edit: AnalogChange = { index };
+    if (button.actuation !== was.actuation) edit.actuation = button.actuation;
+    if (button.rapidTrigger !== was.rapidTrigger) edit.rapidTrigger = button.rapidTrigger;
+    if (button.haptics !== was.haptics) edit.haptics = button.haptics;
+    return Object.keys(edit).length > 1 ? [edit] : [];
+  });
+  const sensorDirty = Object.keys(change).length > 0;
+  const dirty = sensorDirty || buttonChanges.length > 0;
+
+  const tune = (index: number, field: "actuation" | "rapidTrigger" | "haptics", value: number) =>
+    setButtons((current) => current.map((button, i) => (i === index ? { ...button, [field]: value } : button)));
+
+  const apply = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      let updated = sensorDirty ? await setMouseSetting(config.target, change) : null;
+      for (const button of buttonChanges) {
+        updated = await setMouseSetting(config.target, { button });
+      }
+      if (!updated) return;
+      setStage(updated.stage ?? null);
+      setDpi(updated.dpi ?? null);
+      setRate(updated.pollingHz ?? null);
+      setButtons(updated.buttons);
+      setMessage({ ok: true, text: t("mouseApplied") });
+    } catch (error) {
+      setMessage({ ok: false, text: `${t("mouseFailed")} ${String(error)}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mouse-settings">
+      {config.pollingChoices.length > 0 ? (
+        <section>
+          <h3>{t("pollingRate")}</h3>
+          <div className="mouse-choice-row" role="radiogroup" aria-label={t("pollingRate")}>
+            {config.pollingChoices.map((hz) => (
+              <button
+                key={hz}
+                type="button"
+                role="radio"
+                aria-checked={rate === hz}
+                className={rate === hz ? "is-active" : undefined}
+                onClick={() => setRate(hz)}
+              >
+                {hz >= 1000 ? `${hz / 1000}K` : hz}
+              </button>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {hasStages ? (
+        <section>
+          <h3>{t("dpiStages")}</h3>
+          <div className="mouse-choice-row" role="radiogroup" aria-label={t("dpiStages")}>
+            {config.stages.map((value, slot) =>
+              value === 0 ? null : (
+                <button
+                  key={slot}
+                  type="button"
+                  role="radio"
+                  aria-checked={stage === slot}
+                  className={stage === slot ? "is-active" : undefined}
+                  onClick={() => pickStage(slot)}
+                >
+                  {slot === stage && dpi !== null ? dpi : value}
+                </button>
+              ),
+            )}
+          </div>
+        </section>
+      ) : null}
+
+      {bounds && dpi !== null ? (
+        <section>
+          <h3>{hasStages ? t("dpiOfStage", { stage: (stage ?? 0) + 1 }) : "DPI"}</h3>
+          <div className="mouse-dpi">
+            <input
+              type="range"
+              min={bounds.min}
+              max={bounds.max}
+              step={bounds.step}
+              value={dpi}
+              aria-label="DPI"
+              onChange={(event) => setDpi(snapDpi(config.dpiRanges, Number(event.target.value)))}
+            />
+            <input
+              type="number"
+              min={bounds.min}
+              max={bounds.max}
+              step={bounds.step}
+              value={dpi}
+              aria-label="DPI"
+              onChange={(event) => setDpi(Number(event.target.value) || bounds.min)}
+              onBlur={() => setDpi(snapDpi(config.dpiRanges, dpi))}
+            />
+          </div>
+        </section>
+      ) : null}
+
+      {buttons.length > 0 ? (
+        <section>
+          <h3>{t("hitsTitle")}</h3>
+          <div className="mouse-buttons">
+            {buttons.map((button, index) => (
+              <fieldset key={index} className="mouse-button">
+                <legend>{index === 0 ? t("leftButton") : t("rightButton")}</legend>
+                {(
+                  [
+                    ["actuation", t("actuationPoint"), 1, button.maxActuation],
+                    ["rapidTrigger", t("rapidTrigger"), 1, button.maxRapidTrigger],
+                    ["haptics", t("clickHaptics"), 0, button.maxHaptics],
+                  ] as const
+                ).map(([field, label, min, max]) => (
+                  <label key={field} className="mouse-slider">
+                    <span>{label}</span>
+                    <input
+                      type="range"
+                      min={min}
+                      max={max}
+                      step={1}
+                      value={button[field]}
+                      onChange={(event) => tune(index, field, Number(event.target.value))}
+                    />
+                    <output>
+                      {field === "haptics" && button[field] === 0 ? t("off") : `${button[field]}/${max}`}
+                    </output>
+                  </label>
+                ))}
+              </fieldset>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {!config.verified ? <p className="mouse-note is-warning">{t("mouseUnverified")}</p> : null}
+      {config.volatile ? <p className="mouse-note">{t("mouseVolatile")}</p> : null}
+      {message ? (
+        <p className={`mouse-note ${message.ok ? "is-ok" : "is-error"}`} role="status">
+          {message.text}
+        </p>
+      ) : null}
+
+      <button
+        type="button"
+        className="mouse-apply"
+        disabled={!dirty || busy}
+        onClick={() => void apply()}
+      >
+        {busy ? t("mouseApplying") : t("mouseApply")}
+      </button>
+    </div>
+  );
+}
+
+/** Where Windows sends the sound when this headset comes on. */
+function AudioSection({ device }: { device: DeviceReading }) {
+  const { t } = useTranslation();
+  const { settings, update } = useSettings();
+  const [outputs, setOutputs] = useState<AudioOutput[] | null>(null);
+  const [matched, setMatched] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const key = device.historyKey ?? "";
+  const name = device.model.trim() || device.product.trim();
+
+  useEffect(() => {
+    let cancelled = false;
+    audioOutputs(name, device.brandLabel)
+      .then((found) => {
+        if (cancelled) return;
+        setOutputs(found.outputs);
+        setMatched(found.matched);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(String(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [name, device.brandLabel]);
+
+  const chosen = settings.audioOverrides[key] ?? "";
+  const automatic = outputs?.find((output) => output.id === matched)?.name;
+  const pick = (id: string) => {
+    const next = { ...settings.audioOverrides };
+    if (id) next[key] = id;
+    else delete next[key];
+    void update({ audioOverrides: next });
+  };
+
+  return (
+    <section className="device-settings-section">
+      <h3>{t("audioTitle")}</h3>
+      <label className="device-settings-toggle">
+        <input
+          type="checkbox"
+          checked={settings.audioSwitch}
+          onChange={(event) => void update({ audioSwitch: event.target.checked })}
+        />
+        <span>
+          {t("audioSwitch")}
+          <small>{t("audioSwitchHint")}</small>
+        </span>
+      </label>
+      <label className="device-settings-row">
+        <span>{t("audioOutput")}</span>
+        <select value={chosen} onChange={(event) => pick(event.target.value)} disabled={!outputs}>
+          <option value="">{automatic ? t("audioAutomatic", { name: automatic }) : t("audioNoMatch")}</option>
+          {(outputs ?? []).map((output) => (
+            <option key={output.id} value={output.id}>
+              {output.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {error ? <p className="mouse-note is-error">{error}</p> : null}
+    </section>
+  );
+}
+
+/**
+ * Everything a device lets Battery Hub set or tells it about itself, one
+ * section per capability it answered: sensor settings for a mouse, its
+ * firmware version, the audio output for a headset. Nothing is shown that
+ * the device did not report.
+ */
+export function DeviceSettingsModal({ device, onClose }: DeviceSettingsModalProps) {
+  const { t } = useTranslation();
+  const found = device ? deviceCapabilities(device) : null;
+  const shown = !!found && (found.mouse || found.firmware || found.audio);
+  const panel = useDialog<HTMLDivElement>(shown, onClose);
+  if (!device || !shown) return null;
+  const name = device.model.trim() || device.product.trim() || device.brandLabel;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm sm:items-center"
+      onClick={onClose}
+    >
+      <div
+        className="theme-dialog max-h-[92vh] w-full max-w-sm overflow-y-auto rounded-2xl border border-white/10 bg-ink-900/95 p-5 shadow-2xl shadow-black/60"
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="device-settings-title"
+        tabIndex={-1}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="mb-4 flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[10px] font-semibold tracking-wide text-neutral-500 uppercase">
+              {t("deviceSettings")}
+            </p>
+            <h2 id="device-settings-title" className="text-base font-semibold text-neutral-100">
+              {name}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-neutral-400 transition hover:bg-white/10 hover:text-neutral-100"
+            aria-label={t("close")}
+          >
+            ✕
+          </button>
+        </div>
+
+        {found.mouse && device.mouseConfig ? <MouseSection key={device.mouseConfig.target} config={device.mouseConfig} /> : null}
+        {found.firmware ? (
+          <p className="device-settings-row">
+            <span>{t("firmware")}</span>
+            <span className="font-mono">{device.firmware}</span>
+          </p>
+        ) : null}
+        {found.audio ? <AudioSection device={device} /> : null}
+      </div>
+    </div>
+  );
+}

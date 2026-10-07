@@ -78,6 +78,15 @@ export interface DeviceReading {
   drainPoints?: number | null;
   drainMs?: number | null;
   batteryRuntimeComplete?: boolean;
+  /** The key the tray keeps this device's histories and warning level under. */
+  historyKey?: string | null;
+  /** The level this device warns below: its own, or its kind's default. */
+  lowThreshold?: number | null;
+  /** Hours of use per full charge lately, and the capacity that implies. Estimates. */
+  hoursPerFull?: number | null;
+  healthPercent?: number | null;
+  /** Firmware version, where the vendor protocol reports one. */
+  firmware?: string | null;
   /** Sensor settings, for mice that let them be read back. */
   mouseConfig?: MouseConfig;
   updatedAtMs: number;
@@ -254,6 +263,96 @@ export const checkForUpdate = () => invoke<UpdateStatus>("check_for_update");
 /** Ends this process on success: the setup program takes over and restarts it. */
 export const installUpdate = () => invoke<void>("install_update");
 export const openReleasesPage = () => safeInvoke<void>("open_releases_page");
+
+/** What Settings → Alerts holds that the tray needs with the window closed. */
+export interface AlertSettings {
+  notifyFull: boolean;
+  notifyEighty: boolean;
+  chargeReminder: boolean;
+  /** By history key; a device missing here uses its kind's default. */
+  deviceThresholds: Record<string, number>;
+  soundSystemFull: string | null;
+  soundSystemLow: string | null;
+  /** Hold toasts back during full-screen games; only a critical level speaks. */
+  gameMode: boolean;
+  /** Phone notifications: the channel and which alerts go to it. Keys are kept apart. */
+  pushChannel: PushChannel;
+  ntfyServer: string;
+  pushLow: boolean;
+  pushFull: boolean;
+  pushReminder: boolean;
+  /** Card identity to history key; these devices stay out of the tray and its alerts. */
+  hiddenDevices: Record<string, string>;
+}
+
+export type PushChannel = "off" | "ntfy" | "pushover";
+export type PushSecretName = "ntfyTopic" | "pushoverToken" | "pushoverUser";
+export interface PushSecretStatus {
+  ntfyTopic: boolean;
+  pushoverToken: boolean;
+  pushoverUser: boolean;
+}
+/** Which secrets Credential Manager holds, never their values. */
+export const pushSecretStatus = () => safeInvoke<PushSecretStatus>("push_secret_status");
+/** Stores a secret in Credential Manager ("" clears it). Rejects with the reason. */
+export const setPushSecret = (name: PushSecretName, value: string) =>
+  invoke<void>("set_push_secret", { name, value });
+/** Sends a test message. Rejects with what went wrong. */
+export const testPush = () => invoke<void>("test_push");
+
+/** The local API, as Settings → General sets it. */
+export interface ApiConfig {
+  enabled: boolean;
+  port: number;
+  token: string | null;
+}
+export interface AudioOutput {
+  id: string;
+  name: string;
+  default: boolean;
+}
+/** Windows' audio outputs, and the one a headset of this name matches. Rejects with the reason. */
+export const audioOutputs = (name: string, brand: string) =>
+  invoke<{ outputs: AudioOutput[]; matched: string | null }>("audio_outputs", { name, brand });
+export const setAudioSettings = (settings: { enabled: boolean; overrides: Record<string, string> }) =>
+  safeInvoke<void>("set_audio_settings", { settings });
+
+/** Exactly what sharing a learned device sends, for the consent step. Rejects with the reason. */
+export const learnedSharePreview = (id: string) => invoke<string>("learned_share_preview", { id });
+/** Sends it to the community catalogue. Rejects with the reason. */
+export const shareLearnedDevice = (id: string) => invoke<void>("share_learned_device", { id });
+
+/** Starts, moves or stops the server. Rejects with the reason (a port in use). */
+export const setApiConfig = (config: ApiConfig) => invoke<void>("set_api_config", { config });
+export const setAlertSettings = (settings: AlertSettings) =>
+  safeInvoke<void>("set_alert_settings", { settings });
+
+/** One device's readings over the last `days` days: [seconds, percent, charging]. */
+export const batteryHistory = (key: string, days: number) =>
+  safeInvoke<[number, number, number][]>("battery_history", { key, days });
+
+/** The Windows sounds an alert can use on this machine. */
+export const systemSounds = () => safeInvoke<string[]>("system_sounds");
+
+/** Saves the history and charge CSVs to the desktop; resolves to their paths. Rejects with the reason. */
+export const exportCsv = (key?: string) => invoke<string[]>("export_csv", { key: key ?? null });
+
+/** Registers the global shortcut ("" turns it off). Rejects with the reason; the old one then stays. */
+export const setGlobalShortcut = (shortcut: string) => invoke<void>("set_global_shortcut", { shortcut });
+
+/** The maker's stated battery life in hours, when the product database has it. */
+export const deviceRatedHours = (brand: string, model: string) =>
+  safeInvoke<number | null>("device_rated_hours", { brand, model });
+
+/** Where "low" starts for a device: what the tray says, or 20% before it has said. */
+export function lowThresholdOf(device: Pick<DeviceReading, "lowThreshold">): number {
+  return device.lowThreshold ?? 20;
+}
+
+/** Low means below the device's own warning level, as the tray's toast does. */
+export function isLow(device: Pick<DeviceReading, "ok" | "percent" | "lowThreshold">): boolean {
+  return device.ok && device.percent !== null && device.percent < lowThresholdOf(device);
+}
 
 /** A byte the scan believes could be a state of charge. */
 export interface CandidateValue {

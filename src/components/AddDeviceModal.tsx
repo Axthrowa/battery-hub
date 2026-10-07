@@ -1,10 +1,14 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useDialog } from "../hooks/useDialog";
 import { BrandLogo } from "./BrandLogo";
 import type { CandidateValue, DeviceCandidate, DeviceReading, LearnedDevice } from "../lib/bridge";
 import {
   addLearnedDevice,
+  deviceReportCanSend,
+  learnedSharePreview,
+  shareLearnedDevice,
   learnedDevices,
   removeLearnedDevice,
   requestRefresh,
@@ -67,11 +71,36 @@ export function AddDeviceModal({
   const [added, setAdded] = useState<LearnedDevice[]>([]);
   const [picked, setPicked] = useState<Record<string, number>>({});
   const [names, setNames] = useState<Record<string, string>>({});
+  // Sharing with the catalogue: only in builds that know the relay, and only
+  // after the exact text that would be sent has been shown and accepted.
+  const [canShare, setCanShare] = useState(false);
+  const [sharing, setSharing] = useState<{ id: string; preview: string } | null>(null);
+  const [shareResult, setShareResult] = useState<{ id: string; ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     if (!open) return;
     void learnedDevices().then((list) => setAdded(list ?? []));
+    void deviceReportCanSend().then(setCanShare).catch(() => setCanShare(false));
   }, [open]);
+
+  const askToShare = useCallback(async (id: string) => {
+    setShareResult(null);
+    try {
+      setSharing({ id, preview: await learnedSharePreview(id) });
+    } catch (error) {
+      setShareResult({ id, ok: false, text: String(error) });
+    }
+  }, []);
+
+  const share = useCallback(async (id: string) => {
+    setSharing(null);
+    try {
+      await shareLearnedDevice(id);
+      setShareResult({ id, ok: true, text: t("shareSent") });
+    } catch (error) {
+      setShareResult({ id, ok: false, text: String(error) });
+    }
+  }, [t]);
 
   const scan = useCallback(async () => {
     setScanning(true);
@@ -120,6 +149,7 @@ export function AddDeviceModal({
     void requestRefresh();
   }, []);
 
+  const panel = useDialog<HTMLDivElement>(open, onClose);
   if (!open) return null;
 
   const addable = candidates.filter((item) => !item.automatic && item.values.length > 0);
@@ -133,11 +163,16 @@ export function AddDeviceModal({
       onClick={onClose}
     >
       <div
+        ref={panel}
         className="theme-dialog flex max-h-[85vh] w-full max-w-sm flex-col rounded-2xl border border-white/10 bg-ink-900/95 p-5 shadow-2xl shadow-black/60"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="add-device-title"
+        tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
       >
-        <header className="mb-4 flex items-center justify-between">
-          <h2 className="text-base font-semibold text-neutral-100">{t("addDeviceTitle")}</h2>
+        <div className="mb-4 flex items-center justify-between">
+          <h2 id="add-device-title" className="text-base font-semibold text-neutral-100">{t("addDeviceTitle")}</h2>
           <button
             type="button"
             onClick={onClose}
@@ -146,7 +181,7 @@ export function AddDeviceModal({
           >
             ✕
           </button>
-        </header>
+        </div>
 
         <p className="mb-3 text-xs text-neutral-500">{t("addDeviceHint")}</p>
 
@@ -289,6 +324,15 @@ export function AddDeviceModal({
                     }}
                     className="min-w-0 flex-1 truncate rounded-md bg-transparent px-1 py-0.5 text-xs text-neutral-300 outline-none transition hover:bg-white/5 focus:bg-black/30 focus:text-neutral-100"
                   />
+                  {canShare ? (
+                    <button
+                      type="button"
+                      onClick={() => void askToShare(device.id)}
+                      className="shrink-0 rounded-md px-2 py-1 text-[11px] text-neutral-400 transition hover:bg-white/10 hover:text-accent"
+                    >
+                      {t("share")}
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     onClick={() => void drop(device.id)}
@@ -298,6 +342,36 @@ export function AddDeviceModal({
                   </button>
                 </div>
               ))}
+              {sharing ? (
+                <div className="mt-2 rounded-lg border border-accent/30 bg-black/20 p-2.5" role="group" aria-label={t("shareTitle")}>
+                  <p className="text-xs text-neutral-200">{t("shareTitle")}</p>
+                  <p className="mt-1 text-[11px] text-neutral-400">{t("shareConsent")}</p>
+                  <pre className="mt-2 max-h-40 overflow-auto rounded-md bg-black/40 p-2 font-mono text-[10px] text-neutral-300">
+                    {sharing.preview}
+                  </pre>
+                  <div className="mt-2 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void share(sharing.id)}
+                      className="rounded-lg border border-current/30 px-2.5 py-1 text-xs text-emerald-300 transition hover:border-current/60"
+                    >
+                      {t("shareSend")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSharing(null)}
+                      className="rounded-lg border border-current/30 px-2.5 py-1 text-xs text-neutral-400 transition hover:border-current/60"
+                    >
+                      {t("deviceReportCancel")}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+              {shareResult ? (
+                <p className={`mt-2 text-xs ${shareResult.ok ? "text-emerald-400" : "text-red-400"}`} role="status">
+                  {shareResult.text}
+                </p>
+              ) : null}
             </section>
           ) : null}
         </div>

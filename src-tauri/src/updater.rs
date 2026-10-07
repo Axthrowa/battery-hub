@@ -15,6 +15,8 @@ use std::time::Duration;
 use tauri::AppHandle;
 use tauri_plugin_updater::UpdaterExt;
 
+use crate::LockExt;
+
 /// Where a build that cannot update itself sends the user instead.
 pub const RELEASES_URL: &str = "https://github.com/Axthrowa/battery-hub/releases/latest";
 /// Long enough after login for the first poll and the network to settle.
@@ -78,11 +80,7 @@ impl UpdateState {
         UpdateStatus {
             auto_check: self.auto_check.load(Ordering::Relaxed),
             current_version: env!("CARGO_PKG_VERSION").to_string(),
-            available: self
-                .available
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone(),
+            available: self.available.locked().clone(),
             last_check_ms: (last != 0).then_some(last),
             installable: installable(),
         }
@@ -134,10 +132,7 @@ pub async fn check(app: &AppHandle, state: &UpdateState, now: u64) -> Result<Opt
         .map_err(|err| err.to_string())?;
     let found = found.as_ref().map(info);
     state.last_check_ms.store(now, Ordering::Relaxed);
-    *state
-        .available
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = found.clone();
+    *state.available.locked() = found.clone();
     Ok(found)
 }
 
@@ -171,13 +166,15 @@ pub async fn install(app: &AppHandle, state: &UpdateState, before_exit: impl FnO
     outcome
 }
 
-/// The background check. `announce` is handed each newly found version once;
-/// failures are logged and retried at the next due time, never fatal.
+/// The background check. `announce` is handed each newly found version and
+/// says whether it reached the user; a version it could not announce (a game
+/// was running) is announced at the next check instead.
+/// Failures are logged and retried at the next due time, never fatal.
 pub fn spawn_loop(
     app: AppHandle,
     state: std::sync::Arc<UpdateState>,
     now_ms: fn() -> u64,
-    announce: impl Fn(&AppHandle, &UpdateInfo) + Send + 'static,
+    announce: impl Fn(&AppHandle, &UpdateInfo) -> bool + Send + 'static,
     log: fn(&str),
 ) {
     std::thread::spawn(move || {
@@ -188,15 +185,14 @@ pub fn spawn_loop(
             if check_due(state.auto_check.load(Ordering::Relaxed), last, now) {
                 match tauri::async_runtime::block_on(check(&app, &state, now)) {
                     Ok(Some(found)) => {
-                        let mut notified = state
-                            .notified_version
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let mut notified = state.notified_version.locked();
                         if should_notify(notified.as_deref(), &found.version) {
                             *notified = Some(found.version.clone());
                             drop(notified);
                             log(&format!("[update] {} available", found.version));
-                            announce(&app, &found);
+                            if !announce(&app, &found) {
+                                *state.notified_version.locked() = None;
+                            }
                         }
                     }
                     Ok(None) => log("[update] up to date"),
