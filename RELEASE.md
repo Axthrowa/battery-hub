@@ -20,9 +20,13 @@ Private signing material must never be committed or copied into a release.
 
 ## Publishing a release (updater)
 
-Installed copies look for `latest.json` on the newest *published* GitHub
-release, so the release workflow creates a draft and nothing reaches users
-until the draft is published.
+Installed copies look for `latest.json` on the newest *published* release of
+the public [`Axthrowa/battery-hub-releases`](https://github.com/Axthrowa/battery-hub-releases)
+repository. This source repository is private, and a private repository's
+release files cannot be downloaded by anyone without access to it. The release
+workflow therefore publishes there, as a draft: nothing reaches users until
+the draft is published. Versions up to 0.3.39 point at this repository's own
+releases and cannot find updates; they have to be replaced by hand once.
 
 One-time setup:
 
@@ -31,10 +35,14 @@ One-time setup:
    Put the contents of the `.key.pub` file into `plugins.updater.pubkey` in
    `src-tauri/tauri.conf.json`. Back up the private key: without it, no
    installed copy will ever accept another update.
-2. Add these repository secrets: `TAURI_SIGNING_PRIVATE_KEY` (the private key
-   file's contents), `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and
-   `REPORT_RELAY_URL` (the relay address ending in `/report`, see
-   `scripts/report-relay/README.md`).
+2. Create the public `Axthrowa/battery-hub-releases` repository with a README
+   (the release tags need a commit to point at), and a fine-grained personal
+   access token limited to that repository with **Contents: Read and write**.
+3. Add these repository secrets: `TAURI_SIGNING_PRIVATE_KEY` (the private key
+   file's contents), `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `REPORT_RELAY_URL`
+   (the relay address ending in `/report`, see
+   `scripts/report-relay/README.md`) and `RELEASES_TOKEN` (the token above).
+   When the token expires, the release step fails until a new one is stored.
 
 Each release:
 
@@ -44,8 +52,9 @@ Each release:
    The workflow refuses a tag that does not match `package.json`.
 3. `.github/workflows/release.yml` runs the tests and builds the NSIS installer
    with `src-tauri/tauri.release.conf.json`, which turns on
-   `createUpdaterArtifacts`. It uploads the installer, its `.sig` and
-   `latest.json` to a draft release.
+   `createUpdaterArtifacts`. It uploads the installer, its `.sig`,
+   `latest.json` and the portable exe to a draft release in
+   `battery-hub-releases`.
 4. Check the draft, then publish it.
 
 The updater signature covers the exact installer bytes. Authenticode-signing

@@ -1,9 +1,12 @@
 name: Release
 
-# Push a tag such as v0.3.32 to build the NSIS installer and the signed
-# updater manifest. The release is created as a draft; publishing it is what
-# makes installed copies see the update, because the updater reads
-# releases/latest/download/latest.json. See RELEASE.md.
+# Push a tag such as v0.3.40 to build the NSIS installer, the portable exe
+# and the signed updater manifest. This repository is private, so its release
+# files cannot be downloaded by anyone else: the release goes to the public
+# Axthrowa/battery-hub-releases instead, which holds nothing but releases.
+# It is created as a draft; publishing it is what makes installed copies see
+# the update, because the updater reads releases/latest/download/latest.json
+# there. See RELEASE.md.
 
 on:
   push:
@@ -42,7 +45,9 @@ jobs:
 
       - uses: tauri-apps/tauri-action@v0
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # A fine-grained token with Contents read/write on the releases
+          # repository; this workflow's own token cannot reach another repo.
+          GITHUB_TOKEN: ${{ secrets.RELEASES_TOKEN }}
           # The updater key signs the installer the updater downloads; its
           # public half is in tauri.conf.json.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -50,9 +55,23 @@ jobs:
           # The report relay address (not the Discord webhook).
           BATTERY_HUB_REPORT_RELAY: ${{ secrets.REPORT_RELAY_URL }}
         with:
+          owner: Axthrowa
+          repo: battery-hub-releases
+          releaseCommitish: main
           tagName: ${{ github.ref_name }}
           releaseName: Battery Hub ${{ github.ref_name }}
-          releaseBody: See the assets below. Installed copies offer this update from Settings → General once the release is published.
+          releaseBody: "Setup installs and updates itself; portable runs from any folder without installing. Installed copies offer this update from Settings → General once the release is published."
           releaseDraft: true
           includeUpdaterJson: true
           args: --config src-tauri/tauri.release.conf.json
+
+      # The same build's executable, for people who would rather not install.
+      - name: Attach the portable exe
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          portable="Battery.Hub_${version}_x64-portable.exe"
+          cp src-tauri/target/release/battery-hub.exe "$portable"
+          gh release upload "$GITHUB_REF_NAME" "$portable" --repo Axthrowa/battery-hub-releases --clobber
