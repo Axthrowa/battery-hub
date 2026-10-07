@@ -10,14 +10,65 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_notification::NotificationExt;
 
 use crate::charge::{full_can_rearm, full_pending_is_recent};
-use crate::devices::{DeviceReading, DeviceSnapshot};
+use crate::devices::{DeviceKind, DeviceReading, DeviceSnapshot};
 use crate::history::{charge_history_key, device_state_key};
 use crate::{devices, now_ms, updater, LockExt, Shared};
 
-/// Per-device low-battery threshold (exclusive: notify when percent < this).
-const LOW_BATTERY_THRESHOLD: u8 = 20;
 /// Confirm a low level on a second completed poll before alerting.
 const LOW_BATTERY_CONFIRMATIONS: u8 = 2;
+
+/// Where "low" starts for a kind of device, unless the user set its own level
+/// (exclusive: a warning comes below it). A mouse dies mid-game and is
+/// recharged in minutes, so it warns early; a headset's last tenth is still
+/// an evening of use.
+pub(crate) fn default_low_threshold(kind: DeviceKind) -> u8 {
+    match kind {
+        DeviceKind::Mouse | DeviceKind::Device => 20,
+        DeviceKind::Keyboard | DeviceKind::Gamepad => 15,
+        DeviceKind::Headset | DeviceKind::Speaker => 10,
+    }
+}
+
+/// The level this device warns below: the user's own for it, or its kind's.
+pub(crate) fn low_threshold(shared: &Shared, device: &DeviceReading, history_key: &str) -> u8 {
+    shared
+        .alerts
+        .locked()
+        .device_thresholds
+        .get(history_key)
+        .copied()
+        .filter(|level| (1..=90).contains(level))
+        .unwrap_or_else(|| default_low_threshold(device.kind))
+}
+
+/// The alert choices in Settings, mirrored here because the tray raises the
+/// toasts with the window closed. Missing fields keep their defaults, so a
+/// settings file from an older version reads as it did.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct AlertSettings {
+    pub(crate) notify_full: bool,
+    pub(crate) notify_eighty: bool,
+    pub(crate) charge_reminder: bool,
+    /// By history key; see `charge_history_key`.
+    pub(crate) device_thresholds: HashMap<String, u8>,
+    /// A Windows sound by name (see `SYSTEM_SOUNDS`), for each event.
+    pub(crate) sound_system_full: Option<String>,
+    pub(crate) sound_system_low: Option<String>,
+}
+
+impl Default for AlertSettings {
+    fn default() -> Self {
+        Self {
+            notify_full: true,
+            notify_eighty: false,
+            charge_reminder: true,
+            device_thresholds: HashMap::new(),
+            sound_system_full: None,
+            sound_system_low: None,
+        }
+    }
+}
 
 /// Sounds the user supplied, kept beside the settings so they survive an
 /// upgrade, and named plainly because a person may well go looking for them.
@@ -59,9 +110,9 @@ pub(crate) struct LowBatteryAlert {
 
 /// A failed read must not re-arm an already delivered warning. Only a valid
 /// reading above the threshold proves that the battery recovered.
-fn low_battery_due(alert: &mut LowBatteryAlert, reading: Option<u8>) -> bool {
+fn low_battery_due(alert: &mut LowBatteryAlert, reading: Option<u8>, threshold: u8) -> bool {
     match reading {
-        Some(percent) if percent >= LOW_BATTERY_THRESHOLD => {
+        Some(percent) if percent >= threshold => {
             alert.consecutive = 0;
             alert.notified = false;
             false
@@ -168,8 +219,50 @@ pub(crate) fn sound_file_path(kind: SoundKind) -> Option<std::path::PathBuf> {
 /// at a path leaves it silent, without an error. So the toast is raised silent
 /// on purpose and the file is played beside it, which from the other side of
 /// the speakers is the same notification either way.
+/// Windows sounds offered for alerts: the ones that say "something needs
+/// you" rather than "you logged on". Only those present on this machine are
+/// listed, and only these names can be played, so a setting cannot point the
+/// player anywhere else on disk.
+const SYSTEM_SOUNDS: &[&str] = &[
+    "Windows Battery Low",
+    "Windows Battery Critical",
+    "Windows Notify System Generic",
+    "Windows Notify Messaging",
+    "Windows Notify Calendar",
+    "Windows Notify Email",
+    "Windows Proximity Notification",
+    "Windows Ding",
+    "Windows Exclamation",
+    "Windows Hardware Insert",
+    "Alarm01",
+    "Alarm02",
+    "Alarm03",
+    "Ring01",
+    "chimes",
+    "chord",
+    "tada",
+];
+
+fn system_sound_path(name: &str) -> Option<std::path::PathBuf> {
+    if !SYSTEM_SOUNDS.contains(&name) {
+        return None;
+    }
+    let windows = std::env::var_os("SystemRoot").or_else(|| std::env::var_os("WINDIR"))?;
+    let path = std::path::PathBuf::from(windows).join("Media").join(format!("{name}.wav"));
+    path.is_file().then_some(path)
+}
+
+/// The Windows sounds this machine has, for the picker in Settings → Alerts.
+pub(crate) fn system_sounds() -> Vec<String> {
+    SYSTEM_SOUNDS
+        .iter()
+        .filter(|name| system_sound_path(name).is_some())
+        .map(|name| name.to_string())
+        .collect()
+}
+
 #[cfg(windows)]
-fn play_sound_file(kind: SoundKind) -> bool {
+fn play_wav(path: &std::path::Path) -> bool {
     use std::os::windows::ffi::OsStrExt;
 
     #[link(name = "winmm")]
@@ -180,9 +273,6 @@ fn play_sound_file(kind: SoundKind) -> bool {
     const SND_NODEFAULT: u32 = 0x0002;
     const SND_FILENAME: u32 = 0x0002_0000;
 
-    let Some(path) = sound_file_path(kind).filter(|p| p.is_file()) else {
-        return false;
-    };
     let wide: Vec<u16> = path
         .as_os_str()
         .encode_wide()
@@ -193,14 +283,31 @@ fn play_sound_file(kind: SoundKind) -> bool {
 }
 
 #[cfg(not(windows))]
-fn play_sound_file(_kind: SoundKind) -> bool {
+fn play_wav(_path: &std::path::Path) -> bool {
     false
+}
+
+/// The user's own file first, then the Windows sound chosen for this event.
+fn play_sound_file(shared: &Shared, kind: SoundKind) -> bool {
+    if let Some(path) = sound_file_path(kind).filter(|p| p.is_file()) {
+        return play_wav(&path);
+    }
+    let chosen = {
+        let alerts = shared.alerts.locked();
+        match kind {
+            SoundKind::Full => alerts.sound_system_full.clone(),
+            SoundKind::Low => alerts.sound_system_low.clone(),
+        }
+    };
+    chosen
+        .and_then(|name| system_sound_path(&name))
+        .is_some_and(|path| play_wav(&path))
 }
 
 /// Give a toast its sound, whichever kind is in force.
 ///
-/// A chosen file is played here and the toast is left silent; otherwise the
-/// toast carries Windows' own chime. Either way the caller just builds and
+/// A chosen file or Windows sound is played here and the toast is left
+/// silent; otherwise the toast carries Windows' own chime. Either way the caller just builds and
 /// shows it.
 pub(crate) fn with_sound<R: tauri::Runtime>(
     shared: &Shared,
@@ -210,7 +317,7 @@ pub(crate) fn with_sound<R: tauri::Runtime>(
     if !shared.notify_sound.load(Ordering::Relaxed) {
         return builder;
     }
-    if play_sound_file(kind) {
+    if play_sound_file(shared, kind) {
         return builder;
     }
     builder.sound(NOTIFICATION_SOUND)
@@ -265,13 +372,18 @@ pub(crate) fn notify_connected(app: &AppHandle, shared: &Shared, devices: &[&Dev
 /// reading proves recovery. A missing/faulty poll cannot re-arm the warning.
 pub(crate) fn notify_low_battery(app: &AppHandle, shared: &Shared, snapshot: &DeviceSnapshot) {
     let tr = shared.locale.locked().starts_with("tr");
+    let thresholds: Vec<u8> = snapshot
+        .devices
+        .iter()
+        .map(|device| low_threshold(shared, device, &charge_history_key(device, &snapshot.devices)))
+        .collect();
     let mut alerts = shared.low_battery_alerts.locked();
     let mut seen = HashSet::new();
-    for device in &snapshot.devices {
+    for (device, threshold) in snapshot.devices.iter().zip(thresholds) {
         let key = device_state_key(device);
         seen.insert(key.clone());
         let percent = device.percent.filter(|_| can_alert_for(device));
-        if !low_battery_due(alerts.entry(key.clone()).or_default(), percent) {
+        if !low_battery_due(alerts.entry(key.clone()).or_default(), percent, threshold) {
             continue;
         }
         if notification_status(app.clone()) == "disabled" {
@@ -312,7 +424,7 @@ pub(crate) fn notify_low_battery(app: &AppHandle, shared: &Shared, snapshot: &De
     }
     for (key, alert) in alerts.iter_mut() {
         if !seen.contains(key) {
-            low_battery_due(alert, None);
+            low_battery_due(alert, None, 0);
         }
     }
 }
@@ -377,6 +489,14 @@ pub(crate) fn notify_full_charge(
         pending.entry(key.clone()).or_insert(now);
     }
     pending.retain(|_, since| full_pending_is_recent(*since, now));
+    if !shared.alerts.locked().notify_full {
+        // Switched off: this charge is handled, not merely postponed until
+        // the switch comes back on.
+        for key in pending.drain().map(|(key, _)| key) {
+            notified.insert(key);
+        }
+        return;
+    }
     if pending.is_empty() || notification_status(app.clone()) == "disabled" {
         return;
     }
@@ -420,6 +540,57 @@ pub(crate) fn notify_full_charge(
     }
 }
 
+/// Show one alert toast, with its sound, and log what happened to it.
+fn show_alert(app: &AppHandle, shared: &Shared, title: &str, body: &str, kind: SoundKind) -> bool {
+    if notification_status(app.clone()) == "disabled" {
+        return false;
+    }
+    let toast = with_sound(shared, app.notification().builder().title(title).body(body), kind);
+    match toast.show() {
+        Ok(()) => {
+            devices::diagnostics::emit_line(&format!("[notify] sent: {body}"));
+            true
+        }
+        Err(err) => {
+            devices::diagnostics::emit_line(&format!("[notify] FAILED: {body} — {err}"));
+            false
+        }
+    }
+}
+
+/// A charge that has climbed to 80%: past here a lithium cell ages faster,
+/// so someone who wants it to last can take the cable out now.
+pub(crate) fn notify_eighty(app: &AppHandle, shared: &Shared, device: &DeviceReading) {
+    let product = device.display_name();
+    let (title, body) = if shared.locale.locked().starts_with("tr") {
+        ("%80 doldu".to_string(), format!("{product} %80'e ulaştı. Pil ömrü için kabloyu şimdi çıkarabilirsin."))
+    } else {
+        ("80% charged".to_string(), format!("{product} reached 80%. Unplug now to spare the battery."))
+    };
+    show_alert(app, shared, &title, &body, SoundKind::Full);
+}
+
+/// The evening reminder: at this level the device will not get through
+/// tomorrow's usual use with charge to spare. `expected` is that use, in
+/// points, and is an estimate — the toast says so.
+pub(crate) fn notify_charge_reminder(app: &AppHandle, shared: &Shared, device: &DeviceReading, expected: f32) {
+    let product = device.display_name();
+    let level = device.percent.unwrap_or(0);
+    let expected = expected.round() as u32;
+    let (title, body) = if shared.locale.locked().starts_with("tr") {
+        (
+            "Şarj hatırlatıcısı".to_string(),
+            format!("{product} yarına yetmeyebilir: şu an %{level}, yarın akşama kadar tahmini kullanım ≈ %{expected}. Bu akşam şarj etmeyi düşün."),
+        )
+    } else {
+        (
+            "Charge reminder".to_string(),
+            format!("{product} may not last tomorrow: {level}% now, estimated use until tomorrow evening ≈ {expected}%. Consider charging it tonight."),
+        )
+    };
+    show_alert(app, shared, &title, &body, SoundKind::Low);
+}
+
 pub(crate) fn announce_update(app: &AppHandle, update: &updater::UpdateInfo) {
     let tr = app
         .try_state::<Arc<Shared>>()
@@ -453,16 +624,56 @@ mod tests {
     #[test]
     fn low_battery_requires_two_consecutive_readings_and_real_recovery() {
         let mut alert = LowBatteryAlert::default();
-        assert!(!low_battery_due(&mut alert, Some(1)));
-        assert!(!low_battery_due(&mut alert, None)); // one-poll ghost
-        assert!(!low_battery_due(&mut alert, Some(19)));
-        assert!(low_battery_due(&mut alert, Some(18)));
-        assert!(!low_battery_due(&mut alert, None)); // missing does not re-arm
-        assert!(!low_battery_due(&mut alert, Some(18)));
-        assert!(!low_battery_due(&mut alert, Some(18)));
-        assert!(!low_battery_due(&mut alert, Some(20)));
-        assert!(!low_battery_due(&mut alert, Some(19)));
-        assert!(low_battery_due(&mut alert, Some(19)));
+        assert!(!low_battery_due(&mut alert, Some(1), 20));
+        assert!(!low_battery_due(&mut alert, None, 20)); // one-poll ghost
+        assert!(!low_battery_due(&mut alert, Some(19), 20));
+        assert!(low_battery_due(&mut alert, Some(18), 20));
+        assert!(!low_battery_due(&mut alert, None, 20)); // missing does not re-arm
+        assert!(!low_battery_due(&mut alert, Some(18), 20));
+        assert!(!low_battery_due(&mut alert, Some(18), 20));
+        assert!(!low_battery_due(&mut alert, Some(20), 20));
+        assert!(!low_battery_due(&mut alert, Some(19), 20));
+        assert!(low_battery_due(&mut alert, Some(19), 20));
+    }
+
+    #[test]
+    fn each_kind_warns_at_its_own_level_unless_the_user_chose_one() {
+        assert_eq!(default_low_threshold(DeviceKind::Mouse), 20);
+        assert_eq!(default_low_threshold(DeviceKind::Keyboard), 15);
+        assert_eq!(default_low_threshold(DeviceKind::Headset), 10);
+        let shared = Shared::new();
+        let mut headset = DeviceReading::ok(devices::Brand::new("Razer"), "BlackShark", "2.4 GHz", 12, false);
+        headset.kind = DeviceKind::Headset;
+        assert_eq!(low_threshold(&shared, &headset, "model:razer:blackshark"), 10);
+        shared.alerts.locked().device_thresholds.insert("model:razer:blackshark".into(), 30);
+        assert_eq!(low_threshold(&shared, &headset, "model:razer:blackshark"), 30);
+        // A nonsense level falls back rather than silencing or spamming.
+        shared.alerts.locked().device_thresholds.insert("model:razer:blackshark".into(), 0);
+        assert_eq!(low_threshold(&shared, &headset, "model:razer:blackshark"), 10);
+        // A headset at 12% is low only once its own threshold says so.
+        let mut alert = LowBatteryAlert::default();
+        assert!(!low_battery_due(&mut alert, Some(12), 10));
+        assert!(!low_battery_due(&mut alert, Some(12), 10));
+    }
+
+    #[test]
+    fn alert_settings_from_an_older_file_keep_their_defaults() {
+        let old: AlertSettings = serde_json::from_str(r#"{"locale":"tr","pollSeconds":60}"#).unwrap();
+        assert_eq!(old, AlertSettings::default());
+        assert!(old.notify_full && old.charge_reminder && !old.notify_eighty);
+        let set: AlertSettings =
+            serde_json::from_str(r#"{"notifyEighty":true,"deviceThresholds":{"model:a:b":25}}"#).unwrap();
+        assert!(set.notify_eighty);
+        assert_eq!(set.device_thresholds.get("model:a:b"), Some(&25));
+    }
+
+    #[test]
+    fn only_listed_windows_sounds_can_be_played() {
+        assert_eq!(system_sound_path("..\\..\\secret"), None);
+        assert_eq!(system_sound_path("notepad"), None);
+        for name in system_sounds() {
+            assert!(SYSTEM_SOUNDS.contains(&name.as_str()));
+        }
     }
 
     #[test]

@@ -17,6 +17,7 @@ import {
   isTauri,
   openAppStore,
   setExperimentalDevices,
+  setAlertSettings,
   setAutoUpdateCheck,
   setNotificationSound,
   setPollSeconds,
@@ -51,6 +52,16 @@ export interface Settings {
   experimentalDevices: boolean;
   /** Let the tray process look for a new version once a day. */
   autoUpdateCheck: boolean;
+  /** Toast when a charge completes, and (optionally) when it passes 80%. */
+  notifyFull: boolean;
+  notifyEighty: boolean;
+  /** Evening toast when a device will not last until tomorrow evening. */
+  chargeReminder: boolean;
+  /** Each device's own warning level, by history key. */
+  deviceThresholds: Record<string, number>;
+  /** A Windows sound for each alert, used when no file is chosen. */
+  soundSystemFull: string | null;
+  soundSystemLow: string | null;
   /** Names of the chosen sound files, for showing which is which. The files
    *  themselves live beside the settings, written by Rust. */
   soundFileFull: string | null;
@@ -73,6 +84,12 @@ const DEFAULTS: Settings = {
   notificationSound: true,
   experimentalDevices: false,
   autoUpdateCheck: true,
+  notifyFull: true,
+  notifyEighty: false,
+  chargeReminder: true,
+  deviceThresholds: {},
+  soundSystemFull: null,
+  soundSystemLow: null,
   soundFileFull: null,
   soundFileLow: null,
   backgroundImage: null,
@@ -134,6 +151,16 @@ function fileName(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.slice(0, 120) : null;
 }
 
+/** Whole percentages from 5 to 90, keyed by history key; anything else is dropped. */
+function thresholds(value: unknown): Record<string, number> {
+  if (!value || typeof value !== "object") return {};
+  const out: Record<string, number> = {};
+  for (const [key, level] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof level === "number" && Number.isInteger(level) && level >= 5 && level <= 90) out[key] = level;
+  }
+  return out;
+}
+
 function dataUri(value: unknown): string | null {
   return typeof value === "string" && value.startsWith("data:image/") ? value : null;
 }
@@ -172,6 +199,12 @@ function sanitize(raw: unknown): Settings {
     notificationSound: value.notificationSound !== false,
     experimentalDevices: value.experimentalDevices === true,
     autoUpdateCheck: value.autoUpdateCheck !== false,
+    notifyFull: value.notifyFull !== false,
+    notifyEighty: value.notifyEighty === true,
+    chargeReminder: value.chargeReminder !== false,
+    deviceThresholds: thresholds(value.deviceThresholds),
+    soundSystemFull: fileName(value.soundSystemFull),
+    soundSystemLow: fileName(value.soundSystemLow),
     soundFileFull: fileName(value.soundFileFull),
     soundFileLow: fileName(value.soundFileLow),
     backgroundImage: dataUri(value.backgroundImage),
@@ -259,6 +292,28 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     if (!ready) return;
     void setAutoUpdateCheck(settings.autoUpdateCheck);
   }, [ready, settings.autoUpdateCheck]);
+
+  // The tray raises these toasts with the window closed, so every change is
+  // handed to it at once (it also reads them from the store at launch).
+  useEffect(() => {
+    if (!ready) return;
+    void setAlertSettings({
+      notifyFull: settings.notifyFull,
+      notifyEighty: settings.notifyEighty,
+      chargeReminder: settings.chargeReminder,
+      deviceThresholds: settings.deviceThresholds,
+      soundSystemFull: settings.soundSystemFull,
+      soundSystemLow: settings.soundSystemLow,
+    });
+  }, [
+    ready,
+    settings.notifyFull,
+    settings.notifyEighty,
+    settings.chargeReminder,
+    settings.deviceThresholds,
+    settings.soundSystemFull,
+    settings.soundSystemLow,
+  ]);
 
   // Painted before `ready` too, so the first frame is not the wrong theme.
   useEffect(() => {

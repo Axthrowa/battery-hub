@@ -94,6 +94,10 @@ pub(crate) fn load_settings_from_store(app: &AppHandle, shared: &Shared) {
     if let Some(on) = value.get("notificationSound").and_then(|v| v.as_bool()) {
         shared.notify_sound.store(on, Ordering::Relaxed);
     }
+    match serde_json::from_value::<crate::notify::AlertSettings>(value.clone()) {
+        Ok(alerts) => *shared.alerts.locked() = alerts,
+        Err(err) => devices::diagnostics::emit_line(&format!("[settings] alert settings unreadable: {err}")),
+    }
     devices::set_experimental(
         value
             .get("experimentalDevices")
@@ -172,6 +176,7 @@ pub(crate) fn flush_state(app: &AppHandle, reason: &str) -> bool {
     });
 
     store_write(app, SESSION_KEY, payload);
+    crate::samples::save(app, &shared, now_ms(), true);
     true
 }
 

@@ -101,6 +101,16 @@ pub struct DeviceReading {
     pub drain_ms: Option<u64>,
     /// True once the device has begun its next charge and the runtime is final.
     pub battery_runtime_complete: bool,
+    /// The key its charge history and battery history are kept under, so the
+    /// WebView can ask for them and set this device's own warning level.
+    pub history_key: Option<String>,
+    /// The level this device warns below: its own, or its kind's default.
+    pub low_threshold: Option<u8>,
+    /// Hours of use per full charge over the last measured cycles, and the
+    /// capacity that implies against the first ones. Estimates; `None` until
+    /// enough cycles have been measured.
+    pub hours_per_full: Option<f32>,
+    pub health_percent: Option<u8>,
     /// Sensor settings read back from a mouse that exposes them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mouse_config: Option<MouseConfig>,
@@ -144,6 +154,10 @@ impl DeviceReading {
             drain_points: None,
             drain_ms: None,
             battery_runtime_complete: false,
+            history_key: None,
+            low_threshold: None,
+            hours_per_full: None,
+            health_percent: None,
             mouse_config: None,
             transport: transport.into(),
             product,
@@ -298,6 +312,10 @@ impl DeviceReading {
             drain_points: None,
             drain_ms: None,
             battery_runtime_complete: false,
+            history_key: None,
+            low_threshold: None,
+            hours_per_full: None,
+            health_percent: None,
             mouse_config: None,
             transport: transport.into(),
             product,
