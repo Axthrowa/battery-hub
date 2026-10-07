@@ -168,13 +168,8 @@ pub(crate) fn set_notification_sound_file(kind: SoundKind, data: Option<Vec<u8>>
 /// arrives — which is otherwise a matter of waiting for a battery to run down.
 #[tauri::command]
 pub(crate) fn test_notification_sound(app: AppHandle, state: State<'_, Arc<Shared>>, kind: SoundKind) {
-    let tr = state.locale.locked().starts_with("tr");
-    let (title, body) = match (tr, kind) {
-        (true, SoundKind::Full) => ("Battery Hub", "Şarj tamamlandı — ses denemesi"),
-        (true, SoundKind::Low) => ("Battery Hub", "Düşük pil — ses denemesi"),
-        (false, SoundKind::Full) => ("Battery Hub", "Charging complete — sound test"),
-        (false, SoundKind::Low) => ("Battery Hub", "Low battery — sound test"),
-    };
+    let lang = crate::i18n::Lang::of(&state.locale.locked());
+    let (title, body) = ("Battery Hub", lang.sound_test(matches!(kind, SoundKind::Full)));
     let toast = with_sound(
         &state,
         app.notification().builder().title(title).body(body),

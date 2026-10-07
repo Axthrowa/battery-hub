@@ -19,8 +19,9 @@ fn tooltip_for(snapshot: Option<&DeviceSnapshot>, locale: &str) -> String {
     let Some(snap) = snapshot else {
         return "Battery Hub".to_string();
     };
+    let lang = crate::i18n::Lang::of(locale);
     if snap.online.is_empty() {
-        return "Battery Hub: offline".to_string();
+        return lang.tooltip_offline().to_string();
     }
     let lines = snap
         .online
@@ -29,8 +30,7 @@ fn tooltip_for(snapshot: Option<&DeviceSnapshot>, locale: &str) -> String {
         .collect::<Vec<_>>()
         .join(" | ");
     let tip = match tray_battery::lowest_percent(snap) {
-        Some(lowest) if locale.starts_with("tr") => format!("En düşük pil %{lowest} | {lines}"),
-        Some(lowest) => format!("Lowest battery {lowest}% | {lines}"),
+        Some(lowest) => format!("{} | {lines}", lang.tooltip_lowest(lowest)),
         None => lines,
     };
     // Windows notification-area tooltips are short. Keep the update valid even
@@ -207,7 +207,11 @@ pub(crate) fn show_tray_card(app: &AppHandle, position: PhysicalPosition<f64>) {
 }
 
 pub(crate) fn apply_tray(app: &AppHandle, shared: &Shared) {
-    let snapshot = shared.last_snapshot.locked().clone();
+    let snapshot = shared
+        .last_snapshot
+        .locked()
+        .clone()
+        .map(|snapshot| crate::notify::shown(shared, &snapshot));
     let locale = shared.locale.locked().clone();
     let tip = tooltip_for(snapshot.as_ref(), &locale);
     let fingerprint = snapshot.as_ref().map(tray_fingerprint).unwrap_or_default();

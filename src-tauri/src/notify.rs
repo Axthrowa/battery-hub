@@ -64,6 +64,36 @@ pub(crate) struct AlertSettings {
     pub(crate) push_low: bool,
     pub(crate) push_full: bool,
     pub(crate) push_reminder: bool,
+    /// Devices hidden in the panel: card identity to history key. A hidden
+    /// device is left out of the tray icon, the tooltip and every alert.
+    pub(crate) hidden_devices: HashMap<String, String>,
+}
+
+impl AlertSettings {
+    pub(crate) fn hides(&self, history_key: &str) -> bool {
+        !history_key.is_empty() && self.hidden_devices.values().any(|key| key == history_key)
+    }
+}
+
+/// Whether the user hid this device. Uses the key the history pass gave it,
+/// so a pair of twins can be told apart.
+pub(crate) fn is_hidden(shared: &Shared, device: &DeviceReading, snapshot: &[DeviceReading]) -> bool {
+    let alerts = shared.alerts.locked();
+    if alerts.hidden_devices.is_empty() {
+        return false;
+    }
+    match &device.history_key {
+        Some(key) => alerts.hides(key),
+        None => alerts.hides(&charge_history_key(device, snapshot)),
+    }
+}
+
+/// The snapshot as the tray shows it: without the devices the user hid.
+pub(crate) fn shown(shared: &Shared, snapshot: &DeviceSnapshot) -> DeviceSnapshot {
+    let mut shown = snapshot.clone();
+    shown.devices.retain(|device| !is_hidden(shared, device, &snapshot.devices));
+    shown.online.retain(|device| !is_hidden(shared, device, &snapshot.devices));
+    shown
 }
 
 impl Default for AlertSettings {
@@ -81,6 +111,7 @@ impl Default for AlertSettings {
             push_low: true,
             push_full: false,
             push_reminder: true,
+            hidden_devices: HashMap::new(),
         }
     }
 }
@@ -419,17 +450,13 @@ pub(crate) fn notify_connected(app: &AppHandle, shared: &Shared, devices: &[&Dev
     if gaming(shared) {
         return;
     }
-    let tr = shared.locale.locked().starts_with("tr");
-    let summary = devices
+    let lang = crate::i18n::Lang::of(&shared.locale.locked());
+    let body = devices
         .iter()
         .map(|device| device.tray_line())
         .collect::<Vec<_>>()
         .join(", ");
-    let (title, body) = if tr {
-        ("Cihaz bağlandı".to_string(), summary)
-    } else {
-        ("Device connected".to_string(), summary)
-    };
+    let title = lang.connected_title();
     if let Err(err) = app.notification().builder().title(title).body(body).show() {
         eprintln!("notification failed: {err}");
     }
@@ -438,7 +465,7 @@ pub(crate) fn notify_connected(app: &AppHandle, shared: &Shared, devices: &[&Dev
 /// Warn once after two consecutive low readings, and again only after a valid
 /// reading proves recovery. A missing/faulty poll cannot re-arm the warning.
 pub(crate) fn notify_low_battery(app: &AppHandle, shared: &Shared, snapshot: &DeviceSnapshot) {
-    let tr = shared.locale.locked().starts_with("tr");
+    let lang = crate::i18n::Lang::of(&shared.locale.locked());
     let thresholds: Vec<u8> = snapshot
         .devices
         .iter()
@@ -472,16 +499,9 @@ pub(crate) fn notify_low_battery(app: &AppHandle, shared: &Shared, snapshot: &De
         let Some(percent) = percent else {
             continue;
         };
-        let level = device.level_text().unwrap_or_else(|| format!("%{percent}"));
+        let approximate = device.level_text().is_some_and(|text| text.starts_with('~'));
         let product = device.display_name();
-        let (title, body) = if tr {
-            (
-                "Düşük pil",
-                format!("{product} pil seviyesi {level} seviyesinde"),
-            )
-        } else {
-            ("Low battery", format!("{product} battery is at {}%", level.trim_start_matches('%')))
-        };
+        let (title, body) = lang.low(&product, &lang.level(percent, approximate));
         if !alert.pushed {
             alert.pushed = true;
             crate::push::send(shared, crate::push::PushEvent::Low, title, &body);
@@ -555,7 +575,7 @@ pub(crate) fn notify_full_charge(
     snapshot: &DeviceSnapshot,
     finished: &[String],
 ) {
-    let tr = shared.locale.locked().starts_with("tr");
+    let lang = crate::i18n::Lang::of(&shared.locale.locked());
     let mut notified = shared.full_charge_notified.locked();
     let mut pending = shared.full_charge_pending.locked();
     let now = now_ms();
@@ -602,24 +622,17 @@ pub(crate) fn notify_full_charge(
             continue;
         }
         let product = device.display_name();
-        let (title, body) = if tr {
-            ("Şarj tamamlandı".to_string(), format!("{product} tam dolu"))
-        } else {
-            (
-                "Charging complete".to_string(),
-                format!("{product} is fully charged"),
-            )
-        };
+        let (title, body) = lang.full(&product);
         let toast = with_sound(
             shared,
-            app.notification().builder().title(&title).body(&body),
+            app.notification().builder().title(title).body(&body),
             SoundKind::Full,
         );
         match toast.show() {
             Ok(()) => {
                 pending.remove(&key);
                 devices::diagnostics::emit_line(&format!("[notify] sent: {body}"));
-                crate::push::send(shared, crate::push::PushEvent::Full, &title, &body);
+                crate::push::send(shared, crate::push::PushEvent::Full, title, &body);
             }
             Err(err) => {
                 devices::diagnostics::emit_line(&format!("[notify] FAILED: {body} — {err}"));
@@ -652,11 +665,7 @@ fn show_alert(app: &AppHandle, shared: &Shared, title: &str, body: &str, kind: S
 /// what someone mid-match needs to read.
 fn show_critical(app: &AppHandle, shared: &Shared, device: &DeviceReading, level: u8) {
     let product = device.display_name();
-    let (title, body) = if shared.locale.locked().starts_with("tr") {
-        ("Kritik pil".to_string(), format!("{product} %{level}"))
-    } else {
-        ("Critical battery".to_string(), format!("{product} {level}%"))
-    };
+    let (title, body) = crate::i18n::Lang::of(&shared.locale.locked()).critical(&product, level);
     match app.notification().builder().title(title).body(&body).show() {
         Ok(()) => devices::diagnostics::emit_line(&format!("[notify] in-game: {body}")),
         Err(err) => devices::diagnostics::emit_line(&format!("[notify] in-game FAILED: {body} — {err}")),
@@ -667,11 +676,7 @@ fn show_critical(app: &AppHandle, shared: &Shared, device: &DeviceReading, level
 /// so someone who wants it to last can take the cable out now.
 pub(crate) fn notify_eighty(app: &AppHandle, shared: &Shared, device: &DeviceReading) {
     let product = device.display_name();
-    let (title, body) = if shared.locale.locked().starts_with("tr") {
-        ("%80 doldu".to_string(), format!("{product} %80'e ulaştı. Pil ömrü için kabloyu şimdi çıkarabilirsin."))
-    } else {
-        ("80% charged".to_string(), format!("{product} reached 80%. Unplug now to spare the battery."))
-    };
+    let (title, body) = crate::i18n::Lang::of(&shared.locale.locked()).eighty(&product);
     show_alert(app, shared, &title, &body, SoundKind::Full);
 }
 
@@ -682,19 +687,9 @@ pub(crate) fn notify_charge_reminder(app: &AppHandle, shared: &Shared, device: &
     let product = device.display_name();
     let level = device.percent.unwrap_or(0);
     let expected = expected.round() as u32;
-    let (title, body) = if shared.locale.locked().starts_with("tr") {
-        (
-            "Şarj hatırlatıcısı".to_string(),
-            format!("{product} yarına yetmeyebilir: şu an %{level}, yarın akşama kadar tahmini kullanım ≈ %{expected}. Bu akşam şarj etmeyi düşün."),
-        )
-    } else {
-        (
-            "Charge reminder".to_string(),
-            format!("{product} may not last tomorrow: {level}% now, estimated use until tomorrow evening ≈ {expected}%. Consider charging it tonight."),
-        )
-    };
-    crate::push::send(shared, crate::push::PushEvent::Reminder, &title, &body);
-    show_alert(app, shared, &title, &body, SoundKind::Low);
+    let (title, body) = crate::i18n::Lang::of(&shared.locale.locked()).reminder(&product, level, expected);
+    crate::push::send(shared, crate::push::PushEvent::Reminder, title, &body);
+    show_alert(app, shared, title, &body, SoundKind::Low);
 }
 
 /// Says whether the toast went out; a game holds it back for the next check.
@@ -702,26 +697,11 @@ pub(crate) fn announce_update(app: &AppHandle, update: &updater::UpdateInfo) -> 
     if app.try_state::<Arc<Shared>>().is_some_and(|shared| gaming(&shared)) {
         return false;
     }
-    let tr = app
+    let lang = app
         .try_state::<Arc<Shared>>()
-        .map(|shared| {
-            shared
-                .locale
-                .locked()
-                .starts_with("tr")
-        })
-        .unwrap_or(true);
-    let (title, body) = if tr {
-        (
-            "Güncelleme var".to_string(),
-            format!("Battery Hub {} hazır. Ayarlar > Genel'den kurabilirsin.", update.version),
-        )
-    } else {
-        (
-            "Update available".to_string(),
-            format!("Battery Hub {} is ready. Install it from Settings > General.", update.version),
-        )
-    };
+        .map(|shared| crate::i18n::Lang::of(&shared.locale.locked()))
+        .unwrap_or(crate::i18n::Lang::Tr);
+    let (title, body) = lang.update(&update.version);
     match app.notification().builder().title(title).body(body).show() {
         Ok(()) => true,
         Err(err) => {
@@ -797,6 +777,16 @@ mod tests {
             serde_json::from_str(r#"{"notifyEighty":true,"deviceThresholds":{"model:a:b":25}}"#).unwrap();
         assert!(set.notify_eighty);
         assert_eq!(set.device_thresholds.get("model:a:b"), Some(&25));
+    }
+
+    #[test]
+    fn hidden_devices_are_matched_by_history_key() {
+        let set: AlertSettings =
+            serde_json::from_str(r#"{"hiddenDevices":{"Logitech G305":"model:logitech:g305","Old pad":""}}"#).unwrap();
+        assert!(set.hides("model:logitech:g305"));
+        assert!(!set.hides("model:logitech:g502"));
+        assert!(!set.hides(""), "a card hidden before it had a key hides nothing else");
+        assert!(!AlertSettings::default().hides("model:logitech:g305"));
     }
 
     #[test]

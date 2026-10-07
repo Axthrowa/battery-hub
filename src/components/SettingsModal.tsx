@@ -1,9 +1,11 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import type { CSSProperties, ReactNode } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { intlLocale, LOCALES } from "../i18n/locales";
+import { useDialog } from "../hooks/useDialog";
 import { ACCENTS, BACKGROUNDS, POLL_OPTIONS } from "../i18n/resources";
-import type { Background, Locale } from "../i18n/resources";
+import type { Background } from "../i18n/resources";
 import { useSettings } from "../context/SettingsContext";
 import {
   checkForUpdate,
@@ -43,10 +45,6 @@ interface SettingsModalProps {
   requestImage: (which: "background" | "devices") => Promise<string | null>;
 }
 
-const LOCALES: { id: Locale; labelKey: "turkish" | "english"; flag: string }[] = [
-  { id: "tr", labelKey: "turkish", flag: "TR" },
-  { id: "en", labelKey: "english", flag: "EN" },
-];
 
 // The tile shows the ground itself, drawn by the same CSS the window uses, so
 // what is on the button is what the panel becomes.
@@ -204,15 +202,19 @@ function Toggle({
   checked: boolean;
   onChange: (value: boolean) => void;
 }) {
+  const id = useId();
   return (
     <label className="settings-toggle flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/10 bg-ink-800 p-3.5">
       <span>
-        <span className="block text-sm text-neutral-200">{label}</span>
-        <span className="block text-xs text-neutral-500">{hint}</span>
+        <span id={`${id}-label`} className="block text-sm text-neutral-200">{label}</span>
+        <span id={`${id}-hint`} className="block text-xs text-neutral-500">{hint}</span>
       </span>
       <span className="relative inline-flex shrink-0">
         <input
           type="checkbox"
+          role="switch"
+          aria-labelledby={`${id}-label`}
+          aria-describedby={`${id}-hint`}
           className="peer sr-only"
           checked={checked}
           onChange={(event) => onChange(event.target.checked)}
@@ -683,7 +685,7 @@ function UpdateSection({ visible }: { visible: boolean }) {
   const available = status?.available ?? null;
   const lastChecked = status?.lastCheckMs
     ? t("updateLastChecked", {
-        time: new Date(status.lastCheckMs).toLocaleString(settings.locale === "tr" ? "tr-TR" : "en-GB"),
+        time: new Date(status.lastCheckMs).toLocaleString(intlLocale(settings.locale)),
       })
     : t("updateNever");
 
@@ -855,24 +857,24 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
     if (uri) await update({ [which === "background" ? "backgroundImage" : "devicesImage"]: uri });
   };
 
+  const panel = useDialog<HTMLDivElement>(open, onClose);
   if (!open) return null;
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm sm:items-center"
       onClick={onClose}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") onClose();
-      }}
     >
       <div
+        ref={panel}
         className="settings-panel"
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-title"
+        tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
       >
-        <header className="settings-header">
+        <div className="settings-header">
           <div>
             <p className="section-kicker">BATTERY HUB</p>
             <h2 id="settings-title">{t("settings")}</h2>
@@ -886,34 +888,66 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
           >
             ✕
           </button>
-        </header>
+        </div>
 
-        <nav className="settings-nav" aria-label={t("settingsSections")}>
+        <div
+          className="settings-nav"
+          role="tablist"
+          aria-label={t("settingsSections")}
+          onKeyDown={(event) => {
+            // Arrow keys walk the tabs, Home and End jump to the ends.
+            const at = SETTINGS_TABS.findIndex((item) => item.id === activeTab);
+            const to =
+              event.key === "ArrowRight" || event.key === "ArrowDown"
+                ? (at + 1) % SETTINGS_TABS.length
+                : event.key === "ArrowLeft" || event.key === "ArrowUp"
+                  ? (at - 1 + SETTINGS_TABS.length) % SETTINGS_TABS.length
+                  : event.key === "Home"
+                    ? 0
+                    : event.key === "End"
+                      ? SETTINGS_TABS.length - 1
+                      : -1;
+            if (to === -1) return;
+            event.preventDefault();
+            setActiveTab(SETTINGS_TABS[to].id);
+            document.getElementById(`settings-tab-${SETTINGS_TABS[to].id}`)?.focus();
+          }}
+        >
           {SETTINGS_TABS.map((item) => (
             <button
               key={item.id}
+              id={`settings-tab-${item.id}`}
               type="button"
+              role="tab"
               className={`settings-tab${activeTab === item.id ? " is-active" : ""}`}
-              aria-pressed={activeTab === item.id}
+              aria-selected={activeTab === item.id}
+              aria-controls="settings-tabpanel"
+              tabIndex={activeTab === item.id ? 0 : -1}
               onClick={() => setActiveTab(item.id)}
             >
               {t(item.labelKey)}
             </button>
           ))}
-        </nav>
+        </div>
 
-        <div className="settings-content" key={activeTab}>
+        <div
+          className="settings-content"
+          key={activeTab}
+          id="settings-tabpanel"
+          role="tabpanel"
+          aria-labelledby={`settings-tab-${activeTab}`}
+        >
           <div hidden={activeTab !== "general"}>
           <Section title={t("language")}>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2" role="group" aria-label={t("language")}>
               {LOCALES.map((item) => (
                 <Choice
                   key={item.id}
                   active={settings.locale === item.id}
                   onClick={() => void update({ locale: item.id })}
                 >
-                  <span className="mr-2 text-xs font-semibold opacity-70">{item.flag}</span>
-                  {t(item.labelKey)}
+                  <span className="mr-2 text-xs font-semibold opacity-70" aria-hidden>{item.short}</span>
+                  <span lang={item.id}>{item.name}</span>
                 </Choice>
               ))}
             </div>
@@ -1308,7 +1342,7 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
           </div>
         </div>
 
-        <footer className="settings-footer">
+        <div className="settings-footer">
           <button
             type="button"
             onClick={onClose}
@@ -1316,7 +1350,7 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
           >
             {t("done")}
           </button>
-        </footer>
+        </div>
       </div>
     </div>
   );

@@ -9,6 +9,7 @@ mod device_watch;
 mod devices;
 mod export;
 mod history;
+mod i18n;
 mod image_db;
 mod images;
 mod notify;
