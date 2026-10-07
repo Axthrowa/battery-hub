@@ -10,6 +10,7 @@ import {
   createDeviceReport,
   deviceReportCanSend,
   exportCsv,
+  setGlobalShortcut,
   systemSounds,
   getUpdateStatus,
   installUpdate,
@@ -20,6 +21,7 @@ import {
   testNotificationSound,
 } from "../lib/bridge";
 import type { NotificationStatus, SoundKind, UpdateStatus } from "../lib/bridge";
+import { DEFAULT_SHORTCUT, acceleratorFrom } from "../lib/shortcut";
 
 import type { InterfaceTheme, Theme } from "../context/SettingsContext";
 
@@ -241,6 +243,82 @@ function SystemSoundSelect({
         ))}
       </select>
     </label>
+  );
+}
+
+/**
+ * Settings → General: the global shortcut. "Change" listens for the next key
+ * chord; the tray registers it, and if Windows refuses (another app holds it)
+ * the old one stays and the reason is shown.
+ */
+function ShortcutSection() {
+  const { t } = useTranslation();
+  const { settings, update } = useSettings();
+  const [listening, setListening] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const field = useRef<HTMLButtonElement>(null);
+
+  const save = async (shortcut: string) => {
+    setError(null);
+    try {
+      await setGlobalShortcut(shortcut);
+      await update({ globalShortcut: shortcut });
+    } catch (err) {
+      setError(t("shortcutRefused", { error: String(err) }));
+    }
+  };
+
+  return (
+    <Section title={t("shortcutTitle")} hint={t("shortcutHint")}>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          ref={field}
+          type="button"
+          aria-label={t("shortcutChange")}
+          onClick={() => {
+            setListening(true);
+            setError(null);
+          }}
+          onBlur={() => setListening(false)}
+          onKeyDown={(event) => {
+            if (!listening) return;
+            event.preventDefault();
+            if (event.key === "Escape") {
+              setListening(false);
+              return;
+            }
+            const accelerator = acceleratorFrom(event);
+            if (!accelerator) return;
+            setListening(false);
+            void save(accelerator);
+          }}
+          className={`min-w-[9rem] rounded-lg border px-3 py-1.5 text-left font-mono text-xs transition ${
+            listening ? "border-accent/70 text-accent" : "border-white/10 text-neutral-100 hover:border-white/25"
+          }`}
+        >
+          {listening ? t("shortcutListening") : settings.globalShortcut || t("shortcutOff")}
+        </button>
+        <button
+          type="button"
+          onClick={() => void save(DEFAULT_SHORTCUT)}
+          className="rounded-lg border border-white/10 px-2.5 py-1 text-xs text-neutral-300 transition hover:border-white/25"
+        >
+          {t("shortcutDefault")}
+        </button>
+        <button
+          type="button"
+          onClick={() => void save("")}
+          className="rounded-lg border border-white/10 px-2.5 py-1 text-xs text-neutral-300 transition hover:border-white/25"
+        >
+          {t("shortcutTurnOff")}
+        </button>
+      </div>
+      {error ? (
+        <p className="mt-2 text-xs text-red-400" role="status">
+          {error}
+        </p>
+      ) : null}
+    </Section>
   );
 }
 
@@ -777,6 +855,12 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
                 onChange={(value) => void update({ chargeReminder: value })}
               />
               <Toggle
+                label={t("gameMode")}
+                hint={t("gameModeHint")}
+                checked={settings.gameMode}
+                onChange={(value) => void update({ gameMode: value })}
+              />
+              <Toggle
                 label={t("notificationSound")}
                 hint={t("notificationSoundHint")}
                 checked={settings.notificationSound}
@@ -870,6 +954,10 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
 
           <div className="mt-5">
             <UpdateSection visible={open && activeTab === "general"} />
+          </div>
+
+          <div className="mt-5">
+            <ShortcutSection />
           </div>
 
           <div className="mt-5">

@@ -62,6 +62,10 @@ export interface Settings {
   /** A Windows sound for each alert, used when no file is chosen. */
   soundSystemFull: string | null;
   soundSystemLow: string | null;
+  /** Hold toasts back while a full-screen game runs. */
+  gameMode: boolean;
+  /** Opens the tray card from anywhere; "" is off. Registered by the tray. */
+  globalShortcut: string;
   /** Names of the chosen sound files, for showing which is which. The files
    *  themselves live beside the settings, written by Rust. */
   soundFileFull: string | null;
@@ -90,6 +94,8 @@ const DEFAULTS: Settings = {
   deviceThresholds: {},
   soundSystemFull: null,
   soundSystemLow: null,
+  gameMode: true,
+  globalShortcut: "Ctrl+Alt+B",
   soundFileFull: null,
   soundFileLow: null,
   backgroundImage: null,
@@ -205,6 +211,11 @@ function sanitize(raw: unknown): Settings {
     deviceThresholds: thresholds(value.deviceThresholds),
     soundSystemFull: fileName(value.soundSystemFull),
     soundSystemLow: fileName(value.soundSystemLow),
+    gameMode: value.gameMode !== false,
+    globalShortcut:
+      typeof value.globalShortcut === "string" && value.globalShortcut.length <= 40
+        ? value.globalShortcut
+        : DEFAULTS.globalShortcut,
     soundFileFull: fileName(value.soundFileFull),
     soundFileLow: fileName(value.soundFileLow),
     backgroundImage: dataUri(value.backgroundImage),
@@ -304,6 +315,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       deviceThresholds: settings.deviceThresholds,
       soundSystemFull: settings.soundSystemFull,
       soundSystemLow: settings.soundSystemLow,
+      gameMode: settings.gameMode,
     });
   }, [
     ready,
@@ -313,6 +325,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     settings.deviceThresholds,
     settings.soundSystemFull,
     settings.soundSystemLow,
+    settings.gameMode,
   ]);
 
   // Painted before `ready` too, so the first frame is not the wrong theme.

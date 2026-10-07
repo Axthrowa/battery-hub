@@ -55,6 +55,8 @@ pub(crate) struct AlertSettings {
     /// A Windows sound by name (see `SYSTEM_SOUNDS`), for each event.
     pub(crate) sound_system_full: Option<String>,
     pub(crate) sound_system_low: Option<String>,
+    /// Hold back toasts while a full-screen game or presentation runs.
+    pub(crate) game_mode: bool,
 }
 
 impl Default for AlertSettings {
@@ -66,6 +68,7 @@ impl Default for AlertSettings {
             device_thresholds: HashMap::new(),
             sound_system_full: None,
             sound_system_low: None,
+            game_mode: true,
         }
     }
 }
@@ -106,6 +109,50 @@ const NOTIFICATION_SOUND: &str = "Default";
 pub(crate) struct LowBatteryAlert {
     consecutive: u8,
     notified: bool,
+    /// The quiet in-game warning at `CRITICAL_LEVEL` was given.
+    critical: bool,
+}
+
+/// The one level that interrupts a game: a device this low is about to stop.
+pub(crate) const CRITICAL_LEVEL: u8 = 5;
+
+/// Windows' own answer to "may I interrupt?": a full-screen Direct3D app, any
+/// other full-screen app, or presentation mode. It is the same signal the
+/// shell uses to hold its own toasts, so a borderless game that Windows does
+/// not count as full screen is not counted here either.
+#[cfg(windows)]
+fn full_screen_busy() -> bool {
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SHQueryUserNotificationState(state: *mut i32) -> i32;
+    }
+    const QUNS_BUSY: i32 = 2;
+    const QUNS_RUNNING_D3D_FULL_SCREEN: i32 = 3;
+    const QUNS_PRESENTATION_MODE: i32 = 4;
+    let mut state = 0;
+    let answered = unsafe { SHQueryUserNotificationState(&mut state) } == 0;
+    answered && matches!(state, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
+}
+
+#[cfg(not(windows))]
+fn full_screen_busy() -> bool {
+    false
+}
+
+/// Game mode is on and something is running full screen right now.
+pub(crate) fn gaming(shared: &Shared) -> bool {
+    shared.alerts.locked().game_mode && full_screen_busy()
+}
+
+/// Whether a low reading during a game earns the quiet critical warning, and
+/// whether the ordinary warning must wait until the game ends.
+fn in_game_low(alert: &mut LowBatteryAlert, percent: u8) -> bool {
+    if percent <= CRITICAL_LEVEL && !alert.critical {
+        alert.critical = true;
+        true
+    } else {
+        false
+    }
 }
 
 /// A failed read must not re-arm an already delivered warning. Only a valid
@@ -115,6 +162,7 @@ fn low_battery_due(alert: &mut LowBatteryAlert, reading: Option<u8>, threshold: 
         Some(percent) if percent >= threshold => {
             alert.consecutive = 0;
             alert.notified = false;
+            alert.critical = false;
             false
         }
         Some(_) => {
@@ -352,6 +400,9 @@ pub(crate) fn newly_connected<'a>(
 }
 
 pub(crate) fn notify_connected(app: &AppHandle, shared: &Shared, devices: &[&DeviceReading]) {
+    if gaming(shared) {
+        return;
+    }
     let tr = shared.locale.locked().starts_with("tr");
     let summary = devices
         .iter()
@@ -377,13 +428,29 @@ pub(crate) fn notify_low_battery(app: &AppHandle, shared: &Shared, snapshot: &De
         .iter()
         .map(|device| low_threshold(shared, device, &charge_history_key(device, &snapshot.devices)))
         .collect();
+    let in_game = gaming(shared);
     let mut alerts = shared.low_battery_alerts.locked();
     let mut seen = HashSet::new();
     for (device, threshold) in snapshot.devices.iter().zip(thresholds) {
         let key = device_state_key(device);
         seen.insert(key.clone());
         let percent = device.percent.filter(|_| can_alert_for(device));
-        if !low_battery_due(alerts.entry(key.clone()).or_default(), percent, threshold) {
+        let alert = alerts.entry(key.clone()).or_default();
+        if in_game {
+            // The ordinary warning waits for the game to end; only a device
+            // about to stop gets a word in, small and silent.
+            let low = percent.filter(|level| *level < threshold);
+            if let Some(level) = low {
+                if in_game_low(alert, level) {
+                    show_critical(app, shared, device, level);
+                }
+            }
+            if low.is_some() {
+                alert.consecutive = alert.consecutive.saturating_add(1);
+            }
+            continue;
+        }
+        if !low_battery_due(alert, percent, threshold) {
             continue;
         }
         if notification_status(app.clone()) == "disabled" {
@@ -497,7 +564,8 @@ pub(crate) fn notify_full_charge(
         }
         return;
     }
-    if pending.is_empty() || notification_status(app.clone()) == "disabled" {
+    // A game holds the toast back; the pending entry keeps it for a while.
+    if pending.is_empty() || gaming(shared) || notification_status(app.clone()) == "disabled" {
         return;
     }
 
@@ -542,7 +610,7 @@ pub(crate) fn notify_full_charge(
 
 /// Show one alert toast, with its sound, and log what happened to it.
 fn show_alert(app: &AppHandle, shared: &Shared, title: &str, body: &str, kind: SoundKind) -> bool {
-    if notification_status(app.clone()) == "disabled" {
+    if gaming(shared) || notification_status(app.clone()) == "disabled" {
         return false;
     }
     let toast = with_sound(shared, app.notification().builder().title(title).body(body), kind);
@@ -555,6 +623,22 @@ fn show_alert(app: &AppHandle, shared: &Shared, title: &str, body: &str, kind: S
             devices::diagnostics::emit_line(&format!("[notify] FAILED: {body} — {err}"));
             false
         }
+    }
+}
+
+/// The in-game warning: no sound, a few words. A toast shown during a
+/// full-screen game appears over it only as Windows allows, so it is kept to
+/// what someone mid-match needs to read.
+fn show_critical(app: &AppHandle, shared: &Shared, device: &DeviceReading, level: u8) {
+    let product = device.display_name();
+    let (title, body) = if shared.locale.locked().starts_with("tr") {
+        ("Kritik pil".to_string(), format!("{product} %{level}"))
+    } else {
+        ("Critical battery".to_string(), format!("{product} {level}%"))
+    };
+    match app.notification().builder().title(title).body(&body).show() {
+        Ok(()) => devices::diagnostics::emit_line(&format!("[notify] in-game: {body}")),
+        Err(err) => devices::diagnostics::emit_line(&format!("[notify] in-game FAILED: {body} — {err}")),
     }
 }
 
@@ -591,7 +675,11 @@ pub(crate) fn notify_charge_reminder(app: &AppHandle, shared: &Shared, device: &
     show_alert(app, shared, &title, &body, SoundKind::Low);
 }
 
-pub(crate) fn announce_update(app: &AppHandle, update: &updater::UpdateInfo) {
+/// Says whether the toast went out; a game holds it back for the next check.
+pub(crate) fn announce_update(app: &AppHandle, update: &updater::UpdateInfo) -> bool {
+    if app.try_state::<Arc<Shared>>().is_some_and(|shared| gaming(&shared)) {
+        return false;
+    }
     let tr = app
         .try_state::<Arc<Shared>>()
         .map(|shared| {
@@ -612,8 +700,12 @@ pub(crate) fn announce_update(app: &AppHandle, update: &updater::UpdateInfo) {
             format!("Battery Hub {} is ready. Install it from Settings > General.", update.version),
         )
     };
-    if let Err(err) = app.notification().builder().title(title).body(body).show() {
-        devices::diagnostics::emit_line(&format!("[update] notification failed: {err}"));
+    match app.notification().builder().title(title).body(body).show() {
+        Ok(()) => true,
+        Err(err) => {
+            devices::diagnostics::emit_line(&format!("[update] notification failed: {err}"));
+            false
+        }
     }
 }
 
@@ -634,6 +726,24 @@ mod tests {
         assert!(!low_battery_due(&mut alert, Some(20), 20));
         assert!(!low_battery_due(&mut alert, Some(19), 20));
         assert!(low_battery_due(&mut alert, Some(19), 20));
+    }
+
+    #[test]
+    fn a_game_gets_one_quiet_warning_at_the_critical_level() {
+        let mut alert = LowBatteryAlert::default();
+        assert!(!in_game_low(&mut alert, 12), "low but not critical: it waits");
+        assert!(in_game_low(&mut alert, 5));
+        assert!(!in_game_low(&mut alert, 4), "once");
+        // A charge above the warning level re-arms it for the next game.
+        assert!(!low_battery_due(&mut alert, Some(40), 20));
+        assert!(in_game_low(&mut alert, 3));
+    }
+
+    #[test]
+    fn game_mode_is_on_unless_switched_off() {
+        assert!(AlertSettings::default().game_mode);
+        let off: AlertSettings = serde_json::from_str(r#"{"gameMode":false}"#).unwrap();
+        assert!(!off.game_mode);
     }
 
     #[test]

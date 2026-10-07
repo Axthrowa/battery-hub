@@ -16,7 +16,7 @@ use tauri_plugin_store::StoreExt;
 
 use crate::devices::DeviceSnapshot;
 use crate::history::charge_history_key;
-use crate::notify::{can_alert_for, low_threshold, notify_charge_reminder};
+use crate::notify::{can_alert_for, gaming, low_threshold, notify_charge_reminder};
 use crate::{LockExt, Shared};
 
 const HOUR_MS: u64 = 3_600_000;
@@ -219,7 +219,8 @@ pub(crate) fn apply(app: &AppHandle, shared: &Shared, snapshot: &DeviceSnapshot,
     let mut reminders = Vec::new();
     {
         let mut log = shared.samples.locked();
-        let reminder_on = shared.alerts.locked().charge_reminder;
+        // During a game the reminder is not spent: it comes after, the same evening.
+        let reminder_on = shared.alerts.locked().charge_reminder && !gaming(shared);
         let (today, hour) = local_day_hour(now_ms / 1000);
         let mut reminded = shared.reminded.locked();
         for device in snapshot.devices.iter().filter(|d| can_alert_for(d)) {
