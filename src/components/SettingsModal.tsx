@@ -10,7 +10,11 @@ import {
   createDeviceReport,
   deviceReportCanSend,
   exportCsv,
+  pushSecretStatus,
+  setApiConfig,
   setGlobalShortcut,
+  setPushSecret,
+  testPush,
   systemSounds,
   getUpdateStatus,
   installUpdate,
@@ -20,7 +24,14 @@ import {
   setNotificationSoundFile,
   testNotificationSound,
 } from "../lib/bridge";
-import type { NotificationStatus, SoundKind, UpdateStatus } from "../lib/bridge";
+import type {
+  NotificationStatus,
+  PushChannel,
+  PushSecretName,
+  PushSecretStatus,
+  SoundKind,
+  UpdateStatus,
+} from "../lib/bridge";
 import { DEFAULT_SHORTCUT, acceleratorFrom } from "../lib/shortcut";
 
 import type { InterfaceTheme, Theme } from "../context/SettingsContext";
@@ -243,6 +254,280 @@ function SystemSoundSelect({
         ))}
       </select>
     </label>
+  );
+}
+
+/** A random token for the local API: 24 bytes, URL-safe base64. */
+function newToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/**
+ * Settings → General → Local API. Every change goes to the tray first; only a
+ * change it accepted is saved, so a port in use leaves the settings as they
+ * were and says why.
+ */
+function ApiSection() {
+  const { t } = useTranslation();
+  const { settings, update } = useSettings();
+  const [portDraft, setPortDraft] = useState(String(settings.apiPort));
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setPortDraft(String(settings.apiPort)), [settings.apiPort]);
+
+  const apply = async (patch: { apiEnabled?: boolean; apiPort?: number; apiToken?: string }) => {
+    const next = {
+      apiEnabled: patch.apiEnabled ?? settings.apiEnabled,
+      apiPort: patch.apiPort ?? settings.apiPort,
+      apiToken: patch.apiToken ?? settings.apiToken,
+    };
+    setError(null);
+    try {
+      await setApiConfig({ enabled: next.apiEnabled, port: next.apiPort, token: next.apiToken || null });
+      await update(next);
+    } catch (err) {
+      setError(t("apiRefused", { error: String(err) }));
+      setPortDraft(String(settings.apiPort));
+    }
+  };
+
+  const commitPort = () => {
+    const port = Math.round(Number(portDraft));
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+      setPortDraft(String(settings.apiPort));
+      setError(t("apiPortRange"));
+      return;
+    }
+    if (port !== settings.apiPort) void apply({ apiPort: port });
+  };
+
+  const base = `127.0.0.1:${settings.apiPort}`;
+  const query = settings.apiToken ? `?token=${settings.apiToken}` : "";
+  return (
+    <Section title={t("apiTitle")} hint={t("apiHint")}>
+      <Toggle
+        label={t("apiEnabled")}
+        hint={t("apiEnabledHint")}
+        checked={settings.apiEnabled}
+        onChange={(value) => void apply({ apiEnabled: value })}
+      />
+      <label className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-white/5 bg-ink-800/60 px-3 py-2 text-xs text-neutral-300">
+        <span>{t("apiPort")}</span>
+        <input
+          type="number"
+          min={1024}
+          max={65535}
+          inputMode="numeric"
+          className="w-24 rounded-lg border border-white/10 bg-ink-900 px-2 py-1 text-right tabular-nums text-neutral-100 outline-none focus:border-accent/60"
+          value={portDraft}
+          onChange={(event) => setPortDraft(event.target.value)}
+          onBlur={commitPort}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") commitPort();
+          }}
+        />
+      </label>
+      <div className="mt-2 rounded-xl border border-white/5 bg-ink-800/60 px-3 py-2 text-xs text-neutral-300">
+        <div className="flex items-center justify-between gap-3">
+          <span>{t("apiToken")}</span>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => void apply({ apiToken: newToken() })}
+              className="rounded-lg border border-white/10 px-2 py-0.5 text-xs transition hover:border-white/25"
+            >
+              {t("apiTokenNew")}
+            </button>
+            {settings.apiToken ? (
+              <button
+                type="button"
+                onClick={() => void apply({ apiToken: "" })}
+                className="rounded-lg border border-white/10 px-2 py-0.5 text-xs transition hover:border-white/25"
+              >
+                {t("remove")}
+              </button>
+            ) : null}
+          </div>
+        </div>
+        <p className="mt-1 break-all font-mono text-[11px] text-neutral-400">{settings.apiToken || t("apiTokenNone")}</p>
+      </div>
+      {settings.apiEnabled ? (
+        <p className="mt-2 break-all font-mono text-[11px] text-neutral-400">
+          GET http://{base}/devices{query}
+          <br />
+          WS ws://{base}/events{query}
+        </p>
+      ) : null}
+      {error ? (
+        <p className="mt-2 text-xs text-red-400" role="status">
+          {error}
+        </p>
+      ) : null}
+    </Section>
+  );
+}
+
+/** One secret: typed once, stored in Credential Manager, then shown only as "saved". */
+function SecretRow({
+  label,
+  name,
+  saved,
+  onSaved,
+}: {
+  label: string;
+  name: PushSecretName;
+  saved: boolean;
+  onSaved: () => void;
+}) {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const save = async (value: string) => {
+    setError(null);
+    try {
+      await setPushSecret(name, value);
+      setDraft("");
+      onSaved();
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+  return (
+    <div className="mt-2 rounded-xl border border-white/5 bg-ink-800/60 px-3 py-2 text-xs text-neutral-300">
+      <div className="flex items-center justify-between gap-2">
+        <span>{label}</span>
+        <span className={saved ? "text-emerald-400" : "text-neutral-500"}>{saved ? t("secretSaved") : t("secretNotSet")}</span>
+      </div>
+      <div className="mt-1.5 flex gap-2">
+        <input
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          aria-label={label}
+          className="min-w-0 flex-1 rounded-lg border border-white/10 bg-ink-900 px-2 py-1 font-mono text-neutral-100 outline-none focus:border-accent/60"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        <button
+          type="button"
+          disabled={!draft.trim()}
+          onClick={() => void save(draft)}
+          className="rounded-lg border border-white/10 px-2 py-0.5 transition hover:border-white/25 disabled:opacity-50"
+        >
+          {t("secretSave")}
+        </button>
+        {saved ? (
+          <button
+            type="button"
+            onClick={() => void save("")}
+            className="rounded-lg border border-white/10 px-2 py-0.5 transition hover:border-white/25"
+          >
+            {t("remove")}
+          </button>
+        ) : null}
+      </div>
+      {error ? <p className="mt-1 text-red-400">{error}</p> : null}
+    </div>
+  );
+}
+
+/** Settings → Alerts → Phone: ntfy or Pushover, which alerts, and a test. */
+function PhoneSection({ visible }: { visible: boolean }) {
+  const { t } = useTranslation();
+  const { settings, update } = useSettings();
+  const [status, setStatus] = useState<PushSecretStatus | null>(null);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [serverDraft, setServerDraft] = useState(settings.ntfyServer);
+  useEffect(() => setServerDraft(settings.ntfyServer), [settings.ntfyServer]);
+  const refresh = useCallback(() => {
+    void pushSecretStatus().then((value) => setStatus(value));
+  }, []);
+  useEffect(() => {
+    if (visible) refresh();
+  }, [visible, refresh]);
+
+  const test = async () => {
+    setResult(null);
+    try {
+      await testPush();
+      setResult({ ok: true, text: t("pushTestSent") });
+    } catch (err) {
+      setResult({ ok: false, text: String(err) });
+    }
+  };
+
+  const channels: { id: PushChannel; label: string }[] = [
+    { id: "off", label: t("pushOff") },
+    { id: "ntfy", label: "ntfy" },
+    { id: "pushover", label: "Pushover" },
+  ];
+  return (
+    <Section title={t("pushTitle")} hint={t("pushHint")}>
+      <div className="grid grid-cols-3 gap-2" role="group" aria-label={t("pushTitle")}>
+        {channels.map((channel) => (
+          <Choice
+            key={channel.id}
+            active={settings.pushChannel === channel.id}
+            onClick={() => void update({ pushChannel: channel.id })}
+          >
+            {channel.label}
+          </Choice>
+        ))}
+      </div>
+      {settings.pushChannel === "ntfy" ? (
+        <>
+          <label className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-white/5 bg-ink-800/60 px-3 py-2 text-xs text-neutral-300">
+            <span>{t("ntfyServer")}</span>
+            <input
+              type="url"
+              spellCheck={false}
+              className="min-w-0 flex-1 rounded-lg border border-white/10 bg-ink-900 px-2 py-1 text-right font-mono text-neutral-100 outline-none focus:border-accent/60"
+              value={serverDraft}
+              onChange={(event) => setServerDraft(event.target.value)}
+              onBlur={() => {
+                const value = serverDraft.trim();
+                if (/^https?:\/\/\S+$/.test(value)) void update({ ntfyServer: value });
+                else setServerDraft(settings.ntfyServer);
+              }}
+            />
+          </label>
+          <SecretRow label={t("ntfyTopic")} name="ntfyTopic" saved={!!status?.ntfyTopic} onSaved={refresh} />
+          <p className="mt-1 text-[11px] text-neutral-500">{t("ntfyTopicHint")}</p>
+        </>
+      ) : null}
+      {settings.pushChannel === "pushover" ? (
+        <>
+          <SecretRow label={t("pushoverToken")} name="pushoverToken" saved={!!status?.pushoverToken} onSaved={refresh} />
+          <SecretRow label={t("pushoverUser")} name="pushoverUser" saved={!!status?.pushoverUser} onSaved={refresh} />
+        </>
+      ) : null}
+      {settings.pushChannel !== "off" ? (
+        <>
+          <div className="mt-2 space-y-2">
+            <Toggle label={t("pushLow")} hint={t("pushLowHint")} checked={settings.pushLow} onChange={(value) => void update({ pushLow: value })} />
+            <Toggle label={t("pushFull")} hint={t("pushFullHint")} checked={settings.pushFull} onChange={(value) => void update({ pushFull: value })} />
+            <Toggle
+              label={t("pushReminder")}
+              hint={t("pushReminderHint")}
+              checked={settings.pushReminder}
+              onChange={(value) => void update({ pushReminder: value })}
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => void test()}
+            className="mt-2 rounded-lg border border-accent/40 px-2.5 py-1 text-xs text-accent transition hover:border-accent/70"
+          >
+            {t("pushTest")}
+          </button>
+          {result ? (
+            <p className={`mt-2 text-xs ${result.ok ? "text-emerald-400" : "text-red-400"}`} role="status">
+              {result.text}
+            </p>
+          ) : null}
+        </>
+      ) : null}
+    </Section>
   );
 }
 
@@ -915,6 +1200,9 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
               onChange={(event) => void takeSound(event.target.files?.[0] ?? null)}
             />
           </Section>
+          <div className="mt-5">
+            <PhoneSection visible={open && activeTab === "notifications"} />
+          </div>
           </div>
 
           <div hidden={activeTab !== "images"}>
@@ -958,6 +1246,10 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
 
           <div className="mt-5">
             <ShortcutSection />
+          </div>
+
+          <div className="mt-5">
+            <ApiSection />
           </div>
 
           <div className="mt-5">

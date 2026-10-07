@@ -57,6 +57,13 @@ pub(crate) struct AlertSettings {
     pub(crate) sound_system_low: Option<String>,
     /// Hold back toasts while a full-screen game or presentation runs.
     pub(crate) game_mode: bool,
+    /// "off", "ntfy" or "pushover"; the secrets live in Credential Manager.
+    pub(crate) push_channel: String,
+    pub(crate) ntfy_server: String,
+    /// Which alerts also go to the phone.
+    pub(crate) push_low: bool,
+    pub(crate) push_full: bool,
+    pub(crate) push_reminder: bool,
 }
 
 impl Default for AlertSettings {
@@ -69,6 +76,11 @@ impl Default for AlertSettings {
             sound_system_full: None,
             sound_system_low: None,
             game_mode: true,
+            push_channel: "off".into(),
+            ntfy_server: crate::push::DEFAULT_NTFY_SERVER.into(),
+            push_low: true,
+            push_full: false,
+            push_reminder: true,
         }
     }
 }
@@ -111,6 +123,9 @@ pub(crate) struct LowBatteryAlert {
     notified: bool,
     /// The quiet in-game warning at `CRITICAL_LEVEL` was given.
     critical: bool,
+    /// This discharge's low warning went to the phone. Kept apart from the
+    /// toast, which is retried while Windows hides it; the phone is not.
+    pushed: bool,
 }
 
 /// The one level that interrupts a game: a device this low is about to stop.
@@ -163,6 +178,7 @@ fn low_battery_due(alert: &mut LowBatteryAlert, reading: Option<u8>, threshold: 
             alert.consecutive = 0;
             alert.notified = false;
             alert.critical = false;
+            alert.pushed = false;
             false
         }
         Some(_) => {
@@ -453,14 +469,6 @@ pub(crate) fn notify_low_battery(app: &AppHandle, shared: &Shared, snapshot: &De
         if !low_battery_due(alert, percent, threshold) {
             continue;
         }
-        if notification_status(app.clone()) == "disabled" {
-            // Windows accepted-but-hidden toasts must not consume the one
-            // warning this low battery is entitled to. Retry when enabled.
-            if let Some(alert) = alerts.get_mut(&key) {
-                alert.notified = false;
-            }
-            continue;
-        }
         let Some(percent) = percent else {
             continue;
         };
@@ -474,6 +482,18 @@ pub(crate) fn notify_low_battery(app: &AppHandle, shared: &Shared, snapshot: &De
         } else {
             ("Low battery", format!("{product} battery is at {}%", level.trim_start_matches('%')))
         };
+        if !alert.pushed {
+            alert.pushed = true;
+            crate::push::send(shared, crate::push::PushEvent::Low, title, &body);
+        }
+        if notification_status(app.clone()) == "disabled" {
+            // Windows accepted-but-hidden toasts must not consume the one
+            // warning this low battery is entitled to. Retry when enabled.
+            if let Some(alert) = alerts.get_mut(&key) {
+                alert.notified = false;
+            }
+            continue;
+        }
         let toast = with_sound(
             shared,
             app.notification().builder().title(title).body(&body),
@@ -592,13 +612,14 @@ pub(crate) fn notify_full_charge(
         };
         let toast = with_sound(
             shared,
-            app.notification().builder().title(title).body(&body),
+            app.notification().builder().title(&title).body(&body),
             SoundKind::Full,
         );
         match toast.show() {
             Ok(()) => {
                 pending.remove(&key);
                 devices::diagnostics::emit_line(&format!("[notify] sent: {body}"));
+                crate::push::send(shared, crate::push::PushEvent::Full, &title, &body);
             }
             Err(err) => {
                 devices::diagnostics::emit_line(&format!("[notify] FAILED: {body} — {err}"));
@@ -672,6 +693,7 @@ pub(crate) fn notify_charge_reminder(app: &AppHandle, shared: &Shared, device: &
             format!("{product} may not last tomorrow: {level}% now, estimated use until tomorrow evening ≈ {expected}%. Consider charging it tonight."),
         )
     };
+    crate::push::send(shared, crate::push::PushEvent::Reminder, &title, &body);
     show_alert(app, shared, &title, &body, SoundKind::Low);
 }
 
