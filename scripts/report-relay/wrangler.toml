@@ -1,0 +1,21 @@
+# Battery Hub device-report relay. See README.md in this directory.
+name = "battery-hub-report-relay"
+main = "worker.js"
+compatibility_date = "2026-09-01"
+workers_dev = true
+
+# The Discord webhook is a secret, never a var:
+#   npx wrangler secret put DISCORD_WEBHOOK
+
+# One report per client IP a minute.
+[[ratelimits]]
+name = "REPORT_LIMITER"
+namespace_id = "1001"
+simple = { limit = 1, period = 60 }
+
+# A ceiling for everyone together, so a spread-out flood still cannot fill
+# the channel.
+[[ratelimits]]
+name = "GLOBAL_LIMITER"
+namespace_id = "1002"
+simple = { limit = 10, period = 60 }

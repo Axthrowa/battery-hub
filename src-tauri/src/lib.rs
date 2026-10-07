@@ -5,6 +5,7 @@ mod devices;
 mod image_db;
 mod images;
 mod tray_battery;
+mod updater;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -1592,6 +1593,14 @@ fn load_settings_from_store(app: &AppHandle, shared: &Shared) {
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
     );
+    if let Some(updates) = app.try_state::<Arc<updater::UpdateState>>() {
+        updates.set_auto_check(
+            value
+                .get("autoUpdateCheck")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
+        );
+    }
 }
 
 /// Windows keeps the login entry as a full path to the executable, and it is
@@ -1952,21 +1961,48 @@ struct ReportOutcome {
     error: Option<String>,
 }
 
-/// The developer's Discord webhook, built in from `report-webhook.url`.
-const REPORT_WEBHOOK: Option<&str> = option_env!("BATTERY_HUB_REPORT_WEBHOOK");
+/// The report relay (`scripts/report-relay`), built in from
+/// `report-relay.url` or `BATTERY_HUB_REPORT_RELAY`. It holds the developer's
+/// Discord webhook; this binary never does.
+const REPORT_RELAY: Option<&str> = option_env!("BATTERY_HUB_REPORT_RELAY");
 /// One report every few minutes at most, so a stuck button cannot flood it.
 const REPORT_COOLDOWN_MS: u64 = 5 * 60 * 1000;
-static LAST_REPORT_SENT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The relay refuses anything larger; saying so here saves the upload.
+const REPORT_MAX_BYTES: usize = 1024 * 1024;
+static LAST_REPORT_SENT_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Only an https relay is used, and never a Discord webhook itself: a build
+/// configured with one would publish it to everyone who has the exe.
+fn usable_relay(url: Option<&str>) -> Option<&str> {
+    url.map(str::trim).filter(|url| {
+        let lower = url.to_ascii_lowercase();
+        lower.starts_with("https://") && !lower.contains("/api/webhooks/")
+    })
+}
+
+fn report_relay() -> Option<&'static str> {
+    usable_relay(REPORT_RELAY)
+}
 
 /// Whether reports can be sent to the developer from this build.
 #[tauri::command]
 fn device_report_can_send() -> bool {
-    REPORT_WEBHOOK.is_some()
+    report_relay().is_some()
 }
 
-/// Save the device report to the desktop and send it to the developer's
-/// Discord channel, as a file. The report holds device names, USB ids and HID
-/// layouts — no serial numbers, device paths or personal data.
+/// What the relay's answer means to the person who pressed the button.
+fn relay_error(status: u16) -> String {
+    match status {
+        413 => "The report is larger than the relay accepts.".into(),
+        429 => "Too many reports were sent just now; try again in a few minutes.".into(),
+        400..=499 => format!("The relay refused the report ({status})."),
+        _ => format!("The relay is unavailable ({status})."),
+    }
+}
+
+/// Save the device report to the desktop and send it to the developer through
+/// the report relay. The report holds device names, USB ids and HID layouts —
+/// no serial numbers, device paths or personal data.
 #[tauri::command]
 async fn send_device_report(app: AppHandle, state: State<'_, Arc<Shared>>) -> Result<ReportOutcome, String> {
     let snapshot = state.last_snapshot.lock().unwrap().clone();
@@ -1977,15 +2013,14 @@ async fn send_device_report(app: AppHandle, state: State<'_, Arc<Shared>>) -> Re
         .desktop_dir()
         .or_else(|_| app.path().document_dir())
         .map_err(|e| e.to_string())?;
-    let name = format!("battery-hub-device-report-{}.json", now_ms() / 1000);
-    let path = dir.join(&name);
+    let path = dir.join(format!("battery-hub-device-report-{}.json", now_ms() / 1000));
     std::fs::write(&path, &text).map_err(|e| e.to_string())?;
     let path_text = path.display().to_string();
-    let Some(webhook) = REPORT_WEBHOOK else {
+    let Some(relay) = report_relay() else {
         return Ok(ReportOutcome { path: path_text, sent: false, error: None });
     };
     let now = now_ms();
-    let last = LAST_REPORT_SENT_MS.load(std::sync::atomic::Ordering::Relaxed);
+    let last = LAST_REPORT_SENT_MS.load(Ordering::Relaxed);
     if last != 0 && now.saturating_sub(last) < REPORT_COOLDOWN_MS {
         return Ok(ReportOutcome {
             path: path_text,
@@ -1993,66 +2028,42 @@ async fn send_device_report(app: AppHandle, state: State<'_, Arc<Shared>>) -> Re
             error: Some("A report was just sent; try again in a few minutes.".into()),
         });
     }
-    let summary = report_summary(snapshot.as_ref());
+    let body = serde_json::to_vec(&report).map_err(|e| e.to_string())?;
+    if body.len() > REPORT_MAX_BYTES {
+        return Ok(ReportOutcome {
+            path: path_text,
+            sent: false,
+            error: Some(relay_error(413)),
+        });
+    }
     let sent = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
-        let form = reqwest::blocking::multipart::Form::new()
-            .text(
-                "payload_json",
-                serde_json::json!({
-                    "content": format!("Battery Hub {} device report
-{summary}", env!("CARGO_PKG_VERSION")),
-                    "allowed_mentions": { "parse": [] },
-                })
-                .to_string(),
-            )
-            .part(
-                "files[0]",
-                reqwest::blocking::multipart::Part::text(text)
-                    .file_name(name)
-                    .mime_str("application/json")
-                    .map_err(|e| e.to_string())?,
-            );
+        let version = env!("CARGO_PKG_VERSION");
         let response = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(20))
+            .user_agent(format!("BatteryHub/{version}"))
             .build()
             .map_err(|e| e.to_string())?
-            .post(webhook)
-            .multipart(form)
+            .post(relay)
+            .header("content-type", "application/json")
+            .header("x-battery-hub-version", version)
+            .body(body)
             .send()
             .map_err(|e| e.to_string())?;
         if response.status().is_success() {
             Ok(())
         } else {
-            Err(format!("Discord answered {}", response.status()))
+            Err(relay_error(response.status().as_u16()))
         }
     })
     .await
     .map_err(|e| e.to_string())?;
     match sent {
         Ok(()) => {
-            LAST_REPORT_SENT_MS.store(now, std::sync::atomic::Ordering::Relaxed);
+            LAST_REPORT_SENT_MS.store(now, Ordering::Relaxed);
             Ok(ReportOutcome { path: path_text, sent: true, error: None })
         }
         Err(error) => Ok(ReportOutcome { path: path_text, sent: false, error: Some(error) }),
     }
-}
-
-/// One line per device for the message itself, so the channel reads at a glance.
-fn report_summary(snapshot: Option<&DeviceSnapshot>) -> String {
-    let Some(snapshot) = snapshot else {
-        return "(no devices seen yet)".into();
-    };
-    let lines: Vec<String> = snapshot
-        .devices
-        .iter()
-        .take(12)
-        .map(|d| {
-            let level = d.level_text().unwrap_or_else(|| if d.present { "—".into() } else { "offline".into() });
-            format!("• {} {} ({:04x}:{:04x}) {}", d.brand_label, d.display_name(), d.vendor_id, d.product_id, level)
-        })
-        .collect();
-    lines.join("
-")
 }
 
 /// Store a sound the user picked, or clear it when given nothing.
@@ -2101,6 +2112,80 @@ fn test_notification_sound(app: AppHandle, state: State<'_, Arc<Shared>>, kind: 
     match toast.show() {
         Ok(()) => devices::diagnostics::emit_line("[notify] test sent"),
         Err(err) => devices::diagnostics::emit_line(&format!("[notify] test FAILED — {err}")),
+    }
+}
+
+#[tauri::command]
+fn update_status(updates: State<'_, Arc<updater::UpdateState>>) -> updater::UpdateStatus {
+    updates.status()
+}
+
+#[tauri::command]
+fn set_auto_update_check(updates: State<'_, Arc<updater::UpdateState>>, enabled: bool) {
+    updates.set_auto_check(enabled);
+}
+
+/// The "Check now" button: asks GitHub straight away, whatever the schedule.
+#[tauri::command]
+async fn check_for_update(
+    app: AppHandle,
+    updates: State<'_, Arc<updater::UpdateState>>,
+) -> Result<updater::UpdateStatus, String> {
+    let updates = updates.inner().clone();
+    updater::check(&app, &updates, now_ms()).await?;
+    Ok(updates.status())
+}
+
+/// Download, verify and run the new setup program. It replaces this process,
+/// so on success nothing returns; the state is saved first.
+#[tauri::command]
+async fn install_update(
+    app: AppHandle,
+    updates: State<'_, Arc<updater::UpdateState>>,
+) -> Result<(), String> {
+    let updates = updates.inner().clone();
+    let flush_app = app.clone();
+    updater::install(&app, &updates, move || {
+        flush_state(&flush_app, "update-install");
+    })
+    .await
+}
+
+/// For a copy that cannot update itself: the release page, in the browser.
+#[tauri::command]
+fn open_releases_page() {
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("explorer")
+            .arg(updater::RELEASES_URL)
+            .spawn();
+    }
+}
+
+fn announce_update(app: &AppHandle, update: &updater::UpdateInfo) {
+    let tr = app
+        .try_state::<Arc<Shared>>()
+        .map(|shared| {
+            shared
+                .locale
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .starts_with("tr")
+        })
+        .unwrap_or(true);
+    let (title, body) = if tr {
+        (
+            "Güncelleme var".to_string(),
+            format!("Battery Hub {} hazır. Ayarlar > Genel'den kurabilirsin.", update.version),
+        )
+    } else {
+        (
+            "Update available".to_string(),
+            format!("Battery Hub {} is ready. Install it from Settings > General.", update.version),
+        )
+    };
+    if let Err(err) = app.notification().builder().title(title).body(body).show() {
+        devices::diagnostics::emit_line(&format!("[update] notification failed: {err}"));
     }
 }
 
@@ -2240,7 +2325,9 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(shared)
+        .manage(Arc::new(updater::UpdateState::default()))
         .invoke_handler(tauri::generate_handler![
             scan_devices,
             learned_devices,
@@ -2268,7 +2355,12 @@ pub fn run() {
             show_dashboard,
             open_dashboard_settings,
             quit_app,
-            close_to_tray
+            close_to_tray,
+            update_status,
+            set_auto_update_check,
+            check_for_update,
+            install_update,
+            open_releases_page
         ])
         .on_window_event(|window, event| {
             if window.label() == TRAY_CARD_LABEL {
@@ -2427,6 +2519,13 @@ pub fn run() {
             state.scanning.store(true, Ordering::Release);
             let handle = app.handle().clone();
             std::thread::spawn(move || poll_loop(handle, state));
+            updater::spawn_loop(
+                app.handle().clone(),
+                app.state::<Arc<updater::UpdateState>>().inner().clone(),
+                now_ms,
+                announce_update,
+                devices::diagnostics::emit_line,
+            );
 
             Ok(())
         })
@@ -2820,6 +2919,28 @@ mod tests {
             "F75",
         );
         assert_ne!(device_state_key(&first), device_state_key(&second));
+    }
+
+    #[test]
+    fn reports_go_to_an_https_relay_and_never_to_a_webhook() {
+        assert_eq!(
+            usable_relay(Some(" https://relay.example.workers.dev/report ")),
+            Some("https://relay.example.workers.dev/report")
+        );
+        assert_eq!(usable_relay(Some("http://relay.example/report")), None);
+        assert_eq!(usable_relay(Some("https://discord.com/api/webhooks/1/x")), None);
+        assert_eq!(usable_relay(Some("https://DISCORDAPP.com/API/WEBHOOKS/1/x")), None);
+        assert_eq!(usable_relay(None), None);
+        // Whatever this build was given, it is not a webhook.
+        assert!(REPORT_RELAY.is_none_or(|url| !url.to_ascii_lowercase().contains("/api/webhooks/")));
+    }
+
+    #[test]
+    fn relay_refusals_read_as_reasons() {
+        assert!(relay_error(429).contains("try again"));
+        assert!(relay_error(413).contains("larger"));
+        assert!(relay_error(400).contains("400"));
+        assert!(relay_error(502).contains("unavailable"));
     }
 
     #[test]

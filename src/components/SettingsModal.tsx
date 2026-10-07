@@ -6,14 +6,18 @@ import { ACCENTS, BACKGROUNDS, POLL_OPTIONS } from "../i18n/resources";
 import type { Background, Locale } from "../i18n/resources";
 import { useSettings } from "../context/SettingsContext";
 import {
+  checkForUpdate,
   createDeviceReport,
   deviceReportCanSend,
+  getUpdateStatus,
+  installUpdate,
+  openReleasesPage,
   sendDeviceReport,
   getNotificationStatus,
   setNotificationSoundFile,
   testNotificationSound,
 } from "../lib/bridge";
-import type { NotificationStatus, SoundKind } from "../lib/bridge";
+import type { NotificationStatus, SoundKind, UpdateStatus } from "../lib/bridge";
 
 import type { InterfaceTheme, Theme } from "../context/SettingsContext";
 
@@ -202,6 +206,109 @@ function Toggle({
         <span className="knob absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-neutral-300 transition peer-checked:translate-x-5" />
       </span>
     </label>
+  );
+}
+
+/** Settings → General: the daily check switch, and checking or installing by hand. */
+function UpdateSection({ visible }: { visible: boolean }) {
+  const { t } = useTranslation();
+  const { settings, update } = useSettings();
+  const [status, setStatus] = useState<UpdateStatus | null>(null);
+  const [busy, setBusy] = useState<"checking" | "installing" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!visible) return;
+    let cancelled = false;
+    void getUpdateStatus().then((value) => {
+      if (!cancelled && value) setStatus(value);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible]);
+
+  const check = async () => {
+    setBusy("checking");
+    setError(null);
+    try {
+      setStatus(await checkForUpdate());
+    } catch (err) {
+      setError(t("updateFailed", { error: String(err) }));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const install = async () => {
+    setBusy("installing");
+    setError(null);
+    try {
+      await installUpdate();
+    } catch (err) {
+      setError(String(err));
+      setBusy(null);
+    }
+  };
+
+  const available = status?.available ?? null;
+  const lastChecked = status?.lastCheckMs
+    ? t("updateLastChecked", {
+        time: new Date(status.lastCheckMs).toLocaleString(settings.locale === "tr" ? "tr-TR" : "en-GB"),
+      })
+    : t("updateNever");
+
+  return (
+    <Section title={t("updates")} hint={t("updatesHint")}>
+      <Toggle
+        label={t("autoUpdateCheck")}
+        hint={t("autoUpdateCheckHint")}
+        checked={settings.autoUpdateCheck}
+        onChange={(value) => void update({ autoUpdateCheck: value })}
+      />
+      <div className="mt-2 rounded-xl border border-white/10 bg-ink-800 p-3.5" role="status">
+        <p className="text-sm text-neutral-200">
+          {available
+            ? t("updateAvailable", { version: available.version, current: available.currentVersion })
+            : t("updateUpToDate", { version: status?.currentVersion ?? "" })}
+        </p>
+        <p className="mt-0.5 text-xs text-neutral-500">{lastChecked}</p>
+        {available && status && !status.installable ? (
+          <p className="mt-1 text-xs text-neutral-400">{t("updatePortableHint")}</p>
+        ) : null}
+        {error ? <p className="mt-1 text-xs text-red-300">{error}</p> : null}
+        <div className="mt-2.5 flex gap-2">
+          <button
+            type="button"
+            disabled={busy !== null}
+            onClick={() => void check()}
+            className="flex-1 rounded-lg border border-white/10 py-1.5 text-xs text-neutral-300 transition hover:border-white/25 disabled:opacity-50"
+          >
+            {busy === "checking" ? t("updateChecking") : t("updateCheckNow")}
+          </button>
+          {available ? (
+            status?.installable ? (
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void install()}
+                className="flex-1 rounded-lg border border-accent/40 py-1.5 text-xs text-accent transition hover:border-accent/70 disabled:opacity-50"
+              >
+                {busy === "installing" ? t("updateInstalling") : t("updateInstall")}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void openReleasesPage()}
+                className="flex-1 rounded-lg border border-accent/40 py-1.5 text-xs text-accent transition hover:border-accent/70"
+              >
+                {t("updateDownloadPage")}
+              </button>
+            )
+          ) : null}
+        </div>
+      </div>
+    </Section>
   );
 }
 
@@ -649,6 +756,10 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
             checked={settings.autostart}
             onChange={(value) => void update({ autostart: value })}
           />
+
+          <div className="mt-5">
+            <UpdateSection visible={open && activeTab === "general"} />
+          </div>
 
           <div className="mt-5">
           <Section title={t("deviceSupport")} hint={t("deviceSupportHint")}>

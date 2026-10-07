@@ -19,6 +19,8 @@ RUN npm ci --no-audit --no-fund
 COPY tsconfig.json tsconfig.node.json vite.config.ts index.html ./
 COPY src ./src
 COPY public ./public
+# The dashboard imports the app icon straight from the Tauri icon set.
+COPY src-tauri/icons ./src-tauri/icons
 RUN npm run build
 
 FROM rust:1-bookworm AS backend
@@ -28,6 +30,9 @@ RUN apt-get update \
 RUN rustup target add x86_64-pc-windows-gnu
 WORKDIR /app
 COPY src-tauri ./src-tauri
+# The device catalogue and the product-image index are compiled into the
+# binary with include_str!.
+COPY public/device-catalog.json public/product-images.json ./public/
 COPY --from=frontend /app/dist ./dist
 # The GNU linker cannot produce the staticlib and cdylib the MSVC bundle asks
 # for, so the library is built as a plain rlib and only the binary is linked.

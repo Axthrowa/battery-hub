@@ -17,6 +17,7 @@ import {
   isTauri,
   openAppStore,
   setExperimentalDevices,
+  setAutoUpdateCheck,
   setNotificationSound,
   setPollSeconds,
 } from "../lib/bridge";
@@ -48,6 +49,8 @@ export interface Settings {
   notificationSound: boolean;
   /** Offer settings for devices whose protocol is not proven on hardware. */
   experimentalDevices: boolean;
+  /** Let the tray process look for a new version once a day. */
+  autoUpdateCheck: boolean;
   /** Names of the chosen sound files, for showing which is which. The files
    *  themselves live beside the settings, written by Rust. */
   soundFileFull: string | null;
@@ -69,6 +72,7 @@ const DEFAULTS: Settings = {
   background: DEFAULT_BACKGROUND,
   notificationSound: true,
   experimentalDevices: false,
+  autoUpdateCheck: true,
   soundFileFull: null,
   soundFileLow: null,
   backgroundImage: null,
@@ -167,6 +171,7 @@ function sanitize(raw: unknown): Settings {
       : DEFAULTS.background,
     notificationSound: value.notificationSound !== false,
     experimentalDevices: value.experimentalDevices === true,
+    autoUpdateCheck: value.autoUpdateCheck !== false,
     soundFileFull: fileName(value.soundFileFull),
     soundFileLow: fileName(value.soundFileLow),
     backgroundImage: dataUri(value.backgroundImage),
@@ -249,6 +254,11 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     if (!ready) return;
     void setExperimentalDevices(settings.experimentalDevices);
   }, [ready, settings.experimentalDevices]);
+
+  useEffect(() => {
+    if (!ready) return;
+    void setAutoUpdateCheck(settings.autoUpdateCheck);
+  }, [ready, settings.autoUpdateCheck]);
 
   // Painted before `ready` too, so the first frame is not the wrong theme.
   useEffect(() => {
