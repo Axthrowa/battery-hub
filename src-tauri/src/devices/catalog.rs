@@ -3,7 +3,8 @@
 //! bundle, while matching happens here so every reader receives the same
 //! canonical brand, model, logo and illustration after source merging.
 
-use super::{normalize_name, Brand, DeviceKind, DeviceReading};
+use super::merge::normalize_name;
+use super::{Brand, DeviceKind, DeviceReading};
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -133,13 +134,24 @@ impl Catalog {
     }
 }
 
+fn parse_catalog(json: &str) -> Result<Catalog, String> {
+    serde_json::from_str::<Catalog>(json)
+        .map_err(|err| err.to_string())
+        .and_then(|catalog| catalog.validate().map(|()| catalog))
+}
+
 fn catalog() -> &'static Catalog {
     static CATALOG: OnceLock<Catalog> = OnceLock::new();
     CATALOG.get_or_init(|| {
-        let catalog: Catalog =
-            serde_json::from_str(CATALOG_JSON).expect("bundled device catalog JSON");
-        catalog.validate().expect("valid bundled device catalog");
-        catalog
+        // The tests below hold the bundled file to this. A build that ships a
+        // broken one anyway loses its curated names, not the tray process.
+        parse_catalog(CATALOG_JSON).unwrap_or_else(|err| {
+            super::diagnostics::emit_line(&format!("[catalog] bundled catalogue ignored: {err}"));
+            Catalog {
+                version: 0,
+                devices: Vec::new(),
+            }
+        })
     })
 }
 
@@ -162,8 +174,15 @@ pub(super) fn enrich(reading: &mut DeviceReading) {
 
 #[cfg(test)]
 mod tests {
-    use super::{catalog, enrich};
+    use super::{catalog, enrich, parse_catalog, CATALOG_JSON};
     use crate::devices::{Brand, DeviceReading};
+
+    #[test]
+    fn a_broken_catalogue_is_an_error_not_a_crash() {
+        assert!(parse_catalog(CATALOG_JSON).is_ok());
+        assert!(parse_catalog("{").is_err());
+        assert!(parse_catalog(r#"{"version":1,"devices":[{"id":""}]}"#).is_err());
+    }
 
     #[test]
     fn bundled_catalog_is_valid() {

@@ -213,6 +213,23 @@ npm install
 npm run tauri:dev
 ```
 
+Tests:
+
+```bash
+cargo test --manifest-path src-tauri/Cargo.toml          # Rust
+npm test                                                 # frontend (Vitest)
+python -m unittest discover -s scripts -p "test_*.py"   # charge rule, Python side
+node --test scripts/report-relay/worker.test.mjs         # report relay
+```
+
+The Rust side is split by job: `poll.rs` runs the reader loop, `charge.rs`
+judges charging claims, `history.rs` keeps full-charge and runtime records,
+`notify.rs` raises toasts, `tray.rs` owns the tray icon and windows,
+`store.rs` the settings stores, `report.rs` device reports and `commands.rs`
+the remaining WebView commands. Under `devices/`, `poll.rs` runs every reader,
+`merge.rs` folds their answers into one card per device and `reading.rs` holds
+the types they share.
+
 ## Build (Windows)
 
 ```bash
@@ -375,7 +392,7 @@ itself on, no new `battery-hub.exe` can run at all, and there is no free way
 around that: the block is on loading new native images, and a self-signed
 certificate never satisfies the policy. Interpreted code is not gated, so this
 script speaks the same two vendor frames the Rust readers speak and runs
-`judge_charge()` from `src-tauri/src/lib.rs`, transcribed. What it prints is
+`judge_charge()` through `scripts/charge_rules.py`. What it prints is
 what the panel would show:
 
 ```
@@ -389,8 +406,13 @@ python scripts/battery-watch.py 30 --raw         # with the frames
 
 It covers the two 2.4 GHz devices with vendor frames — Aula/Compx keyboards and
 Ajazz mice. Logitech speaks HID++, and Razer and Soundcore have protocols of
-their own; none of those are reimplemented. Keep the constants at the top in
-step with `lib.rs` if the charge rule changes.
+their own; none of those are reimplemented.
+
+The charge thresholds live in one place, `src-tauri/charge-rules.json`: `build.rs`
+compiles them into the app and `scripts/charge_rules.py` reads them at start.
+`src-tauri/charge-cases.json` holds scenarios that both the Rust tests and
+`python -m unittest discover -s scripts -p "test_*.py"` run, so the two
+implementations cannot drift apart unnoticed.
 
 ```powershell
 python scripts\hid-probe.py --list   # every HID collection, with report sizes

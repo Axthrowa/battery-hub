@@ -145,7 +145,9 @@ pub fn with_api<T>(f: impl FnOnce(&HidApi) -> T) -> Result<T, String> {
             Err(e) => return Err(format!("HID init failed: {e}")),
         }
     }
-    let api = guard.as_mut().expect("initialised above");
+    let Some(api) = guard.as_mut() else {
+        return Err("HID init failed".into());
+    };
 
     let stale = last_enumeration()
         .lock()
