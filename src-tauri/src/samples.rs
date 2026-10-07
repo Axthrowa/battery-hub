@@ -240,6 +240,9 @@ pub(crate) fn apply(app: &AppHandle, shared: &Shared, snapshot: &DeviceSnapshot,
         }
     }
     for (device, expected) in reminders {
+        if crate::notify::is_hidden(shared, &device, &snapshot.devices) {
+            continue;
+        }
         notify_charge_reminder(app, shared, &device, expected);
     }
     save(app, shared, now_ms, false);

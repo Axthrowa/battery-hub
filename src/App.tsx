@@ -28,9 +28,10 @@ import type { ImageTarget } from "./lib/images";
 import { forgetAutoImage } from "./lib/deviceImage";
 import { pickLogoFile, useLogos } from "./lib/logos";
 import { deviceIdentity } from "./lib/identity";
+import { arrangeCards, togglePinned, withHidden, withoutHidden } from "./lib/deviceOrder";
 
 export default function App() {
-  const { settings, ready } = useSettings();
+  const { settings, ready, update } = useSettings();
   const logos = useLogos();
   const cardImages = useCardImages();
   const { setLogo, clearLogo, moveLogo, logoFor } = logos;
@@ -118,9 +119,26 @@ export default function App() {
     [moveLogo, moveCardImage],
   );
 
-  const cards = useMemo(
+  const allCards = useMemo(
     () => withRemembered(visibleDevices(devices), remembered.current),
     [devices, rememberedVersion],
+  );
+  const { shown: cards, hidden: hiddenCards } = useMemo(
+    () => arrangeCards(allCards, deviceIdentity, settings.pinnedDevices, settings.hiddenDevices),
+    [allCards, settings.pinnedDevices, settings.hiddenDevices],
+  );
+  const togglePin = useCallback(
+    (id: string) => void update({ pinnedDevices: togglePinned(settings.pinnedDevices, id) }),
+    [update, settings.pinnedDevices],
+  );
+  const hideCard = useCallback(
+    (id: string, historyKey: string | null | undefined) =>
+      void update({ hiddenDevices: withHidden(settings.hiddenDevices, id, historyKey) }),
+    [update, settings.hiddenDevices],
+  );
+  const showCard = useCallback(
+    (id: string) => void update({ hiddenDevices: withoutHidden(settings.hiddenDevices, id) }),
+    [update, settings.hiddenDevices],
   );
   const forgetCard = useCallback((id: string) => {
     if (remembered.current.delete(id)) {
@@ -136,6 +154,7 @@ export default function App() {
     <div className="app-shell">
       <AppHeader onOpenPolling={() => setPollingOpen(true)} onOpenSettings={openSettings} />
 
+      <main className="contents">
       <OverviewPanel
         searching={searching}
         onlineCount={onlineCount}
@@ -155,12 +174,18 @@ export default function App() {
         onPickLogo={(key) => void pickLogo(key)}
         onPickCardImage={(key, frame) => void pickCardImage(key, frame)}
         onForget={forgetCard}
+        pinned={settings.pinnedDevices}
+        hiddenCards={hiddenCards}
+        onTogglePin={togglePin}
+        onHide={hideCard}
+        onShow={showCard}
         onOpenSettings={setSettingsId}
         onOpenStats={(key, device) => {
           setStatsId(key);
           setStatsHold(device);
         }}
       />
+      </main>
 
       <AppFooter
         refreshing={refreshing}

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
-import type { RefObject } from "react";
+import { useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { brandHasMark } from "./BrandLogo";
 import { DeviceCard } from "./DeviceCard";
@@ -29,6 +29,13 @@ interface DeviceGridProps {
   onPickLogo: (key: string) => void;
   onPickCardImage: (key: string, frame: HTMLElement | null) => void;
   onForget: (key: string) => void;
+  /** Card identities shown first. */
+  pinned: readonly string[];
+  /** Cards the user put away, listed under the grid to bring back. */
+  hiddenCards: DeviceReading[];
+  onTogglePin: (key: string) => void;
+  onHide: (key: string, historyKey: string | null | undefined) => void;
+  onShow: (key: string) => void;
   onOpenSettings: (key: string) => void;
   onOpenStats: (key: string, device: DeviceReading) => void;
 }
@@ -46,9 +53,15 @@ export function DeviceGrid({
   onPickLogo,
   onPickCardImage,
   onForget,
+  pinned,
+  hiddenCards,
+  onTogglePin,
+  onHide,
+  onShow,
   onOpenSettings,
   onOpenStats,
 }: DeviceGridProps) {
+  const [showHidden, setShowHidden] = useState(false);
   const { t } = useTranslation();
   const { settings } = useSettings();
   const { logoFor, clearLogo } = logos;
@@ -122,6 +135,12 @@ export function DeviceGrid({
               offlineLabel={t("offline")}
               onForget={!device.ok && !device.present ? () => onForget(artwork) : undefined}
               forgetLabel={t("forgetDevice")}
+              pinned={pinned.includes(artwork)}
+              onTogglePin={() => onTogglePin(artwork)}
+              pinLabel={t("pinDevice")}
+              unpinLabel={t("unpinDevice")}
+              onHide={() => onHide(artwork, device.historyKey)}
+              hideLabel={t("hideDevice")}
               detectedLabel={t("detected")}
               identifiedByHardwareLabel={t("identifiedByHardware")}
               identifiedByNameLabel={t("identifiedByName")}
@@ -166,7 +185,46 @@ export function DeviceGrid({
         })}
       </div>
 
-      {cards.length === 0 ? (
+      {hiddenCards.length > 0 ? (
+        <div className="hidden-devices">
+          <button
+            type="button"
+            className="hidden-devices-toggle"
+            aria-expanded={showHidden}
+            aria-controls="hidden-devices-list"
+            onClick={() => setShowHidden((open) => !open)}
+          >
+            <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d={showHidden ? "m6 15 6-6 6 6" : "m6 9 6 6 6-6"} />
+            </svg>
+            {t("hiddenDevices", { count: hiddenCards.length })}
+          </button>
+          {showHidden ? (
+            <ul id="hidden-devices-list" className="hidden-devices-list" aria-describedby="hidden-devices-hint">
+              {hiddenCards.map((device) => {
+                const id = deviceIdentity(device);
+                const name = device.model.trim() || device.product.trim() || device.brandLabel;
+                return (
+                  <li key={id}>
+                    <span className="hidden-device-name" title={name}>{name}</span>
+                    <span className="hidden-device-level">
+                      {device.ok && device.percent !== null ? `${device.percent}%` : device.present ? t("detected") : t("offline")}
+                    </span>
+                    <button type="button" onClick={() => onShow(id)} aria-label={t("showDeviceNamed", { name })}>
+                      {t("showDevice")}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+          {showHidden ? (
+            <p id="hidden-devices-hint" className="hidden-devices-hint">{t("hiddenDevicesHint")}</p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {cards.length === 0 && hiddenCards.length === 0 ? (
         <div className="empty-state" role="status">
           <span className="empty-icon" aria-hidden="true">
             <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">

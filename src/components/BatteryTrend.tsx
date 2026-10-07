@@ -1,5 +1,6 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import { HOURLY_GAP_MS, hourly, trendRuns, type HistorySample } from "../lib/history";
+import { intlLocale } from "../i18n/locales";
 
 const DAY_MS = 86_400_000;
 /** Blue for time on the cable: apart from every level colour (green, amber, red). */
@@ -67,7 +68,7 @@ export function BatteryChart({
   const runs = trendRuns(samples, from, now, PLOT_W, PLOT_H);
   const step = days <= 7 ? 1 : 5;
   const ticks = Array.from({ length: Math.floor(days / step) + 1 }, (_, i) => now - i * step * DAY_MS);
-  const dayLabel = new Intl.DateTimeFormat(locale === "tr" ? "tr-TR" : "en-GB", { day: "numeric", month: "short" });
+  const dayLabel = new Intl.DateTimeFormat(intlLocale(locale), { day: "numeric", month: "short" });
   const y = (percent: number) => 4 + PLOT_H - (percent / 100) * PLOT_H;
   return (
     <svg className="battery-chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
