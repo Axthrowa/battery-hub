@@ -102,7 +102,24 @@ export function summary(report) {
   return `Battery Hub ${report.appVersion} device report\n${lines.join("\n")}`;
 }
 
-async function forward(env, report, text) {
+/**
+ * The secret as a Discord webhook address, or `null` when it is not one.
+ * A secret pasted with a stray space, or not pasted at all, otherwise only
+ * shows up as an exception on the first real report.
+ */
+export function webhookUrl(raw) {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  const discord = /^(?:canary\.|ptb\.)?discord(?:app)?\.com$/.test(url.hostname);
+  return url.protocol === "https:" && discord && url.pathname.startsWith("/api/webhooks/") ? url.href : null;
+}
+
+async function forward(webhook, report, text) {
   const form = new FormData();
   form.append(
     "payload_json",
@@ -114,7 +131,7 @@ async function forward(env, report, text) {
     new Blob([text], { type: "application/json" }),
     `battery-hub-${kind}-${Math.floor(Date.now() / 1000)}.json`,
   );
-  return fetch(env.DISCORD_WEBHOOK, { method: "POST", body: form });
+  return fetch(webhook, { method: "POST", body: form });
 }
 
 /** One request per client a minute, and a ceiling for everyone together. */
@@ -135,7 +152,8 @@ export default {
     const url = new URL(request.url);
     if (url.pathname !== "/report") return json(404, { error: "not found" });
     if (request.method !== "POST") return json(405, { error: "method not allowed" });
-    if (!env.DISCORD_WEBHOOK) return json(503, { error: "relay not configured" });
+    const webhook = webhookUrl(env.DISCORD_WEBHOOK);
+    if (!webhook) return json(503, { error: "relay not configured" });
 
     const type = request.headers.get("content-type") ?? "";
     if (!type.toLowerCase().startsWith("application/json")) {
@@ -164,7 +182,12 @@ export default {
     const reason = invalidReason(report, request.headers.get("x-battery-hub-version"));
     if (reason) return json(400, { error: reason });
 
-    const answer = await forward(env, report, JSON.stringify(report, null, 2));
+    let answer;
+    try {
+      answer = await forward(webhook, report, JSON.stringify(report, null, 2));
+    } catch {
+      return json(502, { error: "upstream unreachable" });
+    }
     if (!answer.ok) return json(502, { error: `upstream ${answer.status}` });
     return json(200, { ok: true });
   },

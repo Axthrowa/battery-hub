@@ -2,9 +2,9 @@
 // node --test scripts/report-relay/worker.test.mjs
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import worker, { MAX_BYTES, invalidReason, plain, summary } from "./worker.js";
+import worker, { MAX_BYTES, invalidReason, plain, summary, webhookUrl } from "./worker.js";
 
-const WEBHOOK = "https://discord.example/api/webhooks/1/secret";
+const WEBHOOK = "https://discord.com/api/webhooks/1/secret";
 
 function report(overrides = {}) {
   return {
@@ -168,6 +168,24 @@ test("a learned device of the wrong shape is refused", async () => {
 
 test("an unconfigured relay says so", async () => {
   assert.equal((await worker.fetch(request(report()), {})).status, 503);
+});
+
+test("a secret that is not a Discord webhook reads as unconfigured", async () => {
+  for (const bad of ["", "   ", "^V", "discord.com/api/webhooks/1/x", "http://discord.com/api/webhooks/1/x", "https://evil.example/api/webhooks/1/x", "https://discord.com/channels/1"]) {
+    assert.equal(webhookUrl(bad), null, bad);
+    assert.equal((await worker.fetch(request(report()), { DISCORD_WEBHOOK: bad })).status, 503, bad);
+  }
+  assert.equal(sent.length, 0);
+  assert.equal(webhookUrl(`  ${WEBHOOK}\r\n`), WEBHOOK, "pasted whitespace is trimmed");
+  assert.equal(webhookUrl("https://discordapp.com/api/webhooks/1/x"), "https://discordapp.com/api/webhooks/1/x");
+});
+
+test("an unreachable Discord is a 502, not an exception", async () => {
+  globalThis.fetch = async () => {
+    throw new TypeError("network down");
+  };
+  const answer = await worker.fetch(request(report()), { DISCORD_WEBHOOK: WEBHOOK });
+  assert.equal(answer.status, 502);
 });
 
 test("device names cannot format or ping", () => {
