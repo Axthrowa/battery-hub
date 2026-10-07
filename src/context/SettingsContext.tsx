@@ -12,11 +12,16 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { BACKGROUNDS, DEFAULT_ACCENT, DEFAULT_BACKGROUND } from "../i18n/resources";
 import type { Background, Locale } from "../i18n/resources";
+import type { PushChannel } from "../lib/bridge";
+import { isLocale } from "../i18n/locales";
+import { sanitizePinned } from "../lib/deviceOrder";
 import {
   applyLocalization,
   isTauri,
   openAppStore,
   setExperimentalDevices,
+  setAlertSettings,
+  setAudioSettings,
   setAutoUpdateCheck,
   setNotificationSound,
   setPollSeconds,
@@ -51,6 +56,39 @@ export interface Settings {
   experimentalDevices: boolean;
   /** Let the tray process look for a new version once a day. */
   autoUpdateCheck: boolean;
+  /** Toast when a charge completes, and (optionally) when it passes 80%. */
+  notifyFull: boolean;
+  notifyEighty: boolean;
+  /** Evening toast when a device will not last until tomorrow evening. */
+  chargeReminder: boolean;
+  /** Each device's own warning level, by history key. */
+  deviceThresholds: Record<string, number>;
+  /** A Windows sound for each alert, used when no file is chosen. */
+  soundSystemFull: string | null;
+  soundSystemLow: string | null;
+  /** Hold toasts back while a full-screen game runs. */
+  gameMode: boolean;
+  /** Opens the tray card from anywhere; "" is off. Registered by the tray. */
+  globalShortcut: string;
+  /** The local API on 127.0.0.1 (off by default) and its optional token. */
+  apiEnabled: boolean;
+  apiPort: number;
+  apiToken: string;
+  /** Phone notifications; the topic and keys are in Credential Manager, not here. */
+  pushChannel: PushChannel;
+  ntfyServer: string;
+  pushLow: boolean;
+  pushFull: boolean;
+  pushReminder: boolean;
+  /** Move Windows' audio output to a headset that comes on (off by default). */
+  audioSwitch: boolean;
+  /** The output picked by hand for a headset, by history key. */
+  audioOverrides: Record<string, string>;
+  /** Cards shown first, by card identity. */
+  pinnedDevices: string[];
+  /** Cards kept out of sight, card identity to history key: the tray leaves
+   *  them out of its icon and its alerts too. */
+  hiddenDevices: Record<string, string>;
   /** Names of the chosen sound files, for showing which is which. The files
    *  themselves live beside the settings, written by Rust. */
   soundFileFull: string | null;
@@ -73,6 +111,26 @@ const DEFAULTS: Settings = {
   notificationSound: true,
   experimentalDevices: false,
   autoUpdateCheck: true,
+  notifyFull: true,
+  notifyEighty: false,
+  chargeReminder: true,
+  deviceThresholds: {},
+  soundSystemFull: null,
+  soundSystemLow: null,
+  gameMode: true,
+  globalShortcut: "Ctrl+Alt+B",
+  apiEnabled: false,
+  apiPort: 47821,
+  apiToken: "",
+  pushChannel: "off",
+  ntfyServer: "https://ntfy.sh",
+  pushLow: true,
+  pushFull: false,
+  pushReminder: true,
+  audioSwitch: false,
+  audioOverrides: {},
+  pinnedDevices: [],
+  hiddenDevices: {},
   soundFileFull: null,
   soundFileLow: null,
   backgroundImage: null,
@@ -134,6 +192,26 @@ function fileName(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.slice(0, 120) : null;
 }
 
+/** Whole percentages from 5 to 90, keyed by history key; anything else is dropped. */
+function thresholds(value: unknown): Record<string, number> {
+  if (!value || typeof value !== "object") return {};
+  const out: Record<string, number> = {};
+  for (const [key, level] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof level === "number" && Number.isInteger(level) && level >= 5 && level <= 90) out[key] = level;
+  }
+  return out;
+}
+
+/** String to string, short entries only; anything else is dropped. */
+function stringMap(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object") return {};
+  const out: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof item === "string" && item.length <= 200 && key.length <= 200) out[key] = item;
+  }
+  return out;
+}
+
 function dataUri(value: unknown): string | null {
   return typeof value === "string" && value.startsWith("data:image/") ? value : null;
 }
@@ -141,7 +219,7 @@ function dataUri(value: unknown): string | null {
 function sanitize(raw: unknown): Settings {
   const value = (raw ?? {}) as Partial<Settings>;
   return {
-    locale: value.locale === "en" ? "en" : "tr",
+    locale: isLocale(value.locale) ? value.locale : DEFAULTS.locale,
     pollSeconds:
       typeof value.pollSeconds === "number" && value.pollSeconds >= 5
         ? Math.min(3600, Math.round(value.pollSeconds))
@@ -172,6 +250,35 @@ function sanitize(raw: unknown): Settings {
     notificationSound: value.notificationSound !== false,
     experimentalDevices: value.experimentalDevices === true,
     autoUpdateCheck: value.autoUpdateCheck !== false,
+    notifyFull: value.notifyFull !== false,
+    notifyEighty: value.notifyEighty === true,
+    chargeReminder: value.chargeReminder !== false,
+    deviceThresholds: thresholds(value.deviceThresholds),
+    soundSystemFull: fileName(value.soundSystemFull),
+    soundSystemLow: fileName(value.soundSystemLow),
+    gameMode: value.gameMode !== false,
+    globalShortcut:
+      typeof value.globalShortcut === "string" && value.globalShortcut.length <= 40
+        ? value.globalShortcut
+        : DEFAULTS.globalShortcut,
+    apiEnabled: value.apiEnabled === true,
+    apiPort:
+      typeof value.apiPort === "number" && Number.isInteger(value.apiPort) && value.apiPort >= 1024 && value.apiPort <= 65535
+        ? value.apiPort
+        : DEFAULTS.apiPort,
+    apiToken: typeof value.apiToken === "string" && /^[A-Za-z0-9_-]{0,64}$/.test(value.apiToken) ? value.apiToken : "",
+    pushChannel: value.pushChannel === "ntfy" || value.pushChannel === "pushover" ? value.pushChannel : "off",
+    ntfyServer:
+      typeof value.ntfyServer === "string" && /^https?:\/\/\S+$/.test(value.ntfyServer) && value.ntfyServer.length <= 200
+        ? value.ntfyServer
+        : DEFAULTS.ntfyServer,
+    pushLow: value.pushLow !== false,
+    pushFull: value.pushFull === true,
+    pushReminder: value.pushReminder !== false,
+    audioSwitch: value.audioSwitch === true,
+    audioOverrides: stringMap(value.audioOverrides),
+    pinnedDevices: sanitizePinned(value.pinnedDevices),
+    hiddenDevices: stringMap(value.hiddenDevices),
     soundFileFull: fileName(value.soundFileFull),
     soundFileLow: fileName(value.soundFileLow),
     backgroundImage: dataUri(value.backgroundImage),
@@ -240,6 +347,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!ready) return;
     void i18n.changeLanguage(settings.locale);
+    // Screen readers pick their voice from this.
+    document.documentElement.lang = settings.locale;
     void setPollSeconds(settings.pollSeconds);
   }, [ready, settings.locale, settings.pollSeconds, i18n]);
 
@@ -259,6 +368,47 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     if (!ready) return;
     void setAutoUpdateCheck(settings.autoUpdateCheck);
   }, [ready, settings.autoUpdateCheck]);
+
+  // The tray raises these toasts with the window closed, so every change is
+  // handed to it at once (it also reads them from the store at launch).
+  useEffect(() => {
+    if (!ready) return;
+    void setAlertSettings({
+      notifyFull: settings.notifyFull,
+      notifyEighty: settings.notifyEighty,
+      chargeReminder: settings.chargeReminder,
+      deviceThresholds: settings.deviceThresholds,
+      soundSystemFull: settings.soundSystemFull,
+      soundSystemLow: settings.soundSystemLow,
+      gameMode: settings.gameMode,
+      pushChannel: settings.pushChannel,
+      ntfyServer: settings.ntfyServer,
+      pushLow: settings.pushLow,
+      pushFull: settings.pushFull,
+      pushReminder: settings.pushReminder,
+      hiddenDevices: settings.hiddenDevices,
+    });
+  }, [
+    ready,
+    settings.notifyFull,
+    settings.notifyEighty,
+    settings.chargeReminder,
+    settings.deviceThresholds,
+    settings.soundSystemFull,
+    settings.soundSystemLow,
+    settings.gameMode,
+    settings.pushChannel,
+    settings.ntfyServer,
+    settings.pushLow,
+    settings.pushFull,
+    settings.pushReminder,
+    settings.hiddenDevices,
+  ]);
+
+  useEffect(() => {
+    if (!ready) return;
+    void setAudioSettings({ enabled: settings.audioSwitch, overrides: settings.audioOverrides });
+  }, [ready, settings.audioSwitch, settings.audioOverrides]);
 
   // Painted before `ready` too, so the first frame is not the wrong theme.
   useEffect(() => {

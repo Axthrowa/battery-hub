@@ -118,7 +118,7 @@ export function BrandLogo({
           onClick={onClear}
           title={clearLabel}
           aria-label={clearLabel}
-          className="absolute -top-1 -right-1 hidden h-4 w-4 place-items-center rounded-full border border-white/15 bg-ink-900 text-[9px] leading-none text-neutral-400 transition group-hover:grid hover:text-red-300"
+          className="absolute -top-1 -right-1 hidden h-4 w-4 place-items-center rounded-full border border-white/15 bg-ink-900 text-[9px] leading-none text-neutral-400 transition group-focus-within:grid group-hover:grid hover:text-red-300"
         >
           ✕
         </button>

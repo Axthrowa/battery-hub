@@ -9,8 +9,9 @@ ctypes under a python.exe that is already trusted.
 
 So this is the app's charge logic without the app. It speaks the same two
 vendor frames the Rust readers speak, and it runs judge_charge() from
-src-tauri/src/lib.rs -- transcribed here, and kept in step with it by the
-constants below -- so the state it prints is the state the panel would show.
+scripts/charge_rules.py -- which reads the thresholds the app is built with
+and is tested against the same scenarios as the Rust code -- so the state it
+prints is the state the panel would show.
 
     python scripts/battery-watch.py                  # every 8 seconds, forever
     python scripts/battery-watch.py 30 --raw         # every 30, with the frames
@@ -35,55 +36,8 @@ _spec.loader.exec_module(hp)
 hp.hid.HidD_SetFeature.argtypes = [C.c_void_p, C.c_void_p, W.ULONG]
 hp.hid.HidD_GetFeature.argtypes = [C.c_void_p, C.c_void_p, W.ULONG]
 
-# --- judge_charge, from src-tauri/src/lib.rs ------------------------------
-#
-# A charging flag on its own is worth very little: a receiver keeps serving the
-# last frame it heard from a device that has gone off the air, so it will claim
-# the cable for hours after the mouse is back on the desk. The level is the
-# evidence. A charge that is happening gains points; one that is losing them is
-# not happening at all.
-FULL_ENOUGH = 95
-CHARGE_GRACE_MS = 3 * 60 * 1000
-CHARGE_STALL_MS = 10 * 60 * 1000
-FULL_STALL_MS = 15 * 60 * 1000
-CHARGE_DROP_TOLERANCE = 2
-
-FILLING, FULL, DISBELIEVED = "charging", "full", "not charging"
-
-
-class Watch:
-    def __init__(self, percent, now):
-        self.peak = percent
-        self.since = now
-        self.climbed = False
-        self.stale = False
-
-
-def judge_charge(watch, percent, now):
-    if percent > watch.peak:
-        # It gained: the flag belongs to a charge that is really under way.
-        watch.peak, watch.since = percent, now
-        watch.climbed, watch.stale = True, False
-    elif watch.peak - percent >= CHARGE_DROP_TOLERANCE:
-        # It lost charge while claiming the cable, which nothing on a charger
-        # does. The peak follows the level down so a charge starting later
-        # reads as a gain on the very next poll.
-        watch.peak, watch.since, watch.stale = percent, now, True
-
-    waited = max(0, now - watch.since)
-    near_done = watch.climbed and percent >= FULL_ENOUGH
-    patience = CHARGE_STALL_MS if watch.climbed else CHARGE_GRACE_MS
-    if not near_done and waited >= patience:
-        watch.stale = True
-
-    if percent >= 100:
-        return FULL
-    if watch.stale:
-        return DISBELIEVED
-    if near_done and waited >= FULL_STALL_MS:
-        return FULL
-    return FILLING
-# -------------------------------------------------------------------------
+# judge_charge and its thresholds: the app's own, from src-tauri/charge-rules.json.
+from charge_rules import Watch, judge_charge  # noqa: E402
 
 AULA_VIDS = (0x3554, 0x258A, 0x372E)
 AULA_USAGE_PAGE = 0xFF02

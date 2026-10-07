@@ -1,0 +1,689 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
+//! The local API: battery levels for Stream Deck, Rainmeter, OBS, Home
+//! Assistant and the like, served by the tray process on `127.0.0.1` only.
+//!
+//! Off by default. `GET /devices` answers the current state as JSON and
+//! `WS /events` pushes the same JSON whenever it changes. The JSON is a
+//! public, versioned shape (`schema`), kept apart from the app's internal
+//! `DeviceReading` so that internal changes do not break anyone's widget.
+//!
+//! What keeps it local:
+//! - It binds `127.0.0.1` only, never `0.0.0.0`.
+//! - The `Host` header must name the loopback address and port, which stops a
+//!   web page from reaching it through DNS rebinding.
+//! - A browser request from another site (`Origin` header) is refused unless
+//!   it carries the token, so a page cannot open the WebSocket either. Only
+//!   token holders get CORS headers.
+//! - An optional token (`Authorization: Bearer …` or `?token=…`) is required
+//!   for everything once set.
+//! - Request heads are capped in size, and connections in number and time.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::Serialize;
+
+use crate::devices::{DeviceKind, DeviceReading, DeviceSnapshot};
+use crate::notify::default_low_threshold;
+use crate::{devices, LockExt};
+
+pub(crate) const DEFAULT_PORT: u16 = 47821;
+const SCHEMA: u32 = 1;
+const MAX_HEAD_BYTES: usize = 8 * 1024;
+const MAX_CONNECTIONS: usize = 16;
+const READ_TIMEOUT: Duration = Duration::from_secs(5);
+/// A quiet socket is pinged this often, so a dead client is noticed.
+const PING_EVERY: Duration = Duration::from_secs(30);
+
+// --- the public shape --------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PublicDevice {
+    /// Stable for the device across polls, restarts and cable/dongle moves.
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) brand: String,
+    pub(crate) kind: DeviceKind,
+    /// Answering now. A present but unreadable device is listed with
+    /// `connected: true` and `percent: null`; never with a made-up level.
+    pub(crate) connected: bool,
+    pub(crate) percent: Option<u8>,
+    pub(crate) charging: bool,
+    pub(crate) full: bool,
+    /// Below its warning level, the same test the toast uses.
+    pub(crate) low: bool,
+    pub(crate) low_threshold: u8,
+    /// An estimate from the device's own measured use; absent until that
+    /// supports one, and while it charges.
+    pub(crate) estimated_minutes_left: Option<u32>,
+    pub(crate) transport: String,
+    /// The firmware version, where the vendor protocol reports one.
+    pub(crate) firmware: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PublicState {
+    pub(crate) schema: u32,
+    pub(crate) app: &'static str,
+    pub(crate) version: &'static str,
+    /// Unix milliseconds of the reading.
+    pub(crate) updated_at: u64,
+    /// Lowest level among devices that report one.
+    pub(crate) lowest: Option<u8>,
+    pub(crate) devices: Vec<PublicDevice>,
+}
+
+const HOUR_MS: f64 = 3_600_000.0;
+/// Faster than this is a misread (a level jumping on reconnect), not use.
+const MAX_POINTS_PER_HOUR: f64 = 60.0;
+
+fn drain_rate(consumed: Option<u32>, active_ms: Option<u64>, min_points: u32, min_ms: u64) -> Option<f64> {
+    let (consumed, active_ms) = (consumed?, active_ms?);
+    if consumed < min_points || active_ms < min_ms {
+        return None;
+    }
+    let rate = f64::from(consumed) / active_ms as f64;
+    (rate * HOUR_MS <= MAX_POINTS_PER_HOUR && rate > 0.0).then_some(rate)
+}
+
+/// Minutes the current level should last in use, by the same rule as the
+/// dashboard (`remainingEstimate` in src/lib/chargeStats.ts): this charge's
+/// rate once it has used 5 points over 30 minutes, else the recent drain
+/// (3 points, 20 minutes), else the last full cycle — and nothing otherwise.
+pub(crate) fn estimated_minutes_left(device: &DeviceReading) -> Option<u32> {
+    let left = device.percent.filter(|p| *p > 0)?;
+    if !device.ok || device.charging {
+        return None;
+    }
+    let rate = drain_rate(device.consumed_percent.map(u32::from), device.battery_active_ms, 5, 30 * 60_000)
+        .or_else(|| drain_rate(device.drain_points, device.drain_ms, 3, 20 * 60_000))
+        .or_else(|| {
+            drain_rate(
+                device.previous_consumed_percent.map(u32::from),
+                device.previous_battery_active_ms,
+                5,
+                30 * 60_000,
+            )
+        })?;
+    Some((f64::from(left) / rate / 60_000.0).round() as u32)
+}
+
+pub(crate) fn public_device(device: &DeviceReading) -> PublicDevice {
+    let threshold = device.low_threshold.unwrap_or_else(|| default_low_threshold(device.kind));
+    let percent = device.percent.filter(|_| device.ok);
+    PublicDevice {
+        id: device
+            .history_key
+            .clone()
+            .unwrap_or_else(|| crate::history::device_state_key(device)),
+        name: device.display_name(),
+        brand: device.brand_label.clone(),
+        kind: device.kind,
+        connected: device.ok || device.present,
+        percent,
+        charging: device.ok && device.charging && !device.full,
+        full: device.ok && device.full,
+        low: percent.is_some_and(|level| level < threshold),
+        low_threshold: threshold,
+        estimated_minutes_left: estimated_minutes_left(device),
+        transport: device.transport.clone(),
+        firmware: device.firmware.clone(),
+    }
+}
+
+pub(crate) fn public_state(snapshot: &DeviceSnapshot) -> PublicState {
+    let devices: Vec<PublicDevice> = snapshot
+        .devices
+        .iter()
+        .filter(|d| (d.ok || d.present) && !d.receiver_only)
+        .map(public_device)
+        .collect();
+    PublicState {
+        schema: SCHEMA,
+        app: "battery-hub",
+        version: env!("CARGO_PKG_VERSION"),
+        updated_at: snapshot.updated_at_ms,
+        lowest: devices.iter().filter_map(|d| d.percent).min(),
+        devices,
+    }
+}
+
+// --- requests ----------------------------------------------------------------
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Route {
+    Devices,
+    Events { key: String },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Refusal(pub u16, pub &'static str);
+
+/// A parsed request head: method, target and the headers that matter.
+#[derive(Debug, Default)]
+pub(crate) struct Head {
+    pub(crate) method: String,
+    pub(crate) target: String,
+    pub(crate) host: Option<String>,
+    pub(crate) origin: Option<String>,
+    pub(crate) authorization: Option<String>,
+    pub(crate) upgrade: Option<String>,
+    pub(crate) ws_key: Option<String>,
+}
+
+pub(crate) fn parse_head(text: &str) -> Option<Head> {
+    let mut lines = text.split("\r\n");
+    let mut first = lines.next()?.split(' ');
+    let mut head = Head {
+        method: first.next()?.to_string(),
+        target: first.next()?.to_string(),
+        ..Head::default()
+    };
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        let value = value.trim().to_string();
+        match name.trim().to_ascii_lowercase().as_str() {
+            "host" => head.host = Some(value),
+            "origin" => head.origin = Some(value),
+            "authorization" => head.authorization = Some(value),
+            "upgrade" => head.upgrade = Some(value),
+            "sec-websocket-key" => head.ws_key = Some(value),
+            _ => {}
+        }
+    }
+    Some(head)
+}
+
+fn same(a: &str, b: &str) -> bool {
+    // Constant time in the length of the secret, so the token cannot be
+    // guessed a character at a time.
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+fn query_token(target: &str) -> Option<&str> {
+    target
+        .split_once('?')?
+        .1
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("token="))
+}
+
+/// Whether the request presented the token (when one is set).
+fn has_token(head: &Head, token: &str) -> bool {
+    let bearer = head
+        .authorization
+        .as_deref()
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .map(str::trim);
+    bearer.or_else(|| query_token(&head.target)).is_some_and(|given| same(given, token))
+}
+
+/// Decide what a request may have. `Ok` names the route and whether the
+/// answer may carry CORS headers (only for a request that showed the token).
+pub(crate) fn authorize(head: &Head, port: u16, token: Option<&str>) -> Result<(Route, bool), Refusal> {
+    if head.method != "GET" {
+        return Err(Refusal(405, "only GET"));
+    }
+    let host_ok = head.host.as_deref().is_some_and(|host| {
+        host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}")
+    });
+    if !host_ok {
+        return Err(Refusal(403, "host must be 127.0.0.1"));
+    }
+    let token = token.filter(|t| !t.is_empty());
+    let authenticated = token.is_some_and(|t| has_token(head, t));
+    if token.is_some() && !authenticated {
+        return Err(Refusal(401, "token required"));
+    }
+    let local_origin = head.origin.as_deref().is_none_or(|origin| {
+        origin == format!("http://127.0.0.1:{port}") || origin == format!("http://localhost:{port}")
+    });
+    if !local_origin && !authenticated {
+        return Err(Refusal(403, "browser requests need the token"));
+    }
+    let path = head.target.split('?').next().unwrap_or("");
+    match path {
+        "/devices" => Ok((Route::Devices, authenticated)),
+        "/events" => {
+            let upgrade = head.upgrade.as_deref().is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
+            match (upgrade, head.ws_key.clone()) {
+                (true, Some(key)) => Ok((Route::Events { key }, authenticated)),
+                _ => Err(Refusal(426, "websocket only")),
+            }
+        }
+        _ => Err(Refusal(404, "not found")),
+    }
+}
+
+// --- the server ----------------------------------------------------------------
+
+/// What Settings → General asks for.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ApiConfig {
+    pub(crate) enabled: bool,
+    pub(crate) port: u16,
+    pub(crate) token: Option<String>,
+}
+
+impl Default for ApiConfig {
+    fn default() -> Self {
+        Self { enabled: false, port: DEFAULT_PORT, token: None }
+    }
+}
+
+struct Running {
+    config: ApiConfig,
+    stop: Arc<AtomicBool>,
+}
+
+/// The server's state in the tray process: what is running, the current
+/// JSON, and the WebSocket clients waiting for the next one.
+#[derive(Default)]
+pub(crate) struct ApiState {
+    running: Mutex<Option<Running>>,
+    current: Arc<Mutex<String>>,
+    /// The last state pushed, without its time: what "changed" is judged by.
+    last_shape: Mutex<String>,
+    subscribers: Arc<Mutex<Vec<Sender<String>>>>,
+    connections: Arc<AtomicUsize>,
+}
+
+impl ApiState {
+    /// Called after every poll: remember the state and push it to the
+    /// WebSocket clients if anything but the time changed. Cheap when off.
+    pub(crate) fn publish(&self, snapshot: &DeviceSnapshot) {
+        if self.running.locked().is_none() {
+            return;
+        }
+        let mut state = public_state(snapshot);
+        let Ok(text) = serde_json::to_string(&state) else {
+            return;
+        };
+        state.updated_at = 0;
+        let shape = serde_json::to_string(&state).unwrap_or_default();
+        *self.current.locked() = text.clone();
+        let mut last = self.last_shape.locked();
+        if *last != shape {
+            *last = shape;
+            drop(last);
+            self.subscribers.locked().retain(|tx| tx.send(text.clone()).is_ok());
+        }
+    }
+
+    /// Start, restart or stop the server to match `config`. A port that
+    /// cannot be bound comes back as the reason, and nothing is left running.
+    pub(crate) fn apply(&self, config: ApiConfig, snapshot: Option<&DeviceSnapshot>) -> Result<(), String> {
+        let mut running = self.running.locked();
+        if running.as_ref().is_some_and(|r| r.config == config) {
+            return Ok(());
+        }
+        if let Some(old) = running.take() {
+            old.stop.store(true, Ordering::Release);
+            self.subscribers.locked().clear();
+        }
+        if !config.enabled {
+            return Ok(());
+        }
+        if config.port < 1024 {
+            return Err("Choose a port from 1024 to 65535.".into());
+        }
+        let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, config.port)))
+            .map_err(|err| format!("127.0.0.1:{}: {err}", config.port))?;
+        listener.set_nonblocking(true).map_err(|err| err.to_string())?;
+        if let Some(snapshot) = snapshot {
+            let mut state = public_state(snapshot);
+            if let Ok(text) = serde_json::to_string(&state) {
+                *self.current.locked() = text;
+            }
+            // What a client connecting now is sent first, so the next poll
+            // is only pushed if it says something new.
+            state.updated_at = 0;
+            *self.last_shape.locked() = serde_json::to_string(&state).unwrap_or_default();
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker = Worker {
+            config: config.clone(),
+            stop: stop.clone(),
+            current: self.current.clone(),
+            subscribers: self.subscribers.clone(),
+            connections: self.connections.clone(),
+        };
+        std::thread::spawn(move || worker.accept_loop(listener));
+        devices::diagnostics::emit_line(&format!("[api] listening on 127.0.0.1:{}", config.port));
+        *running = Some(Running { config, stop });
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+struct Worker {
+    config: ApiConfig,
+    stop: Arc<AtomicBool>,
+    current: Arc<Mutex<String>>,
+    subscribers: Arc<Mutex<Vec<Sender<String>>>>,
+    connections: Arc<AtomicUsize>,
+}
+
+impl Worker {
+    fn accept_loop(self, listener: TcpListener) {
+        while !self.stop.load(Ordering::Acquire) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    if self.connections.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
+                        self.connections.fetch_sub(1, Ordering::AcqRel);
+                        let mut stream = stream;
+                        let _ = respond(&mut stream, 503, "busy", "text/plain", false);
+                        continue;
+                    }
+                    let worker = self.clone();
+                    std::thread::spawn(move || {
+                        if let Err(err) = worker.serve(stream) {
+                            devices::diagnostics::emit_line(&format!("[api] connection: {err}"));
+                        }
+                        worker.connections.fetch_sub(1, Ordering::AcqRel);
+                    });
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Err(err) => {
+                    devices::diagnostics::emit_line(&format!("[api] accept: {err}"));
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+            }
+        }
+        devices::diagnostics::emit_line("[api] stopped");
+    }
+
+    fn serve(&self, stream: TcpStream) -> std::io::Result<()> {
+        stream.set_nonblocking(false)?;
+        stream.set_read_timeout(Some(READ_TIMEOUT))?;
+        let mut reader = BufReader::new(stream.try_clone()?);
+        let mut head_text = String::new();
+        loop {
+            let mut line = String::new();
+            let read = (&mut reader).take((MAX_HEAD_BYTES - head_text.len()) as u64).read_line(&mut line)?;
+            if read == 0 || head_text.len() + line.len() >= MAX_HEAD_BYTES {
+                // Read what is left before answering: closing on unread input
+                // resets the connection, and the client would never see why.
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+                let _ = std::io::copy(&mut (&mut reader).take(64 * 1024), &mut std::io::sink());
+                let mut stream = stream;
+                return respond(&mut stream, 431, "request too large", "text/plain", false);
+            }
+            if line == "\r\n" || line == "\n" {
+                break;
+            }
+            head_text.push_str(line.trim_end_matches('\n').trim_end_matches('\r'));
+            head_text.push_str("\r\n");
+        }
+        let mut stream = stream;
+        let Some(head) = parse_head(&head_text) else {
+            return respond(&mut stream, 400, "bad request", "text/plain", false);
+        };
+        match authorize(&head, self.config.port, self.config.token.as_deref()) {
+            Err(Refusal(status, reason)) => respond(&mut stream, status, reason, "text/plain", false),
+            Ok((Route::Devices, cors)) => {
+                let body = self.current.locked().clone();
+                respond(&mut stream, 200, &body, "application/json; charset=utf-8", cors)
+            }
+            Ok((Route::Events { key }, _)) => self.events(stream, &key),
+        }
+    }
+
+    fn events(&self, mut stream: TcpStream, key: &str) -> std::io::Result<()> {
+        let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
+        write!(
+            stream,
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+        )?;
+        stream.set_read_timeout(Some(Duration::from_millis(200)))?;
+        let mut socket = tungstenite::WebSocket::from_raw_socket(stream, tungstenite::protocol::Role::Server, None);
+        let (tx, rx): (Sender<String>, Receiver<String>) = mpsc::channel();
+        self.subscribers.locked().push(tx);
+        let first = self.current.locked().clone();
+        if socket.send(tungstenite::Message::text(first)).is_err() {
+            return Ok(());
+        }
+        loop {
+            if self.stop.load(Ordering::Acquire) {
+                let _ = socket.close(None);
+                return Ok(());
+            }
+            match rx.recv_timeout(PING_EVERY) {
+                Ok(text) => {
+                    if socket.send(tungstenite::Message::text(text)).is_err() {
+                        return Ok(());
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    if socket.send(tungstenite::Message::Ping(Vec::new().into())).is_err() {
+                        return Ok(());
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            }
+            // Drain whatever the client sent (pongs, close), without waiting on it.
+            loop {
+                match socket.read() {
+                    Ok(tungstenite::Message::Close(_)) => return Ok(()),
+                    Ok(_) => continue,
+                    Err(tungstenite::Error::Io(err))
+                        if matches!(err.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) =>
+                    {
+                        break
+                    }
+                    Err(_) => return Ok(()),
+                }
+            }
+        }
+    }
+}
+
+fn reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        426 => "Upgrade Required",
+        431 => "Request Header Fields Too Large",
+        _ => "Service Unavailable",
+    }
+}
+
+fn respond(stream: &mut TcpStream, status: u16, body: &str, kind: &str, cors: bool) -> std::io::Result<()> {
+    let cors = if cors {
+        "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Authorization\r\n"
+    } else {
+        ""
+    };
+    let auth = if status == 401 { "WWW-Authenticate: Bearer\r\n" } else { "" };
+    write!(
+        stream,
+        "HTTP/1.1 {status} {}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n{cors}{auth}Connection: close\r\n\r\n{body}",
+        reason(status),
+        body.len()
+    )?;
+    stream.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn head(target: &str, extra: &[(&str, &str)]) -> Head {
+        let mut text = format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1:47821\r\n");
+        for (name, value) in extra {
+            text.push_str(&format!("{name}: {value}\r\n"));
+        }
+        parse_head(&text).unwrap()
+    }
+
+    #[test]
+    fn devices_are_served_to_local_clients() {
+        assert_eq!(authorize(&head("/devices", &[]), 47821, None), Ok((Route::Devices, false)));
+        assert_eq!(
+            authorize(&head("/devices", &[("Origin", "http://localhost:47821")]), 47821, None),
+            Ok((Route::Devices, false))
+        );
+    }
+
+    #[test]
+    fn a_rebinding_host_or_another_site_is_refused() {
+        let rebinding = parse_head("GET /devices HTTP/1.1\r\nHost: evil.example:47821\r\n").unwrap();
+        assert_eq!(authorize(&rebinding, 47821, None), Err(Refusal(403, "host must be 127.0.0.1")));
+        let no_host = parse_head("GET /devices HTTP/1.1\r\n").unwrap();
+        assert!(authorize(&no_host, 47821, None).is_err());
+        let site = head("/devices", &[("Origin", "https://evil.example")]);
+        assert_eq!(authorize(&site, 47821, None), Err(Refusal(403, "browser requests need the token")));
+        let sandboxed = head("/events", &[("Origin", "null"), ("Upgrade", "websocket"), ("Sec-WebSocket-Key", "x")]);
+        assert!(authorize(&sandboxed, 47821, None).is_err(), "a sandboxed frame is a browser too");
+    }
+
+    #[test]
+    fn a_token_is_required_once_set_and_opens_cors() {
+        assert_eq!(authorize(&head("/devices", &[]), 47821, Some("s3cret")), Err(Refusal(401, "token required")));
+        assert_eq!(
+            authorize(&head("/devices", &[("Authorization", "Bearer s3cret")]), 47821, Some("s3cret")),
+            Ok((Route::Devices, true))
+        );
+        assert_eq!(authorize(&head("/devices?token=s3cret", &[]), 47821, Some("s3cret")), Ok((Route::Devices, true)));
+        assert!(authorize(&head("/devices?token=s3cre", &[]), 47821, Some("s3cret")).is_err());
+        // With the token, a browser page (OBS, a local HTML file) may read it.
+        let obs = head("/devices?token=s3cret", &[("Origin", "null")]);
+        assert_eq!(authorize(&obs, 47821, Some("s3cret")), Ok((Route::Devices, true)));
+        // An empty token is no token.
+        assert_eq!(authorize(&head("/devices", &[]), 47821, Some("")), Ok((Route::Devices, false)));
+    }
+
+    #[test]
+    fn only_get_on_known_paths_and_websocket_on_events() {
+        let post = parse_head("POST /devices HTTP/1.1\r\nHost: 127.0.0.1:47821\r\n").unwrap();
+        assert_eq!(authorize(&post, 47821, None), Err(Refusal(405, "only GET")));
+        assert_eq!(authorize(&head("/", &[]), 47821, None), Err(Refusal(404, "not found")));
+        assert_eq!(authorize(&head("/events", &[]), 47821, None), Err(Refusal(426, "websocket only")));
+        let ws = head("/events", &[("Upgrade", "WebSocket"), ("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")]);
+        assert_eq!(
+            authorize(&ws, 47821, None),
+            Ok((Route::Events { key: "dGhlIHNhbXBsZSBub25jZQ==".into() }, false))
+        );
+    }
+
+    #[test]
+    fn the_public_shape_never_invents_a_level() {
+        let brand = devices::Brand::new("Logitech");
+        let mut mouse = DeviceReading::ok(brand.clone(), "PRO X2", "2.4 GHz", 15, false)
+            .identified_as("receiver:1", "Logitech", "PRO X2");
+        mouse.kind = DeviceKind::Mouse;
+        mouse.history_key = Some("model:logitech:prox2".into());
+        let public = public_device(&mouse);
+        assert_eq!(public.id, "model:logitech:prox2");
+        assert_eq!(public.percent, Some(15));
+        assert!(public.low, "15 < 20 for a mouse");
+        assert_eq!(public.estimated_minutes_left, None, "nothing measured yet");
+        let mut asleep = mouse.clone();
+        asleep.ok = false;
+        asleep.present = true;
+        let public = public_device(&asleep);
+        assert!(public.connected);
+        assert_eq!(public.percent, None);
+        assert!(!public.low);
+    }
+
+    #[test]
+    fn the_estimate_follows_the_dashboard_rule() {
+        let mut device = DeviceReading::ok(devices::Brand::new("X"), "x", "2.4 GHz", 60, false);
+        assert_eq!(estimated_minutes_left(&device), None);
+        // 20 points in 10 hours of use: 60% lasts 30 hours.
+        device.consumed_percent = Some(20);
+        device.battery_active_ms = Some(10 * 3_600_000);
+        assert_eq!(estimated_minutes_left(&device), Some(30 * 60));
+        device.charging = true;
+        assert_eq!(estimated_minutes_left(&device), None, "not while charging");
+    }
+
+    #[test]
+    fn the_state_names_the_schema_and_the_lowest_level() {
+        let brand = devices::Brand::new("X");
+        let a = DeviceReading::ok(brand.clone(), "a", "2.4 GHz", 40, false);
+        let b = DeviceReading::ok(brand, "b", "2.4 GHz", 70, false);
+        let snapshot = DeviceSnapshot {
+            devices: vec![a.clone(), b],
+            online: vec![],
+            updated_at_ms: 5,
+            primary: (&a).into(),
+        };
+        let state = public_state(&snapshot);
+        assert_eq!(state.schema, 1);
+        assert_eq!(state.lowest, Some(40));
+        let json = serde_json::to_value(&state).unwrap();
+        assert!(json["devices"][0]["estimatedMinutesLeft"].is_null());
+        assert_eq!(json["devices"][0]["lowThreshold"], 20);
+    }
+
+    #[test]
+    fn the_websocket_sends_the_state_then_each_change() {
+        let api = ApiState::default();
+        let port = 48_000 + (std::process::id() % 90) as u16;
+        let brand = devices::Brand::new("X");
+        let mut mouse = DeviceReading::ok(brand, "mouse", "2.4 GHz", 50, false);
+        let snapshot = |device: &DeviceReading, at: u64| DeviceSnapshot {
+            devices: vec![device.clone()],
+            online: vec![],
+            updated_at_ms: at,
+            primary: device.into(),
+        };
+        api.apply(ApiConfig { enabled: true, port, token: None }, Some(&snapshot(&mouse, 1))).unwrap();
+        let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let (mut socket, _) = tungstenite::client(format!("ws://127.0.0.1:{port}/events"), stream).unwrap();
+        let first = socket.read().unwrap().into_text().unwrap();
+        assert!(first.contains("\"percent\":50"), "{first}");
+        // Only the time changing is not news; a new level is.
+        api.publish(&snapshot(&mouse, 2));
+        mouse.percent = Some(49);
+        api.publish(&snapshot(&mouse, 3));
+        let next = socket.read().unwrap().into_text().unwrap();
+        assert!(next.contains("\"percent\":49"), "{next}");
+        api.apply(ApiConfig::default(), None).unwrap();
+    }
+
+    #[test]
+    fn a_live_server_answers_and_refuses() {
+        let api = ApiState::default();
+        let port = 47_900 + (std::process::id() % 90) as u16;
+        api.apply(ApiConfig { enabled: true, port, token: None }, None).unwrap();
+        let fetch = |request: String| {
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream.write_all(request.as_bytes()).unwrap();
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).unwrap();
+            answer
+        };
+        let ok = fetch(format!("GET /devices HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"));
+        assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+        let bad = fetch(format!("GET /devices HTTP/1.1\r\nHost: attacker:{port}\r\n\r\n"));
+        assert!(bad.starts_with("HTTP/1.1 403"), "{bad}");
+        let huge = fetch(format!("GET /devices HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX: {}\r\n\r\n", "a".repeat(10_000)));
+        assert!(huge.starts_with("HTTP/1.1 431"), "{huge}");
+        // Taking the port twice fails with a reason; stopping frees it.
+        let second = ApiState::default();
+        assert!(second.apply(ApiConfig { enabled: true, port, token: None }, None).is_err());
+        api.apply(ApiConfig::default(), None).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(second.apply(ApiConfig { enabled: true, port, token: None }, None).is_ok());
+        second.apply(ApiConfig::default(), None).unwrap();
+    }
+}

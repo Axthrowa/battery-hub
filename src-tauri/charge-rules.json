@@ -1,0 +1,23 @@
+{
+  "$comment": "The thresholds judge_charge uses to decide whether a device claiming the cable is really charging. build.rs compiles them into src/charge.rs, and scripts/charge_rules.py reads this same file, so the Rust app and scripts/battery-watch.py cannot drift apart. charge-cases.json holds the shared scenarios both are tested against.",
+  "fullEnough": {
+    "value": 95,
+    "about": "Close enough to full that a device dropping its charging flag means it has finished rather than been unplugged early."
+  },
+  "fullStallMs": {
+    "value": 900000,
+    "about": "How long a charge has to sit still before it counts as done (15 min). Gauges on these devices are read off the voltage, so a keyboard can stop at 99 and never claim the last point: it charges to full and simply says 99 until the cable comes out, at which point it settles back to what the cell really holds."
+  },
+  "chargeGraceMs": {
+    "value": 180000,
+    "about": "How long a charging claim that has not yet been seen to gain a single point may stand on nothing but its own word (3 min). A charge that is really happening moves the gauge inside this: a mouse filling from empty gains a point every minute or two. A receiver repeating a frame it heard an hour ago does not."
+  },
+  "chargeStallMs": {
+    "value": 600000,
+    "about": "How long a charge that HAS been seen to climb may then sit still, short of full, before it is treated as over rather than ongoing (10 min)."
+  },
+  "chargeDropTolerance": {
+    "value": 2,
+    "about": "How far the level may fall below the peak before the fall counts as real rather than as gauge jitter. One point of wobble is ordinary on a gauge read off the cell voltage; two in a row is the battery going down."
+  }
+}

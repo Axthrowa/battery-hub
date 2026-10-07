@@ -16,6 +16,8 @@ use super::mouse::{compress, AnalogButton, AnalogChange, MouseChange, MouseConfi
 use hidapi::HidDevice;
 
 const FEAT_FEATURE_SET: u16 = 0x0001;
+/// Device Firmware Information: entity count, then each entity's firmware.
+const FEAT_FIRMWARE_INFO: u16 = 0x0003;
 const FEAT_ADJUSTABLE_DPI: u16 = 0x2201;
 const FEAT_EXTENDED_DPI: u16 = 0x2202;
 const FEAT_REPORT_RATE: u16 = 0x8060;
@@ -82,6 +84,36 @@ pub struct Features {
     analog: Option<Analog>,
     dpi_ranges: Vec<[u16; 3]>,
     polling_choices: Vec<u16>,
+    /// The main firmware, as the device reports it ("RQM 68.01.B0012").
+    pub firmware: Option<String>,
+}
+
+/// One `0x0003` getFwInfo reply as text: the entity type (0 = the main
+/// application firmware), a three-letter prefix, BCD number and revision,
+/// and a build. Anything else (bootloader, hardware) gives `None`.
+pub fn format_firmware(info: &[u8]) -> Option<String> {
+    if info.len() < 8 || info[0] & 0x0F != 0 {
+        return None;
+    }
+    let prefix: String = info[1..4].iter().map(|&b| b as char).collect();
+    if !prefix.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ') {
+        return None;
+    }
+    let version = format!("{:02X}.{:02X}", info[4], info[5]);
+    let build = u16::from_be_bytes([info[6], info[7]]);
+    let prefix = prefix.trim();
+    Some(match (prefix.is_empty(), build) {
+        (true, 0) => version,
+        (true, _) => format!("{version}.B{build:04X}"),
+        (false, 0) => format!("{prefix} {version}"),
+        (false, _) => format!("{prefix} {version}.B{build:04X}"),
+    })
+}
+
+/// The main firmware of the device at `index`, read once with the features.
+fn firmware_version(dev: &HidDevice, index: u8, feature: u8) -> Option<String> {
+    let count = *call(dev, index, feature, 0, &[])?.first()?;
+    (0..count.min(8)).find_map(|entity| format_firmware(&call(dev, index, feature, 1, &[entity])?))
 }
 
 impl Features {
@@ -215,6 +247,7 @@ pub fn features(dev: &HidDevice, index: u8) -> Features {
     let find = |id: u16| {
         lookup(id).filter(|&found| call(dev, index, feature_set, 1, &[found]).and_then(|reply| be16(&reply, 0)) == Some(id))
     };
+    let firmware = find(FEAT_FIRMWARE_INFO).and_then(|feature| firmware_version(dev, index, feature));
     let dpi = find(FEAT_EXTENDED_DPI)
         .map(DpiFeature::Extended)
         .or_else(|| find(FEAT_ADJUSTABLE_DPI).map(DpiFeature::Adjustable));
@@ -236,7 +269,10 @@ pub fn features(dev: &HidDevice, index: u8) -> Features {
         })
     });
     if dpi.is_none() && rate.is_none() && analog.is_none() {
-        return Features::default();
+        return Features {
+            firmware,
+            ..Features::default()
+        };
     }
     Features {
         dpi,
@@ -245,6 +281,7 @@ pub fn features(dev: &HidDevice, index: u8) -> Features {
         onboard: find(FEAT_ONBOARD_PROFILES),
         dpi_ranges: dpi.map(|f| compress(&dpi_choices(dev, index, f))).unwrap_or_default(),
         polling_choices: rate.map(|f| rate_choices(dev, index, f)).unwrap_or_default(),
+        firmware,
     }
 }
 
@@ -406,6 +443,19 @@ pub fn write(dev: &HidDevice, index: u8, features: &Features, change: &MouseChan
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn firmware_info_reads_as_logitech_writes_it() {
+        // Type 0 (application), "RQM", 68.01, build 0x0012.
+        let info = [0x00, b'R', b'Q', b'M', 0x68, 0x01, 0x00, 0x12, 0x01, 0xC5, 0x4D];
+        assert_eq!(format_firmware(&info).as_deref(), Some("RQM 68.01.B0012"));
+        let no_build = [0x00, b'U', b'1', b' ', 0x12, 0x05, 0x00, 0x00];
+        assert_eq!(format_firmware(&no_build).as_deref(), Some("U1 12.05"));
+        // The bootloader or hardware entity is not the firmware a card shows.
+        assert_eq!(format_firmware(&[0x01, b'B', b'O', b'T', 1, 2, 0, 0]), None);
+        assert_eq!(format_firmware(&[0x00, 0xFF, 0x00, 0x01, 1, 2, 0, 0]), None, "not text");
+        assert_eq!(format_firmware(&[0x00, b'R']), None, "short");
+    }
 
     #[test]
     fn analog_frame_packs_values_and_keeps_the_firmware_bit() {

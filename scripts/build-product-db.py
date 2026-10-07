@@ -4,9 +4,9 @@
 For every brand Battery Hub reads, list that brand's current wireless mice,
 keyboards, headsets, earbuds, speakers and controllers from its own store,
 take each product's pictures (one per colour) from the brand's own site,
-cut a plain light background away, convert to PNG and write:
+cut a plain light background away, convert to WebP and write:
 
-    public/products/<brand>/<product>[--<colour>].png
+    public/products/<brand>/<product>[--<colour>].webp
     public/product-images.json
         [{brand, name, file, source, colors: [{name, file}]}]
 
@@ -328,16 +328,16 @@ def dominant_rgb(picture: Image.Image) -> tuple[int, int, int] | None:
 
 
 class Shot:
-    """One processed picture: the cut-out PNG, its colour and its score."""
+    """One processed picture: the encoded cut-out, its colour and its score."""
 
-    def __init__(self, png_bytes: bytes, quality: tuple, rgb):
-        self.png = png_bytes
+    def __init__(self, data: bytes, quality: tuple, rgb):
+        self.data = data
         self.quality = quality
         self.rgb = rgb
 
 
 def process(image_bytes: bytes, keep_all: bool = False, kind: str = "") -> Shot | None:
-    """The picture cut out to the product alone, as a transparent PNG, with
+    """The picture cut out to the product alone, as a transparent WebP, with
     how good a card picture it is: a studio shot, of a single product, that
     needed no prying apart — higher is better."""
     try:
@@ -428,12 +428,18 @@ def reference_likeness(picture: Image.Image, kind: str) -> int:
     return int(round(best * 10))
 
 
+# Lossless WebP: measured on the whole database it is a quarter smaller than
+# the optimised PNGs it replaced, pixel for pixel the same, and smaller than
+# lossy WebP at quality 90 too, which also blurred the palette pictures.
+WEBP = dict(lossless=True, quality=100, method=6)
+
+
 def _encode(picture: Image.Image) -> bytes:
     out = io.BytesIO()
-    picture.save(out, "PNG", optimize=True)
+    picture.save(out, "WEBP", **WEBP)
     if out.tell() > MAX_BYTES:
         out = io.BytesIO()
-        picture.quantize(256, method=Image.Quantize.FASTOCTREE).save(out, "PNG", optimize=True)
+        picture.quantize(256, method=Image.Quantize.FASTOCTREE).convert("RGBA").save(out, "WEBP", **WEBP)
     return out.getvalue()
 
 
@@ -811,11 +817,11 @@ def build(brand: str) -> list[dict]:
         chosen = [(label, found) for label, found in chosen if found.quality[0]]
         written = []
         for label, found in chosen:
-            file = f"products/{brand}/{key}" + (f"--{slug(label)}" if label else "") + ".png"
+            file = f"products/{brand}/{key}" + (f"--{slug(label)}" if label else "") + ".webp"
             target = ROOT / "public" / file
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(found.png)
-            written.append((label, "/" + file, found.png))
+            target.write_bytes(found.data)
+            written.append((label, "/" + file, found.data))
         return key, written
 
     with ThreadPoolExecutor(4) as pool:
@@ -885,7 +891,8 @@ def main():
     brands = sys.argv[1:] or list(CATALOGS)
     index = json.loads(INDEX.read_text(encoding="utf-8")) if INDEX.exists() else []
     for brand in brands:
-        for old in (OUT_DIR / brand).glob("*.png") if (OUT_DIR / brand).exists() else []:
+        # PNG too: databases built before 0.3.34 wrote PNG.
+        for old in [*(OUT_DIR / brand).glob("*.png"), *(OUT_DIR / brand).glob("*.webp")] if (OUT_DIR / brand).exists() else []:
             old.unlink()
         entries = build(brand)
         apply_references(brand, entries)
