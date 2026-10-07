@@ -281,6 +281,8 @@ export interface AlertSettings {
   pushLow: boolean;
   pushFull: boolean;
   pushReminder: boolean;
+  /** Card identity to history key; these devices stay out of the tray and its alerts. */
+  hiddenDevices: Record<string, string>;
 }
 
 export type PushChannel = "off" | "ntfy" | "pushover";

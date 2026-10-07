@@ -336,9 +336,13 @@ pub(crate) fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mu
         snapshot.devices.iter().any(|d| d.charging),
         Ordering::Release,
     );
+    let finished: Vec<String> = finished
+        .into_iter()
+        .filter(|key| !shared.alerts.locked().hides(key))
+        .collect();
     notify_full_charge(app, shared, snapshot, &finished);
     if shared.alerts.locked().notify_eighty {
-        for device in &eighty {
+        for device in eighty.iter().filter(|d| !crate::notify::is_hidden(shared, d, &snapshot.devices)) {
             notify_eighty(app, shared, device);
         }
     }

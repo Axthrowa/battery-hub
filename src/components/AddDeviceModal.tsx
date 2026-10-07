@@ -1,6 +1,7 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useDialog } from "../hooks/useDialog";
 import { BrandLogo } from "./BrandLogo";
 import type { CandidateValue, DeviceCandidate, DeviceReading, LearnedDevice } from "../lib/bridge";
 import {
@@ -148,6 +149,7 @@ export function AddDeviceModal({
     void requestRefresh();
   }, []);
 
+  const panel = useDialog<HTMLDivElement>(open, onClose);
   if (!open) return null;
 
   const addable = candidates.filter((item) => !item.automatic && item.values.length > 0);
@@ -161,11 +163,16 @@ export function AddDeviceModal({
       onClick={onClose}
     >
       <div
+        ref={panel}
         className="theme-dialog flex max-h-[85vh] w-full max-w-sm flex-col rounded-2xl border border-white/10 bg-ink-900/95 p-5 shadow-2xl shadow-black/60"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="add-device-title"
+        tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
       >
-        <header className="mb-4 flex items-center justify-between">
-          <h2 className="text-base font-semibold text-neutral-100">{t("addDeviceTitle")}</h2>
+        <div className="mb-4 flex items-center justify-between">
+          <h2 id="add-device-title" className="text-base font-semibold text-neutral-100">{t("addDeviceTitle")}</h2>
           <button
             type="button"
             onClick={onClose}
@@ -174,7 +181,7 @@ export function AddDeviceModal({
           >
             ✕
           </button>
-        </header>
+        </div>
 
         <p className="mb-3 text-xs text-neutral-500">{t("addDeviceHint")}</p>
 
@@ -336,7 +343,7 @@ export function AddDeviceModal({
                 </div>
               ))}
               {sharing ? (
-                <div className="mt-2 rounded-lg border border-accent/30 bg-black/20 p-2.5" role="dialog" aria-label={t("shareTitle")}>
+                <div className="mt-2 rounded-lg border border-accent/30 bg-black/20 p-2.5" role="group" aria-label={t("shareTitle")}>
                   <p className="text-xs text-neutral-200">{t("shareTitle")}</p>
                   <p className="mt-1 text-[11px] text-neutral-400">{t("shareConsent")}</p>
                   <pre className="mt-2 max-h-40 overflow-auto rounded-md bg-black/40 p-2 font-mono text-[10px] text-neutral-300">

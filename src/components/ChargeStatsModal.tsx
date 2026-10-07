@@ -1,6 +1,7 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useDialog } from "../hooks/useDialog";
 import { useSettings } from "../context/SettingsContext";
 import { useBatteryHistory } from "../hooks/useBatteryHistory";
 import { deviceRatedHours, exportCsv, lowThresholdOf, type DeviceKind, type DeviceReading } from "../lib/bridge";
@@ -8,6 +9,7 @@ import { formatRuntime, remainingEstimate } from "../lib/chargeStats";
 import { levelRange } from "../lib/history";
 import { levelColor } from "./BatteryRing";
 import { BatteryChart } from "./BatteryTrend";
+import { intlLocale } from "../i18n/locales";
 
 interface ChargeStatsModalProps {
   device: DeviceReading | null;
@@ -28,7 +30,7 @@ const THRESHOLD_CHOICES = [5, 10, 15, 20, 25, 30, 40, 50];
 
 function whenLabel(ms: number | null | undefined, locale: string) {
   if (ms == null || ms <= 0) return "—";
-  return new Date(ms).toLocaleString(locale === "tr" ? "tr-TR" : "en-GB", {
+  return new Date(ms).toLocaleString(intlLocale(locale), {
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -61,6 +63,7 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
     };
   }, [brand, model]);
 
+  const panel = useDialog<HTMLDivElement>(!!device, onClose);
   if (!device) return null;
 
   const name = device.model.trim() || device.product.trim() || device.brandLabel;
@@ -104,11 +107,14 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
     >
       <div
         className="theme-dialog max-h-[92vh] w-full max-w-md overflow-y-auto rounded-2xl border border-white/10 bg-ink-900/95 p-5 shadow-2xl shadow-black/60"
+        ref={panel}
         role="dialog"
+        aria-modal="true"
         aria-labelledby="charge-stats-title"
+        tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
       >
-        <header className="mb-4 flex items-start justify-between gap-3">
+        <div className="mb-4 flex items-start justify-between gap-3">
           <div>
             <p className="text-[10px] font-semibold tracking-wide text-neutral-500 uppercase">
               {device.brandLabel}
@@ -125,7 +131,7 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
           >
             ✕
           </button>
-        </header>
+        </div>
 
         <section aria-labelledby="battery-history-title">
           <div className="flex items-center justify-between gap-2">

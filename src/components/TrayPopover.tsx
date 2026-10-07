@@ -17,6 +17,8 @@ import { levelNumber, type DeviceReading, type DeviceSnapshot } from "../lib/bri
 import { TransportIcon } from "./TransportIcon";
 import { deviceIdentity } from "../lib/identity";
 import { useCardImages } from "../lib/images";
+import { arrangeCards } from "../lib/deviceOrder";
+import { useSettings } from "../context/SettingsContext";
 
 function visible(snapshot: DeviceSnapshot | null): DeviceReading[] {
   return snapshot?.devices.filter((device) => device.ok || device.present) ?? [];
@@ -54,6 +56,8 @@ export function TrayPopover() {
   const { t } = useTranslation();
   const [devices, setDevices] = useState<DeviceReading[]>([]);
   const { cardImageFor } = useCardImages();
+  const { settings } = useSettings();
+  const shown = arrangeCards(devices, deviceIdentity, settings.pinnedDevices, settings.hiddenDevices).shown;
 
   useEffect(() => {
     // The card window is hidden, not closed, between uses: read the latest
@@ -87,13 +91,13 @@ export function TrayPopover() {
     <div className="tray-card">
       <header className="tray-card-head">
         <span className="tray-card-title">{t("appName")}</span>
-        <span className="tray-card-count">{devices.length}</span>
+        <span className="tray-card-count">{shown.length}</span>
       </header>
-      {devices.length === 0 ? (
+      {shown.length === 0 ? (
         <p className="tray-card-empty">{t("trayEmpty")}</p>
       ) : (
         <ul className="tray-card-list">
-          {devices.map((device) => {
+          {shown.map((device) => {
             const name = device.model.trim() || device.product.trim() || device.brandLabel;
             const percent = device.ok ? device.percent : null;
             const accent = brandAccent(device.brand);

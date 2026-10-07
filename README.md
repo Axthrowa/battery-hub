@@ -4,11 +4,24 @@ Multi-brand wireless battery monitor for Windows (Tauri 2 + React).
 
 Created and maintained by **AxthrowA**. Source ownership and third-party asset
 notes are in [COPYRIGHT.md](COPYRIGHT.md).
-Build, signature, and public-distribution checks are in [RELEASE.md](RELEASE.md).
+
+## Install
+
+Download `Battery Hub_<version>_x64-setup.exe` from the newest
+[GitHub release](https://github.com/Axthrowa/battery-hub/releases) and run it.
+Installed copies look for new versions once a day and install them only when
+their signature checks out (Settings → General → Updates). Building from
+source, signing and Smart App Control are covered in [RELEASE.md](RELEASE.md).
+
+The panel speaks Turkish, English, German, Spanish and Russian
+(Settings → General → Language). The German, Spanish and Russian texts are
+new; corrections from native speakers are welcome.
+
+## The dashboard
 
 The redesigned dashboard puts connection state and battery alerts first, with
-clear device cards, a fixed refresh/add toolbar, and five distinct layouts:
-Classic, Glass, Studio, Compact, and Mosaic. The smaller overview leaves more
+clear device cards, a fixed refresh/add toolbar, and seven distinct layouts:
+Classic, Glass, Studio, Compact, Mosaic, Signal and Folio. The smaller overview leaves more
 space for device cards. Every style defaults to two devices per row, and the
 Appearance settings can switch to one; Mosaic uses smaller square cards.
 Settings are grouped into Appearance,
@@ -141,6 +154,26 @@ There are two hardware limits no application can remove:
   would appear as false positives. Brand logos and exact product images are
   likewise only available when Windows provides a thumbnail or a verified
   local catalogue asset exists.
+
+## Pinning and hiding cards
+
+Each card has a pin and a hide button. Pinned cards come first, in the order
+they were in; unpinning puts a card back where it was. A hidden card moves to
+**Hidden devices** under the grid, where **Show** brings it back. Hiding is
+meant for a device you do not care about, so it goes further than the panel:
+the tray icon, its tooltip, the tray card and every notification (low battery,
+charge complete, 80%, the evening reminder and phone notifications) leave it
+out. The device is still read and recorded, and the local API still lists it.
+
+## Keyboard and screen readers
+
+Everything can be reached with the keyboard and shows a focus ring when it is.
+Dialogs take focus when they open, keep Tab inside, close with Esc and hand
+focus back to what opened them. The settings tabs move with the arrow keys,
+Home and End; the colour menu with the arrow keys; a picture being placed with
+the arrow keys (Shift for bigger steps) and + / - to zoom. Cards are labelled
+by device name, switches announce their state, and the icon-only buttons say
+what they do.
 
 ## Adding a device the readers do not know
 
@@ -442,6 +475,12 @@ small Cloudflare Worker (`scripts/report-relay/`) that keeps the Discord
 webhook to itself, checks each report's shape and size, and rate-limits
 senders. The executable holds only the relay's address.
 
+## For developers
+
+The sections below are for building and changing Battery Hub. Signing, Smart
+App Control, Docker builds and hand-made installers are in
+[RELEASE.md](RELEASE.md).
+
 ## Vendor IDs
 
 `src-tauri/src/devices/hid.rs` holds the VID/PID table for the vendor-specific
@@ -495,184 +534,10 @@ npm run tauri:build
 | Artifact | Path |
 |----------|------|
 | Portable `.exe` | `src-tauri/target/release/battery-hub.exe` |
-| NSIS setup | `src-tauri/target/release/bundle/nsis/Battery Hub_0.2.4_x64-setup.exe` |
+| NSIS setup | `src-tauri/target/release/bundle/nsis/Battery Hub_<version>_x64-setup.exe` |
 
 Add `"msi"` to `bundle.targets` in `src-tauri/tauri.conf.json` for a WiX MSI as
 well. Build on **Windows** — WSL alone cannot produce a native WebView2 binary.
-
-## Code signing
-
-The certificate is machine-specific, so it is kept out of `tauri.conf.json`.
-Copy the template and fill in your own thumbprint:
-
-```bash
-cp src-tauri/tauri.local.conf.json.example src-tauri/tauri.local.conf.json
-```
-
-```bash
-npm run tauri:build:signed   # merges the local config, signs the installer
-npm run sign                 # signs the portable battery-hub.exe
-```
-
-`npm run tauri:build` still produces an unsigned build, so cloning and building
-this repo works without any certificate. The extra `npm run sign` pass exists
-because Tauri signs the executable before packing it into the installer and then
-restores the unsigned original on disk.
-
-A self-signed certificate is only trusted where it has been imported into
-`Cert:\CurrentUser\Root`. It removes the "Unknown publisher" prompt on that
-machine; it does **not** clear Microsoft Defender SmartScreen elsewhere, because
-SmartScreen scores publisher reputation, not the mere presence of a signature.
-For distribution, use an OV/EV certificate from a public CA — an EV certificate
-is what clears SmartScreen from day one.
-
-## Building with Smart App Control on
-
-Smart App Control blocks unsigned executables, and it blocks them during the
-build too: `cargo build` on Windows dies partway through because the build
-scripts it compiles (`serde_json`, `camino`, …) and the proc-macro DLLs it loads
-are themselves unsigned and brand new. SAC has no allowlist, exclusions do not
-apply to it, and it can only ever be turned off — never back on.
-
-Signing does **not** clear it, and no certificate store does either. SAC runs a
-fixed policy — `VerifiedAndReputableDesktop` — that consults Microsoft-anchored
-roots and its cloud reputation service, and never looks at the machine's own
-trust stores. A self-signed certificate validates at signing level 1 with
-`VerificationError = 18` whether it sits in `CurrentUser\Root`,
-`LocalMachine\Root`, or both; importing it into the machine stores was tried and
-changed nothing.
-
-What actually lets a fresh build through is the cloud verdict, and that takes a
-few minutes to arrive. Retry the launch every 30 seconds for up to twenty —
-each attempt on the *same* file, because a new binary restarts the clock, and
-rebuilding or re-signing between tries is why this looks like a permanent block
-when it is not. Sign anyway: the signature is what the reputation service ends
-up attaching its verdict to.
-
-Build where SAC is not enforcing — WSL cross-compiles to Windows — then sign:
-
-```bash
-# WSL, from src-tauri/
-cargo build --release --target x86_64-pc-windows-gnu \
-            --bin battery-hub --features tauri/custom-protocol
-```
-
-```powershell
-scripts\sign-portable.ps1 -ExePath ...\battery-hub.exe
-```
-
-Two things that are easy to get wrong here:
-
-- **`--features tauri/custom-protocol` is not optional.** Without it the binary
-  serves the UI from `devUrl` instead of the assets compiled into it, and the
-  window opens on "this page can't be reached". `npm run tauri:build` passes the
-  feature for you; a bare `cargo build` does not.
-- The GNU target cannot link the `cdylib`, so build the `--bin` target on its
-  own, and copy `WebView2Loader.dll` from the target directory next to the exe.
-
-## Building in Docker
-
-The GNU target links with mingw and never touches a Windows toolchain, so the
-whole build runs on Linux — which makes a container a usable build box for a
-Windows-only app, and a reproducible one:
-
-```bash
-docker build -f docker/Dockerfile --target artifact --output out .
-```
-
-That leaves `battery-hub.exe` and `WebView2Loader.dll` in `./out`. Both still
-need signing on Windows afterwards, and signing does not get them past Smart
-App Control — see the section above for what does.
-
-`--target test` runs clippy against the Windows target instead of emitting the
-binary, which is the useful thing to put in CI.
-
-What the container cannot do is **run** the result. The app wants a desktop
-session for its WebView2 window and its tray icon, and direct HID and Bluetooth
-access to the receivers whose batteries it reads. Containers give it none of
-those, and the hardware in question is plugged into the host anyway. Docker is
-a build box here, not a test bench.
-
-## Installing
-
-`npm run tauri:build` produces the NSIS installer — but not on a machine where
-Smart App Control is enforcing, because the Windows-side `cargo build` it runs
-dies on its own unsigned build scripts. `scripts/installer/installer.nsi` is the
-same installer as a standalone script, so it can be built from the cross-
-compiled binary with the NSIS that Tauri already caches:
-
-```powershell
-makensis installer.nsi     # %LOCALAPPDATA%\tauri\NSIS\makensis.exe
-scripts\sign-portable.ps1 -ExePath ".\Battery Hub_0.2.4_x64-setup.exe"
-```
-
-Sign the installer as well as the executable inside it — SAC judges each file on
-its own, and that cuts both ways: a signed installer of its own can be allowed
-while the application it lays down is still refused. That is why the install
-step keeps the previous `battery-hub.exe` as `onceki-battery-hub.exe`; without
-it, installing a build SAC will not run leaves the machine with no working copy.
-
-`scripts/install/` does the same job in plain PowerShell, for the times a fresh
-installer is still waiting on its verdict. Copy the signed `battery-hub.exe`,
-`WebView2Loader.dll` and the four files from that directory into one folder and
-run `Kur.cmd`. It installs to `%LOCALAPPDATA%\Battery Hub`, creates the Start
-Menu entry and the Add/Remove Programs entry, and drops `Kaldir.cmd` next to
-the binary for uninstalling. Neither script touches `devices.json` or the
-settings store.
-
-SAC asks its cloud service per file, so anything freshly built is refused until
-the verdict lands — observed at three to four minutes, and worth waiting twenty
-before concluding anything. Leave half a minute between attempts and keep them
-on one unchanged file.
-
-The block itself says nothing useful: `Start-Process` reports only "Application
-Control policy has blocked this file" (os error 4551). The reason is always in
-the event log, and event 3089 carries the signing level and the verification
-error that name it:
-
-```powershell
-Get-WinEvent -LogName 'Microsoft-Windows-CodeIntegrity/Operational' |
-  Where-Object { $_.Id -in 3033, 3077, 3089 }
-```
-
-## Running under Smart App Control without building anything
-
-`scripts/hid-probe.py` reads HID devices through Windows' own signed
-`hid.dll` / `setupapi.dll` via ctypes. It loads no native code of its own, so it
-runs under Smart App Control as-is — useful precisely when a freshly compiled
-probe would be blocked.
-
-`scripts/battery-watch.py` takes that opening further. Where SAC has turned
-itself on, no new `battery-hub.exe` can run at all, and there is no free way
-around that: the block is on loading new native images, and a self-signed
-certificate never satisfies the policy. Interpreted code is not gated, so this
-script speaks the same two vendor frames the Rust readers speak and runs
-`judge_charge()` through `scripts/charge_rules.py`. What it prints is
-what the panel would show:
-
-```
-python scripts/battery-watch.py                  # every 8 seconds, forever
-python scripts/battery-watch.py 8 --count 24     # a bounded run
-python scripts/battery-watch.py 30 --raw         # with the frames
-
-22:47:31  Aula / Compx keyboard    100%   on battery
-22:47:31  Ajazz mouse               92%   not charging (device says charging)
-```
-
-It covers the two 2.4 GHz devices with vendor frames — Aula/Compx keyboards and
-Ajazz mice. Logitech speaks HID++, and Razer and Soundcore have protocols of
-their own; none of those are reimplemented.
-
-The charge thresholds live in one place, `src-tauri/charge-rules.json`: `build.rs`
-compiles them into the app and `scripts/charge_rules.py` reads them at start.
-`src-tauri/charge-cases.json` holds scenarios that both the Rust tests and
-`python -m unittest discover -s scripts -p "test_*.py"` run, so the two
-implementations cannot drift apart unnoticed.
-
-```powershell
-python scripts\hid-probe.py --list   # every HID collection, with report sizes
-python scripts\hid-probe.py          # the Aula battery + uuid frame
-```
 
 ## Optional: restart when the receiver is re-plugged
 
