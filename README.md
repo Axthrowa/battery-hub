@@ -7,8 +7,9 @@ notes are in [COPYRIGHT.md](COPYRIGHT.md).
 
 ## Install
 
-Download `Battery Hub_<version>_x64-setup.exe` from the newest
-[GitHub release](https://github.com/Axthrowa/battery-hub/releases) and run it.
+Download `Battery.Hub_<version>_x64-setup.exe` (or the `-portable.exe`,
+which runs without installing but does not update itself) from the newest
+[GitHub release](https://github.com/Axthrowa/battery-hub-releases/releases) and run it.
 Installed copies look for new versions once a day and install them only when
 their signature checks out (Settings → General → Updates). Building from
 source, signing and Smart App Control are covered in [RELEASE.md](RELEASE.md).
