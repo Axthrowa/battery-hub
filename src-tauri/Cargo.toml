@@ -1,6 +1,6 @@
 [package]
 name = "battery-hub"
-version = "0.3.31"
+version = "0.3.32"
 description = "Battery Hub — multi-brand wireless battery monitor (Razer, Logitech, Ajazz, Soundcore)"
 authors = ["AxthrowA"]
 publish = false
@@ -25,6 +25,7 @@ tauri-plugin-store = "2.4.4"
 tauri-plugin-autostart = "2.5.1"
 tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "2"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls", "json", "charset", "multipart"] }
 
 [target.'cfg(windows)'.dependencies]
