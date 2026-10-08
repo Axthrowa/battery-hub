@@ -386,7 +386,10 @@ export function DeviceCard({
         )}
       </div>
 
-      {(history && history.length > 1) || remainingText ? (
+      {/* Kept for every device that reads a level, even before there is a
+          line or an estimate to put in it: the row coming and going between
+          polls made the whole card change height. */}
+      {(history && history.length > 1) || remainingText || (online && percent !== null) ? (
         <div className="device-trend">
           {history && history.length > 1 ? (
             <BatterySparkline samples={history} days={7} color={online ? color : "currentColor"} label={trendLabel ?? ""} />
