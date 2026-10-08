@@ -145,6 +145,14 @@ fn enrich_identity(target: &mut DeviceReading, source: &DeviceReading) {
         target.brand = source.brand.clone();
         target.brand_label = source.brand_label.clone();
     }
+    // Shown on the card; a reading that did not ask for them must not make
+    // the firmware line and the DPI button blink out until the next one does.
+    if target.firmware.is_none() {
+        target.firmware.clone_from(&source.firmware);
+    }
+    if target.mouse_config.is_none() {
+        target.mouse_config.clone_from(&source.mouse_config);
+    }
 }
 
 /// A fresh reading is built without charge history. Keep the last record on
@@ -158,6 +166,13 @@ fn carry_charge_record(target: &mut DeviceReading, source: &DeviceReading) {
         target.low_threshold = source.low_threshold;
         target.hours_per_full = source.hours_per_full;
         target.health_percent = source.health_percent;
+        // What the time-left estimate is worked out from. Without these an
+        // interim card lost its estimate on every poll and got it back when
+        // the poll finished, and the card changed height each time.
+        target.battery_active_ms = source.battery_active_ms;
+        target.previous_battery_active_ms = source.previous_battery_active_ms;
+        target.drain_points = source.drain_points;
+        target.drain_ms = source.drain_ms;
     }
     if target.full_charged_at_ms.is_some() || source.full_charged_at_ms.is_none() {
         return;
@@ -832,6 +847,27 @@ mod tests {
         assert_eq!(shown.devices.len(), 1);
         assert_eq!(shown.devices[0].product_id, 0x056E);
         assert!(shown.devices[0].charging);
+    }
+
+    #[test]
+    fn interim_card_keeps_what_its_time_left_estimate_needs() {
+        let mut previous = vendor_reading(64);
+        previous.history_key = Some("model:aula:auladevice".into());
+        previous.hours_per_full = Some(40.0);
+        previous.battery_active_ms = Some(3_600_000);
+        previous.previous_battery_active_ms = Some(7_200_000);
+        previous.drain_points = Some(12);
+        previous.drain_ms = Some(9_000_000);
+        let shown = overlay_previous(
+            snapshot_from_readings(vec![vendor_reading(63)]),
+            Some(&snapshot_from_readings(vec![previous])),
+        );
+        let card = &shown.devices[0];
+        assert_eq!(card.percent, Some(63), "the fresh level is shown");
+        assert_eq!(card.history_key.as_deref(), Some("model:aula:auladevice"));
+        assert_eq!(card.battery_active_ms, Some(3_600_000));
+        assert_eq!(card.previous_battery_active_ms, Some(7_200_000));
+        assert_eq!((card.drain_points, card.drain_ms), (Some(12), Some(9_000_000)));
     }
 
     #[test]
