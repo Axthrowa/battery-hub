@@ -595,6 +595,14 @@
   margin-top: 10px;
   font-size: 12px;
 }
+/* A native dropdown paints its list from the select's own background; on
+   translucent or transparent selects that comes out white, which hid the
+   light option text until hovered. Options always get an opaque surface. */
+select option,
+select optgroup {
+  background-color: var(--ui-surface);
+  color: var(--ui-text);
+}
 .device-settings-row select {
   max-width: 62%;
   border: 1px solid var(--ui-line);
