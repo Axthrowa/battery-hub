@@ -46,10 +46,14 @@ One-time setup:
 
 Each release:
 
-1. Raise the version in `package.json`, `src-tauri/Cargo.toml` and
-   `src-tauri/tauri.conf.json`, then merge.
-2. Tag and push the tag: `git tag -s v0.3.32 -m v0.3.32 && git push origin v0.3.32`.
-   The workflow refuses a tag that does not match `package.json`.
+1. Raise the version with `npm run version:set -- 0.3.44`. It writes
+   `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`,
+   `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock` together. Merge it.
+2. Tag the merged commit on `main` and push the tag:
+   `git tag -s v0.3.44 -m v0.3.44 && git push origin v0.3.44`.
+   The workflow refuses a tag that does not match all of those files.
+   **A version that is only built locally is never offered as an update.**
+   Installed copies only see what is published in `battery-hub-releases`.
 3. `.github/workflows/release.yml` runs the tests and builds the NSIS installer
    with `src-tauri/tauri.release.conf.json`, which turns on
    `createUpdaterArtifacts`. It uploads the installer, its `.sig`,

@@ -116,6 +116,57 @@ impl Lang {
         }
     }
 
+    /// A device that will not last the match that is starting. `rate` is the
+    /// mouse's report rate in this game; `guessed` when it was not learned at it.
+    pub(crate) fn before_match(
+        self,
+        game: &str,
+        product: &str,
+        rate: Option<u16>,
+        minutes: u32,
+        guessed: bool,
+        match_minutes: u16,
+    ) -> (String, String) {
+        let at = rate.map(|hz| format!(" ({hz} Hz)")).unwrap_or_default();
+        match self {
+            Lang::Tr => (
+                format!("{game}: pil maça yetmeyebilir"),
+                format!(
+                    "{product}{at} {}~{minutes} dk dayanır; bir maç ~{match_minutes} dk. Girmeden şarja tak.",
+                    if guessed { "tahminen " } else { "" }
+                ),
+            ),
+            Lang::En => (
+                format!("{game}: battery may not last the match"),
+                format!(
+                    "{product}{at} lasts {}~{minutes} min; a match runs ~{match_minutes} min. Plug it in before you queue.",
+                    if guessed { "an estimated " } else { "" }
+                ),
+            ),
+            Lang::De => (
+                format!("{game}: Akku reicht evtl. nicht"),
+                format!(
+                    "{product}{at} hält {}~{minutes} Min.; ein Match dauert ~{match_minutes} Min. Vorher anschließen.",
+                    if guessed { "geschätzt " } else { "" }
+                ),
+            ),
+            Lang::Es => (
+                format!("{game}: la batería puede no durar"),
+                format!(
+                    "{product}{at} dura {}~{minutes} min; una partida dura ~{match_minutes} min. Conéctalo antes de entrar.",
+                    if guessed { "aprox. " } else { "" }
+                ),
+            ),
+            Lang::Ru => (
+                format!("{game}: заряда может не хватить"),
+                format!(
+                    "{product}{at} продержится {}~{minutes} мин; матч длится ~{match_minutes} мин. Подключите заранее.",
+                    if guessed { "примерно " } else { "" }
+                ),
+            ),
+        }
+    }
+
     /// `expected` is an estimate in points; the text says so.
     pub(crate) fn reminder(self, product: &str, level: u8, expected: u32) -> (&'static str, String) {
         let (level, expected) = (self.percent(level), self.percent(expected));

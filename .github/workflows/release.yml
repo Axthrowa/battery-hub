@@ -39,6 +39,15 @@ jobs:
         run: |
           version=$(node -p "require('./package.json').version")
           test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != v$version"; exit 1; }
+          # The other places `npm run version:set` writes must agree too.
+          for found in \
+            "$(node -p "require('./package-lock.json').version")" \
+            "$(node -p "require('./package-lock.json').packages[''].version")" \
+            "$(node -p "require('./src-tauri/tauri.conf.json').version")" \
+            "$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1 | tr -d '\r')" \
+            "$(grep -A1 '^name = "battery-hub"' src-tauri/Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p' | tr -d '\r')"; do
+            test "$found" = "$version" || { echo "version files disagree: $found != $version (run npm run version:set)"; exit 1; }
+          done
 
       - name: cargo test
         run: cargo test --manifest-path src-tauri/Cargo.toml

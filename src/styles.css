@@ -370,6 +370,24 @@
   box-shadow: 0 0 0 3px rgba(86, 214, 154, 0.12);
 }
 .live-pill.is-busy .live-dot { background: #e4b45f; box-shadow: 0 0 0 3px rgba(228, 180, 95, 0.14); }
+/* A game profile running: which game and rate, and any device that will not
+   last the match. */
+.game-pill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 40%, var(--ui-line));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-accent) 10%, var(--ui-raised));
+  color: var(--ui-text);
+  font-size: 11px;
+}
+.game-pill-title { font-weight: 650; }
+.game-pill-warn { color: var(--color-amber-300, #e4b45f); }
+.game-pill.is-short { border-color: color-mix(in srgb, #e4b45f 55%, var(--ui-line)); }
 .overview {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -594,6 +612,14 @@
   gap: 12px;
   margin-top: 10px;
   font-size: 12px;
+}
+/* A native dropdown paints its list from the select's own background; on
+   translucent or transparent selects that comes out white, which hid the
+   light option text until hovered. Options always get an opaque surface. */
+select option,
+select optgroup {
+  background-color: var(--ui-surface);
+  color: var(--ui-text);
 }
 .device-settings-row select {
   max-width: 62%;
@@ -1276,7 +1302,7 @@
 }
 .settings-header { display: flex; flex: none; align-items: center; justify-content: space-between; padding: 20px 20px 13px; }
 .settings-header h2 { margin: 4px 0 0; color: var(--ui-text); font-size: 22px; font-weight: 740; letter-spacing: -0.04em; }
-.settings-nav { display: grid; flex: none; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; margin: 0 16px; padding: 4px; border: 1px solid var(--ui-line); border-radius: 12px; background: var(--ui-raised); }
+.settings-nav { display: grid; flex: none; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 3px; margin: 0 16px; padding: 4px; border: 1px solid var(--ui-line); border-radius: 12px; background: var(--ui-raised); }
 .settings-tab { min-width: 0; padding: 9px 3px; border: 0; border-radius: 8px; background: transparent; color: var(--ui-muted); font-size: 11px; font-weight: 650; cursor: pointer; }
 .settings-tab:hover { color: var(--ui-text); }
 .settings-tab.is-active { background: var(--ui-surface); color: var(--color-accent); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1); }

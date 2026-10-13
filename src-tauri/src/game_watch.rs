@@ -1,0 +1,127 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
+//! Which program is in front, from the system's own event rather than a
+//! scan: the thread sleeps in `GetMessage` until focus moves. A game is only
+//! asked its image name, and only with the rights Task Manager uses
+//! (`PROCESS_QUERY_LIMITED_INFORMATION`, `SYNCHRONIZE`) — no memory access,
+//! nothing an anti-cheat has reason to mind.
+
+use std::cell::RefCell;
+use std::sync::mpsc::Sender;
+use std::time::Duration;
+
+use windows::core::PWSTR;
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, WAIT_OBJECT_0};
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, WaitForSingleObject, INFINITE, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, GetMessageW, GetWindowThreadProcessId, EVENT_SYSTEM_FOREGROUND, MSG, OBJID_WINDOW,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+};
+
+use crate::game_profile::Signal;
+
+/// When a protected game refuses even a wait handle, whether it is still
+/// running is checked this often instead — for that game's life only.
+const FALLBACK_CHECK: Duration = Duration::from_secs(15);
+
+thread_local! {
+    static SINK: RefCell<Option<Sender<Signal>>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn spawn(sink: Sender<Signal>) {
+    let started = std::thread::Builder::new().name("game-watch".into()).spawn(move || unsafe {
+        SINK.with(|cell| *cell.borrow_mut() = Some(sink));
+        let hook = SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            None,
+            Some(on_foreground),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        );
+        if hook.is_invalid() {
+            crate::devices::diagnostics::emit_line("[game] foreground hook unavailable");
+            return;
+        }
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            DispatchMessageW(&msg);
+        }
+        let _ = UnhookWinEvent(hook);
+    });
+    if let Err(err) = started {
+        crate::devices::diagnostics::emit_line(&format!("[game] watcher not started: {err}"));
+    }
+}
+
+unsafe extern "system" fn on_foreground(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    hwnd: HWND,
+    object: i32,
+    _child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if object != OBJID_WINDOW.0 || hwnd.is_invalid() {
+        return;
+    }
+    let mut pid = 0;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if pid == 0 {
+        return;
+    }
+    let Some(exe) = image_name(pid) else { return };
+    SINK.with(|sink| {
+        if let Some(sink) = &*sink.borrow() {
+            let _ = sink.send(Signal::Foreground { pid, exe });
+        }
+    });
+}
+
+/// The executable's file name, e.g. `TslGame.exe`.
+pub(crate) fn image_name(pid: u32) -> Option<String> {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let named = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(process);
+        named.ok()?;
+        let path = String::from_utf16_lossy(&buf[..len as usize]);
+        Some(path.rsplit('\\').next().unwrap_or(&path).to_string())
+    }
+}
+
+/// Tell the worker when `pid` ends: one thread asleep on the process handle,
+/// or, if that is refused, a slow check for that game's life only.
+pub(crate) fn watch_exit(pid: u32, sink: Sender<Signal>) {
+    let waitable = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }.ok();
+    // A HANDLE is not Send; the raw value crosses to the thread instead.
+    let raw = waitable.map(|handle| handle.0 as isize);
+    let _ = std::thread::Builder::new().name("game-exit".into()).spawn(move || {
+        match raw {
+            Some(raw) => unsafe {
+                let handle = HANDLE(raw as _);
+                let ended = WaitForSingleObject(handle, INFINITE) == WAIT_OBJECT_0;
+                let _ = CloseHandle(handle);
+                if !ended {
+                    return;
+                }
+            },
+            None => {
+                crate::devices::diagnostics::emit_line(&format!("[game] {pid} refused a wait handle; checking slowly"));
+                // Same name, so a reused process id does not keep it alive.
+                let name = image_name(pid);
+                while name.is_some() && image_name(pid) == name {
+                    std::thread::sleep(FALLBACK_CHECK);
+                }
+            }
+        }
+        let _ = sink.send(Signal::Exited { pid });
+    });
+}

@@ -89,6 +89,13 @@ pub(crate) fn set_mouse_setting(
         "[mouse] {target} set {change:?} -> dpi {:?} stage {:?} rate {:?}",
         config.dpi, config.stage, config.polling_hz
     ));
+    publish_mouse_config(&app, &state, config.clone());
+    Ok(config)
+}
+
+/// Put a mouse's new settings into the published snapshot at once, so every
+/// window shows them without waiting for the next poll.
+pub(crate) fn publish_mouse_config(app: &AppHandle, state: &Shared, config: devices::MouseConfig) {
     let patched = {
         let mut guard = state.last_snapshot.locked();
         guard.as_mut().map(|snapshot| {
@@ -101,11 +108,23 @@ pub(crate) fn set_mouse_setting(
         })
     };
     if let Some(snapshot) = patched {
-        if listener_alive(&app) {
+        if listener_alive(app) {
             let _ = app.emit(EVENT_DEVICES, &snapshot);
         }
     }
-    Ok(config)
+}
+
+/// Settings → Games: the rules and the switch. Applied at once; a game
+/// turned off mid-match is left straight away.
+#[tauri::command]
+pub(crate) fn set_game_profiles(state: State<'_, Arc<Shared>>, settings: crate::game_profile::GameProfileSettings) {
+    *state.game_profiles.locked() = settings.sanitized();
+    state.game_signal(crate::game_profile::Signal::Settings);
+}
+
+#[tauri::command]
+pub(crate) fn game_profile_status(state: State<'_, Arc<Shared>>) -> crate::game_profile::GameStatus {
+    state.game_status.locked().clone()
 }
 
 #[tauri::command]

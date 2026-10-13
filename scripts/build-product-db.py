@@ -14,12 +14,14 @@ cut a plain light background away, convert to WebP and write:
 every colour the store shows, when there are two or more.
 
 Run from the repository root:  python scripts/build-product-db.py [brand ...]
+`--dedupe` only folds identical pictures together, without fetching anything.
 Needs Pillow and NumPy. Only the brands' own hosts are fetched; nothing is
 bypassed.
 """
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import re
@@ -50,6 +52,8 @@ NOT_A_DEVICE = re.compile(
     r"carrying|pouch|travel case|\bpairs? of\b|\s\+\s|gift set|\bstand\b|mount|adapter|charger|charging pad|battery pack|tips\b|\bboom\b|\bmic\b(?!ro)",
     re.I,
 )
+# Stores keep unlisted test products ("Pulsar [TEST] Xlite v3").
+TEST_PRODUCT = re.compile(r"\[test\]|^test\b", re.I)
 COLOUR_WORDS = (
     r"black|white|pink|blue|red|green|grey|gray|silver|carbon|purple|yellow|orange|mint|lilac|lavender|frost|cream|beige|"
     r"navy|gold|cyan|teal|brown|ivory|sakura|graphite|steel|slate|charcoal|midnight|arctic|mercury|quartz|camo|clear|"
@@ -90,6 +94,8 @@ def wanted(name: str, kind_hint: str = "", evidence: str = "") -> bool:
     """A wireless device by its name and type; `evidence` (store tags) can
     only show it is one, never rule it out."""
     both = f"{kind_hint} {name} {evidence}"
+    if TEST_PRODUCT.search(name):
+        return False
     if NOT_A_DEVICE.search(re.split(r"\bwith\b", name, maxsplit=1)[0]):
         return False
     # Store types are sometimes wrong ("shipping-protection" on a mouse):
@@ -887,9 +893,57 @@ def apply_references(brand: str, entries: list[dict]) -> None:
         print(f"{brand:12} reference picture for {entry['name'][:40]} ({colour or 'default'})", flush=True)
 
 
+def dedupe(index: list[dict]) -> int:
+    """Fold byte-identical pictures into one file. A colour whose picture is
+    the same as another colour of that product shows nothing new and is
+    dropped; the same picture under two products is kept once and shared.
+    Returns the number of files removed."""
+    first: dict[str, str] = {}
+
+    def canonical(file: str) -> str:
+        digest = hashlib.sha1((ROOT / "public" / file.lstrip("/")).read_bytes()).hexdigest()
+        return first.setdefault(digest, file)
+
+    for entry in index:
+        entry["file"] = canonical(entry["file"])
+        seen: set[str] = set()
+        colours = []
+        for colour in entry.get("colors", []):
+            colour["file"] = canonical(colour["file"])
+            if colour["file"] not in seen:
+                seen.add(colour["file"])
+                colours.append(colour)
+        if len(colours) >= 2:
+            entry["colors"] = colours
+            if entry["file"] not in seen:
+                entry["file"] = colours[0]["file"]
+        else:
+            entry.pop("colors", None)
+            if colours:
+                entry["file"] = colours[0]["file"]
+    kept = {e["file"] for e in index} | {c["file"] for e in index for c in e.get("colors", [])}
+    removed = 0
+    for path in OUT_DIR.rglob("*.webp"):
+        if "/" + path.relative_to(ROOT / "public").as_posix() not in kept:
+            path.unlink()
+            removed += 1
+    return removed
+
+
+def save(index: list[dict]) -> None:
+    index.sort(key=lambda e: (e["brand"], e["name"].lower()))
+    INDEX.write_text(json.dumps(index, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
 def main():
-    brands = sys.argv[1:] or list(CATALOGS)
     index = json.loads(INDEX.read_text(encoding="utf-8")) if INDEX.exists() else []
+    if sys.argv[1:] == ["--dedupe"]:
+        index = [e for e in index if not TEST_PRODUCT.search(e["name"])]
+        removed = dedupe(index)
+        save(index)
+        print(f"{len(index)} products, {removed} duplicate or unused pictures removed")
+        return
+    brands = sys.argv[1:] or list(CATALOGS)
     for brand in brands:
         # PNG too: databases built before 0.3.34 wrote PNG.
         for old in [*(OUT_DIR / brand).glob("*.png"), *(OUT_DIR / brand).glob("*.webp")] if (OUT_DIR / brand).exists() else []:
@@ -899,8 +953,11 @@ def main():
         index = [e for e in index if e["brand"] != brand] + entries
         # Saved after every brand: a long run that is cut short keeps what
         # it finished.
-        index.sort(key=lambda e: (e["brand"], e["name"].lower()))
-        INDEX.write_text(json.dumps(index, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        save(index)
+    removed = dedupe(index)
+    save(index)
+    if removed:
+        print(f"{removed} duplicate pictures removed")
     files = {e["file"] for e in index} | {c["file"] for e in index for c in e.get("colors", [])}
     total = sum((ROOT / "public" / f.lstrip("/")).stat().st_size for f in files)
     print(f"{len(index)} products, {len(files)} pictures, {total / 1_000_000:.1f} MB")

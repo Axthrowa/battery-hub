@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { UnlistenFn } from "@tauri-apps/api/event";
+import type { GameProfiles, GameStatus } from "./gameProfile";
 
 export interface BatteryReading {
   ok: boolean;
@@ -77,6 +78,8 @@ export interface DeviceReading {
   /** Points used per time in use over the device's recent life. */
   drainPoints?: number | null;
   drainMs?: number | null;
+  /** That drain by the mouse's report rate: Hz to [points, ms]. */
+  drainByRate?: Record<string, [number, number]>;
   batteryRuntimeComplete?: boolean;
   /** The key the tray keeps this device's histories and warning level under. */
   historyKey?: string | null;
@@ -314,6 +317,11 @@ export interface AudioOutput {
 /** Windows' audio outputs, and the one a headset of this name matches. Rejects with the reason. */
 export const audioOutputs = (name: string, brand: string) =>
   invoke<{ outputs: AudioOutput[]; matched: string | null }>("audio_outputs", { name, brand });
+/** Game profiles go to the tray at once; it applies them with the window closed. */
+export const setGameProfiles = (settings: GameProfiles) => safeInvoke<void>("set_game_profiles", { settings });
+export const gameProfileStatus = () => safeInvoke<GameStatus>("game_profile_status");
+export const EVENT_GAME_PROFILE = "game://profile";
+
 export const setAudioSettings = (settings: { enabled: boolean; overrides: Record<string, string> }) =>
   safeInvoke<void>("set_audio_settings", { settings });
 

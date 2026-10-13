@@ -40,10 +40,6 @@
     "file": "/products/ajazz/ac100-aluminum-mechanical-keyboard-bluetooth-wireless-2-4g-wired-hot-swap--white.webp"
    },
    {
-    "name": "Blue Yellow",
-    "file": "/products/ajazz/ac100-aluminum-mechanical-keyboard-bluetooth-wireless-2-4g-wired-hot-swap--blue-yellow.webp"
-   },
-   {
     "name": "Gray Beige Brown",
     "file": "/products/ajazz/ac100-aluminum-mechanical-keyboard-bluetooth-wireless-2-4g-wired-hot-swap--gray-beige-brown.webp"
    }
@@ -779,7 +775,7 @@
    },
    {
     "name": "White",
-    "file": "/products/ajazz/nj07-wired-2-4g-wireless-bluetooth-gaming-mouse-300mah-battery-lightweight-67g-1000h--white.webp"
+    "file": "/products/ajazz/nj07-mc-lightweight-wireless-mouse-for-gaming-and-office-use-300mah-battery-lightwei--white.webp"
    }
   ]
  },
@@ -1040,10 +1036,6 @@
     "file": "/products/attackshark/k86-wireless-mechanical-keyboard-with-coiled-cable--grey.webp"
    },
    {
-    "name": "Lavender Blue",
-    "file": "/products/attackshark/k86-wireless-mechanical-keyboard-with-coiled-cable--lavender-blue.webp"
-   },
-   {
     "name": "Blue",
     "file": "/products/attackshark/k86-wireless-mechanical-keyboard-with-coiled-cable--blue.webp"
    },
@@ -1285,7 +1277,7 @@
   "colors": [
    {
     "name": "Grey",
-    "file": "/products/attackshark/r2-magnesium-alloy-paw3950-gaming-mouse-8k-with-mouse-coiled-cable--grey.webp"
+    "file": "/products/attackshark/r2-magnesium-alloy-paw3950-gaming-mouse-8k--grey.webp"
    },
    {
     "name": "Black",
@@ -1488,16 +1480,16 @@
  {
   "brand": "attackshark",
   "name": "ATTACK SHARK RS6 ULTRA Carbon Fiber Wireless PAW3955MAX Gaming Mouse with C06 ULTRA Coiled Cable",
-  "file": "/products/attackshark/rs6-ultra-fiber-wireless-paw3955max-gaming-mouse-with-c06-ultra-coiled-cable--black.webp",
+  "file": "/products/attackshark/rs6-ultra-fiber-wireless-paw3955max-gaming-mouse--black.webp",
   "source": "https://attackshark.com/products/attack-shark-rs6-ultra-carbon-fiber-wireless-paw3955max-gaming-mouse-with-c06-ultra-coiled-cable",
   "colors": [
    {
     "name": "Silver",
-    "file": "/products/attackshark/rs6-ultra-fiber-wireless-paw3955max-gaming-mouse-with-c06-ultra-coiled-cable--silver.webp"
+    "file": "/products/attackshark/rs6-ultra-fiber-wireless-paw3955max-gaming-mouse--silver.webp"
    },
    {
     "name": "Black",
-    "file": "/products/attackshark/rs6-ultra-fiber-wireless-paw3955max-gaming-mouse-with-c06-ultra-coiled-cable--black.webp"
+    "file": "/products/attackshark/rs6-ultra-fiber-wireless-paw3955max-gaming-mouse--black.webp"
    }
   ]
  },
@@ -1740,10 +1732,6 @@
     "file": "/products/attackshark/x11-pro-v2-wireless-gaming-mouse-with-tft-display-charging-dock--black.webp"
    },
    {
-    "name": "White Black",
-    "file": "/products/attackshark/x11-pro-v2-wireless-gaming-mouse-with-tft-display-charging-dock--white-black.webp"
-   },
-   {
     "name": "White With Tape",
     "file": "/products/attackshark/x11-pro-v2-wireless-gaming-mouse-with-tft-display-charging-dock--white-with-tape.webp"
    },
@@ -1770,10 +1758,6 @@
    {
     "name": "Black",
     "file": "/products/attackshark/x11-pro-v2-wireless-gaming-mouse-with-tft-display-charging-dock-with-c06-coil--black.webp"
-   },
-   {
-    "name": "White Black",
-    "file": "/products/attackshark/x11-pro-v2-wireless-gaming-mouse-with-tft-display-charging-dock-with-c06-coil--white-black.webp"
    },
    {
     "name": "White With Tape",
@@ -1932,10 +1916,6 @@
     "file": "/products/attackshark/x3-pro-three-modes-8k-gaming-mouse--white.webp"
    },
    {
-    "name": "White With Tape",
-    "file": "/products/attackshark/x3-pro-three-modes-8k-gaming-mouse--white-with-tape.webp"
-   },
-   {
     "name": "Black",
     "file": "/products/attackshark/x3-pro-three-modes-8k-gaming-mouse--black.webp"
    },
@@ -2044,10 +2024,6 @@
     "file": "/products/attackshark/x66-wireless-mechanical-keyboard-with-8k-coiled-cable--gradient-black.webp"
    },
    {
-    "name": "Black",
-    "file": "/products/attackshark/x66-wireless-mechanical-keyboard-with-8k-coiled-cable--black.webp"
-   },
-   {
     "name": "White",
     "file": "/products/attackshark/x66-wireless-mechanical-keyboard-with-8k-coiled-cable--white.webp"
    },
@@ -2090,10 +2066,6 @@
    {
     "name": "Gradient Black",
     "file": "/products/attackshark/x68-pro-he-wireless-rapid-trigger-keyboard-magnetic-switch--gradient-black.webp"
-   },
-   {
-    "name": "Black",
-    "file": "/products/attackshark/x68-pro-he-wireless-rapid-trigger-keyboard-magnetic-switch--black.webp"
    },
    {
     "name": "White",
@@ -2550,13 +2522,13 @@
  {
   "brand": "aula",
   "name": "AULA G7 Pro Wireless Gaming Headset",
-  "file": "/products/aula/g7-pro-wireless-gaming-headset.webp",
+  "file": "/products/aula/g7-g7-pro-wireless-gaming-headset.webp",
   "source": "https://www.aulastar.com/gaming-headset/529.html"
  },
  {
   "brand": "aula",
   "name": "AULA G7 Wireless Gaming Headset",
-  "file": "/products/aula/g7-wireless-gaming-headset.webp",
+  "file": "/products/aula/g7-g7-pro-wireless-gaming-headset.webp",
   "source": "https://www.aulastar.com/gaming-headset/530.html"
  },
  {
@@ -3214,10 +3186,6 @@
     "file": "/products/endgamegear/xm2w-4k-v2-wireless-gaming-mouse--white.webp"
    },
    {
-    "name": "Dark Frost",
-    "file": "/products/endgamegear/xm2w-4k-v2-wireless-gaming-mouse--dark-frost.webp"
-   },
-   {
     "name": "White Frost",
     "file": "/products/endgamegear/xm2w-4k-v2-wireless-gaming-mouse--white-frost.webp"
    }
@@ -3226,24 +3194,20 @@
  {
   "brand": "endgamegear",
   "name": "Endgame Gear XM2w 4k Wireless Gaming Mouse",
-  "file": "/products/endgamegear/xm2w-4k-wireless-gaming-mouse--black.webp",
+  "file": "/products/endgamegear/xm2w-4k-v2-wireless-gaming-mouse--black.webp",
   "source": "https://endgamegear.com/products/xm2w-4k-wireless-gaming-mouse",
   "colors": [
    {
     "name": "Black",
-    "file": "/products/endgamegear/xm2w-4k-wireless-gaming-mouse--black.webp"
+    "file": "/products/endgamegear/xm2w-4k-v2-wireless-gaming-mouse--black.webp"
    },
    {
     "name": "White",
-    "file": "/products/endgamegear/xm2w-4k-wireless-gaming-mouse--white.webp"
-   },
-   {
-    "name": "Dark Frost",
-    "file": "/products/endgamegear/xm2w-4k-wireless-gaming-mouse--dark-frost.webp"
+    "file": "/products/endgamegear/xm2w-4k-v2-wireless-gaming-mouse--white.webp"
    },
    {
     "name": "White Frost",
-    "file": "/products/endgamegear/xm2w-4k-wireless-gaming-mouse--white-frost.webp"
+    "file": "/products/endgamegear/xm2w-4k-v2-wireless-gaming-mouse--white-frost.webp"
    }
   ]
  },
@@ -4492,10 +4456,6 @@
     "file": "/products/keychron/k10-wireless-mechanical-keyboard--red.webp"
    },
    {
-    "name": "Blue",
-    "file": "/products/keychron/k10-wireless-mechanical-keyboard--blue.webp"
-   },
-   {
     "name": "Brown",
     "file": "/products/keychron/k10-wireless-mechanical-keyboard--brown.webp"
    }
@@ -4546,10 +4506,6 @@
    {
     "name": "White Backlight",
     "file": "/products/keychron/k12-pro-qmk-via-wireless-mechanical-keyboard--white-backlight.webp"
-   },
-   {
-    "name": "Rgb Backlight",
-    "file": "/products/keychron/k12-pro-qmk-via-wireless-mechanical-keyboard--rgb-backlight.webp"
    },
    {
     "name": "Rgb Backlight Aluminum Frame",
@@ -4637,17 +4593,7 @@
   "brand": "keychron",
   "name": "Keychron K13 Pro QMK/VIA Wireless Custom Mechanical Keyboard ISO Layout Collection",
   "file": "/products/keychron/k13-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--red.webp",
-  "source": "https://www.keychron.com/products/keychron-k13-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection",
-  "colors": [
-   {
-    "name": "Red",
-    "file": "/products/keychron/k13-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--red.webp"
-   },
-   {
-    "name": "Brown",
-    "file": "/products/keychron/k13-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--brown.webp"
-   }
-  ]
+  "source": "https://www.keychron.com/products/keychron-k13-pro-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection"
  },
  {
   "brand": "keychron",
@@ -4658,10 +4604,6 @@
    {
     "name": "White Backlight",
     "file": "/products/keychron/k14-pro-qmk-via-wireless-mechanical-keyboard--white-backlight.webp"
-   },
-   {
-    "name": "Rgb Backlight",
-    "file": "/products/keychron/k14-pro-qmk-via-wireless-mechanical-keyboard--rgb-backlight.webp"
    },
    {
     "name": "Rgb Backlight Aluminum Frame",
@@ -4974,10 +4916,6 @@
     "file": "/products/keychron/k2-wireless-mechanical-keyboard--white-backlight.webp"
    },
    {
-    "name": "Rgb Backlight",
-    "file": "/products/keychron/k2-wireless-mechanical-keyboard--rgb-backlight.webp"
-   },
-   {
     "name": "Rgb Backlight Aluminum Frame",
     "file": "/products/keychron/k2-wireless-mechanical-keyboard--rgb-backlight-aluminum-frame.webp"
    },
@@ -5207,17 +5145,7 @@
   "brand": "keychron",
   "name": "Keychron K4 Max QMK Wireless Mechanical Keyboard",
   "file": "/products/keychron/k4-max-qmk-wireless-mechanical-keyboard--fully-assembled-hot-swappable.webp",
-  "source": "https://www.keychron.com/products/keychron-k4-max-qmk-wireless-mechanical-keyboard",
-  "colors": [
-   {
-    "name": "Fully Assembled (Hot-Swappable)",
-    "file": "/products/keychron/k4-max-qmk-wireless-mechanical-keyboard--fully-assembled-hot-swappable.webp"
-   },
-   {
-    "name": "Fully Assembled",
-    "file": "/products/keychron/k4-max-qmk-wireless-mechanical-keyboard--fully-assembled.webp"
-   }
-  ]
+  "source": "https://www.keychron.com/products/keychron-k4-max-qmk-wireless-mechanical-keyboard"
  },
  {
   "brand": "keychron",
@@ -5540,10 +5468,6 @@
    {
     "name": "Brown",
     "file": "/products/keychron/k6-pro-qmk-via-wireless-custom-mechanical-keyboard--brown.webp"
-   },
-   {
-    "name": "Barebone",
-    "file": "/products/keychron/k6-pro-qmk-via-wireless-custom-mechanical-keyboard--barebone.webp"
    }
   ]
  },
@@ -5956,10 +5880,6 @@
    {
     "name": "White",
     "file": "/products/keychron/lemokey-l1-he-wireless-magnetic-switch-custom-gaming-keyboard--white.webp"
-   },
-   {
-    "name": "Silver",
-    "file": "/products/keychron/lemokey-l1-he-wireless-magnetic-switch-custom-gaming-keyboard--silver.webp"
    }
   ]
  },
@@ -6047,11 +5967,7 @@
   "colors": [
    {
     "name": "De-Iso",
-    "file": "/products/keychron/lemokey-l3-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--de-iso.webp"
-   },
-   {
-    "name": "Uk-Iso",
-    "file": "/products/keychron/lemokey-l3-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--uk-iso.webp"
+    "file": "/products/keychron/lemokey-l3-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--carbon-black.webp"
    },
    {
     "name": "Nordic-Iso",
@@ -6060,10 +5976,6 @@
    {
     "name": "Swiss-Iso",
     "file": "/products/keychron/lemokey-l3-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--swiss-iso.webp"
-   },
-   {
-    "name": "Carbon Black",
-    "file": "/products/keychron/lemokey-l3-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--carbon-black.webp"
    },
    {
     "name": "Navy Blue",
@@ -6493,7 +6405,7 @@
    },
    {
     "name": "Uk-Iso",
-    "file": "/products/keychron/q1-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--uk-iso.webp"
+    "file": "/products/keychron/q1-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--carbon-black.webp"
    },
    {
     "name": "Nordic-Iso",
@@ -6502,10 +6414,6 @@
    {
     "name": "Swiss-Iso",
     "file": "/products/keychron/q1-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--swiss-iso.webp"
-   },
-   {
-    "name": "Carbon Black",
-    "file": "/products/keychron/q1-max-qmk-via-wireless-custom-mechanical-keyboard-iso-layout-collection--carbon-black.webp"
    },
    {
     "name": "White",
@@ -6743,17 +6651,7 @@
   "brand": "keychron",
   "name": "Keychron Q15 Max QMK Wireless Custom Mechanical Keyboard",
   "file": "/products/keychron/q15-max-qmk-wireless-custom-mechanical-keyboard--black.webp",
-  "source": "https://www.keychron.com/products/keychron-q15-max-qmk-wireless-custom-mechanical-keyboard",
-  "colors": [
-   {
-    "name": "Black",
-    "file": "/products/keychron/q15-max-qmk-wireless-custom-mechanical-keyboard--black.webp"
-   },
-   {
-    "name": "White",
-    "file": "/products/keychron/q15-max-qmk-wireless-custom-mechanical-keyboard--white.webp"
-   }
-  ]
+  "source": "https://www.keychron.com/products/keychron-q15-max-qmk-wireless-custom-mechanical-keyboard"
  },
  {
   "brand": "keychron",
@@ -8680,10 +8578,6 @@
    {
     "name": "Black Gold",
     "file": "/products/mchose/k7-v2-series-wireless-gaming-mouse--black-gold.webp"
-   },
-   {
-    "name": "White Gold",
-    "file": "/products/mchose/k7-v2-series-wireless-gaming-mouse--white-gold.webp"
    }
   ]
  },
@@ -9165,22 +9059,6 @@
  },
  {
   "brand": "pulsar",
-  "name": "Pulsar [TEST] Xlite v3 Large Gaming Mouse",
-  "file": "/products/pulsar/test-xlite-v3-large-gaming-mouse--black.webp",
-  "source": "https://www.pulsar.gg/products/xlite-v3-large-gaming-mouse-test",
-  "colors": [
-   {
-    "name": "Black",
-    "file": "/products/pulsar/test-xlite-v3-large-gaming-mouse--black.webp"
-   },
-   {
-    "name": "White",
-    "file": "/products/pulsar/test-xlite-v3-large-gaming-mouse--white.webp"
-   }
-  ]
- },
- {
-  "brand": "pulsar",
   "name": "Pulsar [Tokyo Exclusive] X2 CrazyLight Mini Gaming Mouse",
   "file": "/products/pulsar/tokyo-exclusive-x2-crazylight-mini-gaming-mouse.webp",
   "source": "https://www.pulsar.gg/products/x2-crazylight-tokyo-gaming-mouse"
@@ -9308,13 +9186,13 @@
  {
   "brand": "pulsar",
   "name": "Pulsar X2H v3 eS Medium Gaming Mouse",
-  "file": "/products/pulsar/x2h-v3-es-medium-gaming-mouse.webp",
+  "file": "/products/pulsar/x2h-es-medium-gaming-mouse.webp",
   "source": "https://www.pulsar.gg/products/x2h-v3-es-gaming-mouse"
  },
  {
   "brand": "pulsar",
   "name": "Pulsar X2H v3 eS Mini Gaming Mouse",
-  "file": "/products/pulsar/x2h-v3-es-mini-gaming-mouse.webp",
+  "file": "/products/pulsar/x2h-es-medium-gaming-mouse.webp",
   "source": "https://www.pulsar.gg/products/x2h-v3-es-mini-gaming-mouse"
  },
  {
@@ -9983,7 +9861,7 @@
   "colors": [
    {
     "name": "Green",
-    "file": "/products/razer/blackshark-v3-pro-for-xbox--green.webp"
+    "file": "/products/razer/blackshark-v3-pro--green.webp"
    },
    {
     "name": "Black",
@@ -10037,21 +9915,7 @@
   "brand": "razer",
   "name": "Razer BlackWidow V4 Low-Profile HyperSpeed",
   "file": "/products/razer/blackwidow-v4-low-profile-hyperspeed--green.webp",
-  "source": "https://www.razer.com/gaming-keyboards/razer-blackwidow-v4-low-profile-hyperspeed/RZ03-05270200-R3U1",
-  "colors": [
-   {
-    "name": "Green",
-    "file": "/products/razer/blackwidow-v4-low-profile-hyperspeed--green.webp"
-   },
-   {
-    "name": "Orange",
-    "file": "/products/razer/blackwidow-v4-low-profile-hyperspeed--orange.webp"
-   },
-   {
-    "name": "Yellow",
-    "file": "/products/razer/blackwidow-v4-low-profile-hyperspeed--yellow.webp"
-   }
-  ]
+  "source": "https://www.razer.com/gaming-keyboards/razer-blackwidow-v4-low-profile-hyperspeed/RZ03-05270200-R3U1"
  },
  {
   "brand": "razer",
@@ -10066,14 +9930,6 @@
    {
     "name": "Green White",
     "file": "/products/razer/blackwidow-v4-pro--green-white.webp"
-   },
-   {
-    "name": "Green Black",
-    "file": "/products/razer/blackwidow-v4-pro--green-black.webp"
-   },
-   {
-    "name": "Yellow Black",
-    "file": "/products/razer/blackwidow-v4-pro--yellow-black.webp"
    }
   ]
  },
@@ -10504,7 +10360,7 @@
  {
   "brand": "razer",
   "name": "Razer Viper V3 Pro SE",
-  "file": "/products/razer/viper-v3-pro-se--black.webp",
+  "file": "/products/razer/viper-v3-pro--black.webp",
   "source": "https://www.razer.com/gaming-mice/razer-viper-v3-pro-se/RZ01-04550500-R3M1",
   "colors": [
    {
@@ -10513,7 +10369,7 @@
    },
    {
     "name": "Black",
-    "file": "/products/razer/viper-v3-pro-se--black.webp"
+    "file": "/products/razer/viper-v3-pro--black.webp"
    }
   ]
  },
@@ -10864,24 +10720,24 @@
  {
   "brand": "soundcore",
   "name": "soundcore AeroFit 2 Adjustable Open-Ear Wireless Hi-Res Audio Earbuds with AI Translation",
-  "file": "/products/soundcore/aerofit-2-adjustable-open-ear-wireless-hi-res-audio-earbuds-with-ai-translation--midnight-black.webp",
+  "file": "/products/soundcore/aerofit-2-adjustable-open-ear-wireless-earbuds--midnight-black.webp",
   "source": "https://us.soundcore.com/products/a3874-b2b",
   "colors": [
    {
     "name": "Midnight Black",
-    "file": "/products/soundcore/aerofit-2-adjustable-open-ear-wireless-hi-res-audio-earbuds-with-ai-translation--midnight-black.webp"
+    "file": "/products/soundcore/aerofit-2-adjustable-open-ear-wireless-earbuds--midnight-black.webp"
    },
    {
     "name": "Matte Black",
-    "file": "/products/soundcore/aerofit-2-adjustable-open-ear-wireless-hi-res-audio-earbuds-with-ai-translation--matte-black.webp"
+    "file": "/products/soundcore/aerofit-2-adjustable-open-ear-wireless-earbuds--pearl-white.webp"
    },
    {
     "name": "Minty Green",
-    "file": "/products/soundcore/aerofit-2-adjustable-open-ear-wireless-hi-res-audio-earbuds-with-ai-translation--minty-green.webp"
+    "file": "/products/soundcore/aerofit-2-adjustable-open-ear-wireless-earbuds--minty-green.webp"
    },
    {
     "name": "Midnight Blue",
-    "file": "/products/soundcore/aerofit-2-adjustable-open-ear-wireless-hi-res-audio-earbuds-with-ai-translation--midnight-blue.webp"
+    "file": "/products/soundcore/aerofit-2-adjustable-open-ear-wireless-earbuds--midnight-blue.webp"
    }
   ]
  },
@@ -11152,16 +11008,16 @@
  {
   "brand": "soundcore",
   "name": "soundcore Liberty 4 NC True-Wireless Noise Cancelling Earbuds",
-  "file": "/products/soundcore/liberty-4-nc-true-wireless-noise-cancelling-earbuds--velvet-black.webp",
+  "file": "/products/soundcore/liberty-4-nc--velvet-black.webp",
   "source": "https://us.soundcore.com/products/soundcore-liberty-4-b2b",
   "colors": [
    {
     "name": "Velvet Black",
-    "file": "/products/soundcore/liberty-4-nc-true-wireless-noise-cancelling-earbuds--velvet-black.webp"
+    "file": "/products/soundcore/liberty-4-nc--velvet-black.webp"
    },
    {
     "name": "Clear White",
-    "file": "/products/soundcore/liberty-4-nc-true-wireless-noise-cancelling-earbuds--clear-white.webp"
+    "file": "/products/soundcore/liberty-4-nc--clear-white.webp"
    },
    {
     "name": "Navy Blue",
@@ -11169,11 +11025,11 @@
    },
    {
     "name": "Pastel Pink",
-    "file": "/products/soundcore/liberty-4-nc-true-wireless-noise-cancelling-earbuds--pastel-pink.webp"
+    "file": "/products/soundcore/liberty-4-nc--pastel-pink.webp"
    },
    {
     "name": "Light Blue",
-    "file": "/products/soundcore/liberty-4-nc-true-wireless-noise-cancelling-earbuds--light-blue.webp"
+    "file": "/products/soundcore/liberty-4-nc--light-blue.webp"
    }
   ]
  },
@@ -11214,10 +11070,6 @@
    {
     "name": "Biue",
     "file": "/products/soundcore/liberty-4-pro-noise-cancelling-true-wireless-earbuds--biue.webp"
-   },
-   {
-    "name": "Matte Black",
-    "file": "/products/soundcore/liberty-4-pro-noise-cancelling-true-wireless-earbuds--matte-black.webp"
    }
   ]
  },
@@ -11803,7 +11655,7 @@
   "colors": [
    {
     "name": "Pearl Blue",
-    "file": "/products/soundcore/select-4-go-bluetooth-shower-speaker-by-anker--pearl-blue.webp"
+    "file": "/products/soundcore/select-4-go--pearl-blue.webp"
    },
    {
     "name": "Midnight Black",
@@ -11811,35 +11663,35 @@
    },
    {
     "name": "Minty Green",
-    "file": "/products/soundcore/select-4-go-bluetooth-shower-speaker-by-anker--minty-green.webp"
+    "file": "/products/soundcore/select-4-go--minty-green.webp"
    },
    {
     "name": "Cream White",
-    "file": "/products/soundcore/select-4-go-bluetooth-shower-speaker-by-anker--cream-white.webp"
+    "file": "/products/soundcore/select-4-go--cream-white.webp"
    },
    {
     "name": "Purple",
-    "file": "/products/soundcore/select-4-go-bluetooth-shower-speaker-by-anker--purple.webp"
+    "file": "/products/soundcore/select-4-go--purple.webp"
    },
    {
     "name": "Pearl White",
-    "file": "/products/soundcore/select-4-go-bluetooth-shower-speaker-by-anker--pearl-white.webp"
+    "file": "/products/soundcore/select-4-go--pearl-white.webp"
    }
   ]
  },
  {
   "brand": "soundcore",
   "name": "soundcore Select 4 Go Bluetooth Speaker by Anker",
-  "file": "/products/soundcore/select-4-go-bluetooth-speaker-by-anker--midnight-black.webp",
+  "file": "/products/soundcore/select-4-go-bluetooth-shower-speaker-by-anker--midnight-black.webp",
   "source": "https://us.soundcore.com/products/soundcore-select-4-go-bluetooth-speaker-by-anker",
   "colors": [
    {
     "name": "Midnight Black",
-    "file": "/products/soundcore/select-4-go-bluetooth-speaker-by-anker--midnight-black.webp"
+    "file": "/products/soundcore/select-4-go-bluetooth-shower-speaker-by-anker--midnight-black.webp"
    },
    {
     "name": "Pearl White",
-    "file": "/products/soundcore/select-4-go-bluetooth-speaker-by-anker--pearl-white.webp"
+    "file": "/products/soundcore/select-4-go--pearl-white.webp"
    }
   ]
  },
@@ -11998,20 +11850,20 @@
  {
   "brand": "soundcore",
   "name": "soundcore Sport X20 Comfortable In-Ear Sport Earbuds with Hook",
-  "file": "/products/soundcore/sport-x20-comfortable-in-ear-sport-earbuds-with-hook--black.webp",
+  "file": "/products/soundcore/sport-x20--black.webp",
   "source": "https://us.soundcore.com/products/sport-x20",
   "colors": [
    {
     "name": "Black",
-    "file": "/products/soundcore/sport-x20-comfortable-in-ear-sport-earbuds-with-hook--black.webp"
+    "file": "/products/soundcore/sport-x20--black.webp"
    },
    {
     "name": "White",
-    "file": "/products/soundcore/sport-x20-comfortable-in-ear-sport-earbuds-with-hook--white.webp"
+    "file": "/products/soundcore/sport-x20--white.webp"
    },
    {
     "name": "Green",
-    "file": "/products/soundcore/sport-x20-comfortable-in-ear-sport-earbuds-with-hook--green.webp"
+    "file": "/products/soundcore/sport-x20--green.webp"
    }
   ]
  },
