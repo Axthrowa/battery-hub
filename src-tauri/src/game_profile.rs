@@ -166,6 +166,8 @@ const NOT_GAMES: &[&str] = &[
     "unins", "setup", "install", "redist", "vc_redist", "dxsetup", "steamerrorreporter", "updater",
     "cefprocess", "webhelper", "socialclub", "battle.net", "riotclient", "epicgames", "ubisoftconnect",
     "eadesktop", "origin", "galaxyclient", "steam.exe", "agent.exe", "overlay",
+    // BattlEye's own starters (TslGame_BE.exe) and PUBG's bootstrapper.
+    "_be.exe", "beclient", "execpubg",
 ];
 
 /// Whether a program at this full path is a game: it is installed in a game
@@ -251,14 +253,28 @@ pub(crate) fn step(phase: &mut Phase, input: Input, rules: &[GameRule], now: u64
             *phase = Phase::Gaming { pid, rule };
             Action::Enter { pid, rule }
         }
+        // A launcher or bootstrapper started the session and the game itself
+        // came to the front: the session follows the game, so the launcher
+        // closing does not end it.
+        (Phase::Gaming { pid, .. }, Input::Foreground { pid: front, exe }) if front != pid => {
+            match rule_for(rules, exe) {
+                Some(next) => {
+                    *phase = Phase::Gaming { pid: front, rule: next };
+                    Action::Enter { pid: front, rule: next }
+                }
+                None => Action::Nothing,
+            }
+        }
         // Alt-tab to Discord mid-match keeps the game's rate; only the game
         // ending ends it.
         (Phase::Gaming { pid, rule }, Input::Exited { pid: gone }) if pid == gone => {
             *phase = Phase::Leaving { rule, since: now };
             Action::Nothing
         }
-        // The game came back within the grace period (it restarted itself).
-        (Phase::Leaving { rule, .. }, Input::Foreground { pid, exe }) if rule_for(rules, exe) == Some(rule) => {
+        // A game came to the front within the grace period: the one that
+        // restarted itself, or the game its launcher handed over to.
+        (Phase::Leaving { .. }, Input::Foreground { pid, exe }) if rule_for(rules, exe).is_some() => {
+            let rule = rule_for(rules, exe).unwrap_or_default();
             *phase = Phase::Gaming { pid, rule };
             Action::Enter { pid, rule }
         }
@@ -891,5 +907,24 @@ mod tests {
         assert!(parsed.is_err(), "the old shape needs the fallback");
         let rates: HashMap<String, u16> = serde_json::from_value(old).unwrap();
         assert_eq!(rates["logitech:c547:1"], 1000);
+    }
+
+    #[test]
+    fn the_session_follows_the_game_its_launcher_hands_over_to() {
+        let mut list = rules();
+        list.push(GameRule { exe: "ExecPubg.exe".into(), label: "boot".into(), rate_hz: 4000, dpi: None, match_minutes: 30 });
+        let mut phase = Phase::Gaming { pid: 5, rule: 2 };
+        let handed = step(&mut phase, Input::Foreground { pid: 9, exe: "TslGame.exe" }, &list, 0);
+        assert_eq!(handed, Action::Enter { pid: 9, rule: 0 }, "the game's exit is watched now");
+        assert_eq!(step(&mut phase, Input::Exited { pid: 5 }, &list, 1_000), Action::Nothing, "the launcher closing");
+        assert_eq!(phase, Phase::Gaming { pid: 9, rule: 0 });
+        assert_eq!(step(&mut phase, Input::Foreground { pid: 3, exe: "discord.exe" }, &list, 0), Action::Nothing);
+    }
+
+    #[test]
+    fn anti_cheat_starters_are_not_games() {
+        assert!(!looks_like_game(r"D:\SteamLibrary\steamapps\common\PUBG\TslGame\Binaries\Win64\TslGame_BE.exe"));
+        assert!(!looks_like_game(r"D:\SteamLibrary\steamapps\common\PUBG\TslGame\Binaries\Win64\ExecPubg.exe"));
+        assert!(looks_like_game(r"D:\SteamLibrary\steamapps\common\PUBG\TslGame\Binaries\Win64\TslGame.exe"));
     }
 }
