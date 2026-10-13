@@ -75,8 +75,15 @@ unsafe extern "system" fn on_foreground(
     if pid == 0 {
         return;
     }
-    let Some(path) = image_path(pid) else { return };
-    let exe = file_name(&path).to_string();
+    // No path for a guarded game: it can still match a listed rule by name,
+    // only not be told a game by its folder.
+    let path = image_path(pid).unwrap_or_default();
+    let exe = if path.is_empty() {
+        let Some(name) = listed_name(pid) else { return };
+        name
+    } else {
+        file_name(&path).to_string()
+    };
     SINK.with(|sink| {
         if let Some(sink) = &*sink.borrow() {
             let _ = sink.send(Signal::Foreground { pid, exe, path });
@@ -88,9 +95,37 @@ fn file_name(path: &str) -> &str {
     path.rsplit('\\').next().unwrap_or(path)
 }
 
-/// The executable's file name, e.g. `TslGame.exe`.
+/// The executable's file name, e.g. `TslGame.exe`. A game guarded by
+/// anti-cheat (PUBG under BattlEye) refuses even the limited query, so its
+/// name is then taken from the system's process list, which needs no access
+/// to the process at all.
 pub(crate) fn image_name(pid: u32) -> Option<String> {
-    image_path(pid).map(|path| file_name(&path).to_string())
+    image_path(pid)
+        .map(|path| file_name(&path).to_string())
+        .or_else(|| listed_name(pid))
+}
+
+/// The name the process list gives `pid`.
+fn listed_name(pid: u32) -> Option<String> {
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut found = None;
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        while more {
+            if entry.th32ProcessID == pid {
+                let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
+                found = Some(String::from_utf16_lossy(&entry.szExeFile[..len]));
+                break;
+            }
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+        found
+    }
 }
 
 /// The executable's full path.
@@ -133,4 +168,15 @@ pub(crate) fn watch_exit(pid: u32, sink: Sender<Signal>) {
         }
         let _ = sink.send(Signal::Exited { pid });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    /// `BH_PID=<pid> cargo test listed_name_live -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn listed_name_live() {
+        let pid: u32 = std::env::var("BH_PID").ok().and_then(|p| p.parse().ok()).unwrap_or(0);
+        println!("path={:?} listed={:?} name={:?}", super::image_path(pid), super::listed_name(pid), super::image_name(pid));
+    }
 }
