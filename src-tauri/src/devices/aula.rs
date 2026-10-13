@@ -126,6 +126,27 @@ fn quiet_polls() -> &'static Mutex<HashMap<(u16, u16), u32>> {
     QUIET.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// The write error last logged. A receiver whose keyboard is off refuses
+/// every write the same way, poll after poll.
+fn write_failure() -> &'static Mutex<Option<String>> {
+    static LAST: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    LAST.get_or_init(|| Mutex::new(None))
+}
+
+/// The diagnostics line a write outcome earns: a failure once, until it
+/// changes or a write goes through again, and that recovery once.
+fn note_write(last: &mut Option<String>, marker: u8, outcome: Result<(), String>) -> Option<String> {
+    match outcome {
+        Err(err) if last.as_deref() == Some(err.as_str()) => None,
+        Err(err) => {
+            let line = format!("[aula] write 0x{marker:02X} failed: {err} (repeats are not logged)");
+            *last = Some(err);
+            Some(line)
+        }
+        Ok(()) => last.take().map(|_| format!("[aula] write 0x{marker:02X} works again")),
+    }
+}
+
 fn retries_for(ids: (u16, u16)) -> u32 {
     let quiet = quiet_polls()
         .lock()
@@ -185,8 +206,14 @@ fn ask(dev: &HidDevice, command: &[u8], marker: u8, retries: u32) -> Option<Vec<
         if attempt > 0 {
             thread::sleep(RETRY_GAP);
         }
-        if let Err(err) = dev.write(&out) {
-            diagnostics::emit_line(&format!("[aula] write 0x{marker:02X} failed: {err}"));
+        let written = dev.write(&out).map(|_| ()).map_err(|err| err.to_string());
+        let failed = written.is_err();
+        let mut last = write_failure().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(line) = note_write(&mut last, marker, written) {
+            diagnostics::emit_line(&line);
+        }
+        drop(last);
+        if failed {
             return None;
         }
         let deadline = Instant::now() + REPLY_WINDOW;
@@ -412,4 +439,21 @@ pub fn receiver_present() -> bool {
         })
     })
     .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_write_is_logged_once_and_its_recovery_once() {
+        let mut last = None;
+        let refused = || Err::<(), _>("os error 1784".to_string());
+        assert!(note_write(&mut last, 0x4A, refused()).is_some_and(|line| line.contains("1784")));
+        assert_eq!(note_write(&mut last, 0x4A, refused()), None, "the same failure again");
+        assert!(note_write(&mut last, 0x4A, Err("os error 31".into())).is_some(), "a different failure");
+        assert_eq!(note_write(&mut last, 0x4A, Ok(())).as_deref(), Some("[aula] write 0x4A works again"));
+        assert_eq!(note_write(&mut last, 0x4A, Ok(())), None);
+        assert!(note_write(&mut last, 0x4A, refused()).is_some(), "failing again after a recovery");
+    }
 }
