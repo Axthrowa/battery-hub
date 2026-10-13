@@ -64,6 +64,15 @@ pub(crate) fn app_store_set(
     store.save().map_err(|err| err.to_string())
 }
 
+/// One value from the session store, which only Rust writes.
+pub(crate) fn session_value(app: &AppHandle, key: &str) -> Option<serde_json::Value> {
+    app.store(SESSION_STORE_FILE).ok()?.get(key).filter(|value| !value.is_null())
+}
+
+pub(crate) fn session_set(app: &AppHandle, key: &str, value: serde_json::Value) {
+    store_write(app, key, value);
+}
+
 fn store_write(app: &AppHandle, key: &str, value: serde_json::Value) {
     match app.store(SESSION_STORE_FILE) {
         Ok(store) => {
@@ -127,6 +136,12 @@ pub(crate) fn load_settings_from_store(app: &AppHandle, shared: &Shared) {
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or_default(),
     };
+    if let Some(profiles) = value.get("gameProfiles") {
+        match serde_json::from_value::<crate::game_profile::GameProfileSettings>(profiles.clone()) {
+            Ok(profiles) => *shared.game_profiles.locked() = profiles.sanitized(),
+            Err(err) => devices::diagnostics::emit_line(&format!("[settings] game profiles unreadable: {err}")),
+        }
+    }
     match serde_json::from_value::<crate::notify::AlertSettings>(value.clone()) {
         Ok(alerts) => *shared.alerts.locked() = alerts,
         Err(err) => devices::diagnostics::emit_line(&format!("[settings] alert settings unreadable: {err}")),
@@ -209,6 +224,8 @@ pub(crate) fn flush_state(app: &AppHandle, reason: &str) -> bool {
     });
 
     store_write(app, SESSION_KEY, payload);
+    // A quit mid-match must not leave the mouse at the game's rate.
+    crate::game_profile::restore_now(app);
     crate::samples::save(app, &shared, now_ms(), true);
     true
 }
