@@ -1,10 +1,11 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import { useEffect, useState } from "react";
+import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { useDialog } from "../hooks/useDialog";
 import { useSettings } from "../context/SettingsContext";
 import { useBatteryHistory } from "../hooks/useBatteryHistory";
-import { deviceRatedHours, exportCsv, lowThresholdOf, type DeviceKind, type DeviceReading } from "../lib/bridge";
+import { deviceRatedHours, exportCsv, levelNumber, lowThresholdOf, type DeviceKind, type DeviceReading } from "../lib/bridge";
 import { formatRuntime, remainingEstimate } from "../lib/chargeStats";
 import { levelRange } from "../lib/history";
 import { levelColor } from "./BatteryRing";
@@ -100,28 +101,67 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
     }
   };
 
+  const level = device.ok ? device.percent : null;
+  const color = levelColor(level, device.ok);
+  const stateLabel = !device.ok
+    ? t("detected")
+    : device.full
+      ? t("statsFull")
+      : device.charging
+        ? t("statsCharging")
+        : t("statsOnBattery");
+  const label = (text: string) => text.replace(/[:：]\s*$/, "");
+  const usedShare = consumed != null && consumed > 0 ? Math.min(100, consumed) : null;
+  const rates = Object.entries(device.drainByRate ?? {})
+    .map(([hz, [points, ms]]) => ({ hz: Number(hz), perHour: ms > 0 ? (points / ms) * 3_600_000 : 0, ms }))
+    .filter((rate) => rate.ms >= 20 * 60_000 && rate.perHour > 0)
+    .sort((a, b) => a.hz - b.hz);
+  const fastest = rates.reduce((max, rate) => Math.max(max, rate.perHour), 0);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm sm:items-center"
       onClick={onClose}
     >
       <div
-        className="theme-dialog max-h-[92vh] w-full max-w-md overflow-y-auto rounded-2xl border border-white/10 bg-ink-900/95 p-5 shadow-2xl shadow-black/60"
+        className="theme-dialog stats-dialog max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-white/10 bg-ink-900/95 p-5 shadow-2xl shadow-black/60"
         ref={panel}
         role="dialog"
         aria-modal="true"
         aria-labelledby="charge-stats-title"
         tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
+        style={{ "--stats-color": color } as CSSProperties}
       >
-        <div className="mb-4 flex items-start justify-between gap-3">
-          <div>
-            <p className="text-[10px] font-semibold tracking-wide text-neutral-500 uppercase">
-              {device.brandLabel}
-            </p>
-            <h2 id="charge-stats-title" className="text-base font-semibold text-neutral-100">
+        <header className="stats-head">
+          <div className="stats-gauge" aria-hidden>
+            <svg viewBox="0 0 64 64">
+              <circle cx="32" cy="32" r="27" className="stats-gauge-track" />
+              <circle
+                cx="32"
+                cy="32"
+                r="27"
+                className="stats-gauge-fill"
+                strokeDasharray={`${((level ?? 0) / 100) * 169.6} 169.6`}
+              />
+            </svg>
+            <span>{level != null ? levelNumber(device) : "—"}</span>
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="stats-brand">{device.brandLabel}</p>
+            <h2 id="charge-stats-title" className="stats-name">
               {name}
             </h2>
+            <p className="stats-state">
+              <span className="stats-dot" />
+              {stateLabel}
+              {remaining != null && !device.charging ? (
+                <span className="stats-left">
+                  {t("statsLeft", { time: duration(remaining) })}
+                  <em>{t("statsEstimated")}</em>
+                </span>
+              ) : null}
+            </p>
           </div>
           <button
             type="button"
@@ -131,24 +171,16 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
           >
             ✕
           </button>
-        </div>
+        </header>
 
-        <section aria-labelledby="battery-history-title">
+        <section className="stats-card" aria-labelledby="battery-history-title">
           <div className="flex items-center justify-between gap-2">
-            <h3 id="battery-history-title" className="text-xs font-semibold text-neutral-300">
+            <h3 id="battery-history-title" className="stats-card-title">
               {t("historyTitle")}
             </h3>
-            <div className="flex gap-1" role="group" aria-label={t("historyTitle")}>
+            <div className="stats-segment" role="group" aria-label={t("historyTitle")}>
               {([7, 30] as const).map((span) => (
-                <button
-                  key={span}
-                  type="button"
-                  aria-pressed={days === span}
-                  onClick={() => setDays(span)}
-                  className={`rounded-md border px-2 py-0.5 text-[11px] transition ${
-                    days === span ? "border-accent/60 text-accent" : "border-white/10 text-neutral-400 hover:border-white/25"
-                  }`}
-                >
+                <button key={span} type="button" aria-pressed={days === span} onClick={() => setDays(span)}>
                   {t("historyDays", { days: span })}
                 </button>
               ))}
@@ -158,7 +190,7 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
             <BatteryChart
               samples={samples}
               days={days}
-              color={levelColor(device.percent, true)}
+              color={color}
               threshold={threshold}
               locale={locale}
               label={range ? t("trendLabel", { days, min: range[0], max: range[1] }) : t("historyTitle")}
@@ -166,85 +198,104 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
           ) : (
             <p className="my-3 text-xs text-neutral-500">{t("historyEmpty")}</p>
           )}
+          {range ? <p className="stats-range">{t("trendLabel", { days, min: range[0], max: range[1] })}</p> : null}
         </section>
 
-        <dl className="charge-stats">
-          <div>
-            <dt>{t("fullAt")}</dt>
-            <dd>{whenLabel(device.fullChargedAtMs, locale)}</dd>
+        <section className="stats-tiles" aria-label={t("statsThisCharge")}>
+          <div className="stats-tile">
+            <span className="stats-tile-label">{label(t("usedCharge"))}</span>
+            <strong>{usedShare != null ? `%${usedShare}` : "—"}</strong>
+            <span className="stats-bar" aria-hidden>
+              <span style={{ width: `${usedShare ?? 0}%` }} />
+            </span>
           </div>
-          <div>
-            <dt>{t("usedCharge")}</dt>
-            <dd>{consumed != null && consumed > 0 ? `${consumed}%` : "—"}</dd>
+          <div className="stats-tile">
+            <span className="stats-tile-label">{label(t("currentRuntime"))}</span>
+            <strong>{duration(elapsed)}</strong>
+            <span className="stats-tile-sub">{label(t("fullAt"))} {whenLabel(device.fullChargedAtMs, locale)}</span>
           </div>
-          <div>
-            <dt>{t("currentRuntime")}</dt>
-            <dd>{duration(elapsed)}</dd>
+          <div className="stats-tile">
+            <span className="stats-tile-label">{t("previousCycle")}</span>
+            <strong>{previousElapsed != null && previousElapsed > 0 ? duration(previousElapsed) : "—"}</strong>
+            <span className="stats-tile-sub">
+              {previousConsumed != null && previousConsumed > 0 ? t("statsUsedPoints", { points: previousConsumed }) : " "}
+            </span>
           </div>
-          <div>
-            <dt>{t("previousCycle")}</dt>
-            <dd>
-              {previousElapsed != null && previousElapsed > 0
-                ? `${duration(previousElapsed)}${previousConsumed != null && previousConsumed > 0 ? ` · ${previousConsumed}%` : ""}`
-                : "—"}
-            </dd>
+          <div className="stats-tile">
+            <span className="stats-tile-label">{t("hoursPerFullTitle")}</span>
+            <strong>{device.hoursPerFull != null ? t("statsHours", { hours: Math.round(device.hoursPerFull) }) : "—"}</strong>
+            <span className="stats-tile-sub">{rated != null ? t("ratedHours", { hours: rated }) : t("statsMeasured")}</span>
           </div>
-          <div>
-            <dt>{t("remainingEstimate")}</dt>
-            <dd>{remaining != null ? `≈ ${duration(remaining)}` : t("noEstimate")}</dd>
+          <div className="stats-tile is-wide">
+            <span className="stats-tile-label">{t("healthTitle")}</span>
+            {device.healthPercent != null ? (
+              <>
+                <strong>{t("healthCapacity", { percent: device.healthPercent })}</strong>
+                <span className="stats-bar is-health" aria-hidden>
+                  <span style={{ width: `${Math.min(100, device.healthPercent)}%` }} />
+                </span>
+              </>
+            ) : (
+              <span className="stats-tile-sub">{t("healthNotYet")}</span>
+            )}
           </div>
-          <div>
-            <dt>{t("healthTitle")}</dt>
-            <dd>
-              {device.healthPercent != null
-                ? t("healthCapacity", { percent: device.healthPercent })
-                : t("healthNotYet")}
-            </dd>
-          </div>
-          <div>
-            <dt>{t("hoursPerFullTitle")}</dt>
-            <dd>
-              {device.hoursPerFull != null ? t("hoursPerFull", { hours: Math.round(device.hoursPerFull) }) : "—"}
-              {rated != null ? ` · ${t("ratedHours", { hours: rated })}` : ""}
-            </dd>
-          </div>
-        </dl>
+        </section>
 
-        <label className="mt-4 flex items-center justify-between gap-3 text-xs text-neutral-300">
-          <span>
-            <span className="block">{t("lowThresholdLabel")}</span>
-            <span className="block text-[11px] text-neutral-500">{t("lowThresholdHint")}</span>
-          </span>
-          <select
-            className="rounded-lg border border-white/10 bg-ink-800 px-2 py-1 text-neutral-100 outline-none focus:border-accent/60"
-            value={own != null ? String(own) : "default"}
-            disabled={!key}
-            onChange={(event) => setThreshold(event.target.value)}
-          >
-            <option value="default">{t("lowThresholdDefault", { level: kindDefault })}</option>
-            {THRESHOLD_CHOICES.map((level) => (
-              <option key={level} value={level}>
-                %{level}
-              </option>
-            ))}
-          </select>
-        </label>
+        {rates.length ? (
+          <section className="stats-card" aria-labelledby="drain-by-rate-title">
+            <h3 id="drain-by-rate-title" className="stats-card-title">
+              {t("statsDrainByRate")}
+            </h3>
+            <ul className="stats-rates">
+              {rates.map((rate) => (
+                <li key={rate.hz}>
+                  <span className="stats-rate-hz">{rate.hz} Hz</span>
+                  <span className="stats-bar" aria-hidden>
+                    <span style={{ width: `${fastest ? (rate.perHour / fastest) * 100 : 0}%` }} />
+                  </span>
+                  <span className="stats-rate-value">{t("statsPerHour", { points: rate.perHour.toFixed(1) })}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
 
-        <div className="mt-4 flex flex-col gap-1.5">
-          <button
-            type="button"
-            disabled={!key}
-            onClick={() => void exportThis()}
-            className="self-start rounded-lg border border-white/10 px-2.5 py-1 text-xs text-neutral-300 transition hover:border-white/25 disabled:opacity-50"
-          >
-            {t("exportCsv")}
-          </button>
-          {exported ? (
-            <p className={`text-xs ${exported.ok ? "text-emerald-400" : "text-red-400"}`} role="status">
-              {exported.text}
-            </p>
-          ) : null}
-        </div>
+        <section className="stats-card stats-footer">
+          <label className="flex items-center justify-between gap-3 text-xs text-neutral-300">
+            <span>
+              <span className="block">{t("lowThresholdLabel")}</span>
+              <span className="block text-[11px] text-neutral-500">{t("lowThresholdHint")}</span>
+            </span>
+            <select
+              className="rounded-lg border border-white/10 bg-ink-800 px-2 py-1 text-neutral-100 outline-none focus:border-accent/60"
+              value={own != null ? String(own) : "default"}
+              disabled={!key}
+              onChange={(event) => setThreshold(event.target.value)}
+            >
+              <option value="default">{t("lowThresholdDefault", { level: kindDefault })}</option>
+              {THRESHOLD_CHOICES.map((choice) => (
+                <option key={choice} value={choice}>
+                  %{choice}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={!key}
+              onClick={() => void exportThis()}
+              className="rounded-lg border border-white/10 px-2.5 py-1 text-xs text-neutral-300 transition hover:border-white/25 disabled:opacity-50"
+            >
+              {t("exportCsv")}
+            </button>
+            {exported ? (
+              <p className={`text-xs ${exported.ok ? "text-emerald-400" : "text-red-400"}`} role="status">
+                {exported.text}
+              </p>
+            ) : null}
+          </div>
+        </section>
       </div>
     </div>
   );

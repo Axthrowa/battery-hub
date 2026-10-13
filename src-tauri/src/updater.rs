@@ -1,6 +1,14 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 //! Update checks against the signed `latest.json` on GitHub Releases.
 //!
+//! The manifest is read through `api.github.com` (the copy the releases
+//! repository keeps of the newest published `latest.json`), with the release
+//! download as a fallback. Release downloads are redirected to
+//! `release-assets.githubusercontent.com`, whose TLS handshake some networks
+//! stall for about 20 seconds before failing, so a check through it alone was
+//! slow and an install often failed on its first try. The installer itself
+//! can only come from there: it gets a short connect timeout and is retried.
+//!
 //! The check runs in the tray process, like everything else that has to keep
 //! going with the window closed: the dashboard is destroyed on close, and an
 //! update that is only looked for while it is open would rarely be found.
@@ -12,10 +20,24 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use tauri::AppHandle;
-use tauri_plugin_updater::UpdaterExt;
+use tauri::{AppHandle, Emitter};
+use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 
 use crate::LockExt;
+
+/// The newest published manifest, served by the API without a redirect.
+const MANIFEST_API: &str =
+    "https://api.github.com/repos/Axthrowa/battery-hub-releases/contents/latest.json?ref=main";
+/// The same manifest as a release download, for when the API is unavailable.
+const MANIFEST_RELEASE: &str =
+    "https://github.com/Axthrowa/battery-hub-releases/releases/latest/download/latest.json";
+/// A stalled handshake fails within this instead of hanging.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// No byte for this long mid-download is a dead connection.
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
+const CHECK_TRIES: u32 = 3;
+const DOWNLOAD_TRIES: u32 = 4;
+pub const EVENT_UPDATE: &str = "update://status";
 
 /// Where a build that cannot update itself sends the user instead.
 pub const RELEASES_URL: &str = "https://github.com/Axthrowa/battery-hub-releases/releases/latest";
@@ -38,9 +60,26 @@ pub struct UpdateInfo {
     pub date_ms: Option<i64>,
 }
 
+/// What the updater is doing right now, for every window that shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Phase {
+    #[default]
+    Idle,
+    Checking,
+    Downloading,
+    Installing,
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateStatus {
+    pub phase: Phase,
+    /// Bytes downloaded and the size, while downloading.
+    pub downloaded: u64,
+    pub total: Option<u64>,
+    /// The last check or install that failed, cleared by the next attempt.
+    pub error: Option<String>,
     pub auto_check: bool,
     pub current_version: String,
     pub available: Option<UpdateInfo>,
@@ -56,6 +95,10 @@ pub struct UpdateState {
     available: Mutex<Option<UpdateInfo>>,
     notified_version: Mutex<Option<String>>,
     installing: AtomicBool,
+    /// The update the last check found, reused by the install so it does not
+    /// have to ask GitHub a second time.
+    found: Mutex<Option<Update>>,
+    progress: Mutex<(Phase, u64, Option<u64>, Option<String>)>,
 }
 
 impl Default for UpdateState {
@@ -66,6 +109,8 @@ impl Default for UpdateState {
             available: Mutex::new(None),
             notified_version: Mutex::new(None),
             installing: AtomicBool::new(false),
+            found: Mutex::new(None),
+            progress: Mutex::new((Phase::Idle, 0, None, None)),
         }
     }
 }
@@ -77,7 +122,12 @@ impl UpdateState {
 
     pub fn status(&self) -> UpdateStatus {
         let last = self.last_check_ms.load(Ordering::Relaxed);
+        let (phase, downloaded, total, error) = self.progress.locked().clone();
         UpdateStatus {
+            phase,
+            downloaded,
+            total,
+            error,
             auto_check: self.auto_check.load(Ordering::Relaxed),
             current_version: env!("CARGO_PKG_VERSION").to_string(),
             available: self.available.locked().clone(),
@@ -85,6 +135,26 @@ impl UpdateState {
             installable: installable(),
         }
     }
+}
+
+/// Set what the updater is doing and tell every window.
+fn report(app: &AppHandle, state: &UpdateState, phase: Phase, downloaded: u64, total: Option<u64>, error: Option<String>) {
+    *state.progress.locked() = (phase, downloaded, total, error);
+    let _ = app.emit(EVENT_UPDATE, state.status());
+}
+
+fn updater(app: &AppHandle) -> Result<Updater, String> {
+    let endpoints = [MANIFEST_API, MANIFEST_RELEASE]
+        .iter()
+        .filter_map(|url| url.parse().ok())
+        .collect();
+    app.updater_builder()
+        .endpoints(endpoints)
+        .and_then(|builder| builder.header("Accept", "application/vnd.github.raw"))
+        .map_err(|err| err.to_string())?
+        .configure_client(|client| client.connect_timeout(CONNECT_TIMEOUT).read_timeout(READ_TIMEOUT))
+        .build()
+        .map_err(|err| err.to_string())
 }
 
 /// Whether a background check is due.
@@ -122,18 +192,48 @@ fn info(update: &tauri_plugin_updater::Update) -> UpdateInfo {
     }
 }
 
-/// Ask GitHub now, and remember the answer for the settings panel.
+async fn pause(duration: Duration) {
+    let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(duration)).await;
+}
+
+async fn fetch(app: &AppHandle) -> Result<Option<Update>, String> {
+    let mut last = String::new();
+    for attempt in 0..CHECK_TRIES {
+        if attempt > 0 {
+            pause(Duration::from_secs(2)).await;
+        }
+        match updater(app)?.check().await {
+            Ok(found) => return Ok(found),
+            Err(err) => {
+                last = err.to_string();
+                crate::devices::diagnostics::emit_line(&format!("[update] check try {} failed: {last}", attempt + 1));
+            }
+        }
+    }
+    Err(last)
+}
+
+/// Ask GitHub now, and remember the answer for every window.
 pub async fn check(app: &AppHandle, state: &UpdateState, now: u64) -> Result<Option<UpdateInfo>, String> {
-    let found = app
-        .updater()
-        .map_err(|err| err.to_string())?
-        .check()
-        .await
-        .map_err(|err| err.to_string())?;
-    let found = found.as_ref().map(info);
+    if state.installing.load(Ordering::Acquire) {
+        return Ok(state.available.locked().clone());
+    }
+    report(app, state, Phase::Checking, 0, None, None);
+    let outcome = fetch(app).await;
     state.last_check_ms.store(now, Ordering::Relaxed);
-    *state.available.locked() = found.clone();
-    Ok(found)
+    match outcome {
+        Ok(found) => {
+            let info = found.as_ref().map(info);
+            *state.available.locked() = info.clone();
+            *state.found.locked() = found;
+            report(app, state, Phase::Idle, 0, None, None);
+            Ok(info)
+        }
+        Err(err) => {
+            report(app, state, Phase::Idle, 0, None, Some(err.clone()));
+            Err(err)
+        }
+    }
 }
 
 /// Download, verify against the public key and run the setup program. On
@@ -147,23 +247,67 @@ pub async fn install(app: &AppHandle, state: &UpdateState, before_exit: impl FnO
         return Err("An update is already being installed.".into());
     }
     let outcome = async {
-        let update = app
-            .updater()
-            .map_err(|err| err.to_string())?
-            .check()
-            .await
-            .map_err(|err| err.to_string())?
-            .ok_or_else(|| "Battery Hub is already up to date.".to_string())?;
-        let bytes = update
-            .download(|_, _| {}, || {})
-            .await
-            .map_err(|err| err.to_string())?;
+        let cached = state.found.locked().clone();
+        let mut update = match cached {
+            Some(update) => update,
+            None => {
+                report(app, state, Phase::Checking, 0, None, None);
+                fetch(app).await?.ok_or_else(|| "Battery Hub is already up to date.".to_string())?
+            }
+        };
+        // The manifest's Accept header would follow the installer request.
+        update.headers.remove("accept");
+        let bytes = download(app, state, &update).await?;
+        report(app, state, Phase::Installing, 0, None, None);
         before_exit();
         update.install(bytes).map_err(|err| err.to_string())
     }
     .await;
     state.installing.store(false, Ordering::Release);
+    if let Err(err) = &outcome {
+        crate::devices::diagnostics::emit_line(&format!("[update] install failed: {err}"));
+        report(app, state, Phase::Idle, 0, None, Some(err.clone()));
+    }
     outcome
+}
+
+/// The installer, verified against the public key, retried when the
+/// connection stalls or drops.
+async fn download(app: &AppHandle, state: &UpdateState, update: &Update) -> Result<Vec<u8>, String> {
+    let mut last = String::new();
+    for attempt in 0..DOWNLOAD_TRIES {
+        if attempt > 0 {
+            pause(Duration::from_secs(2)).await;
+        }
+        report(app, state, Phase::Downloading, 0, None, None);
+        let mut received = 0u64;
+        let mut shown = 0u64;
+        let result = update
+            .download(
+                |chunk, total| {
+                    received += chunk as u64;
+                    // Every 256 KiB is often enough for a progress bar.
+                    if received - shown >= 256 * 1024 || total == Some(received) {
+                        shown = received;
+                        report(app, state, Phase::Downloading, received, total, None);
+                    }
+                },
+                || {},
+            )
+            .await;
+        match result {
+            Ok(bytes) => return Ok(bytes),
+            Err(err) => {
+                last = err.to_string();
+                crate::devices::diagnostics::emit_line(&format!("[update] download try {} failed: {last}", attempt + 1));
+                // A bad signature will not get better on a second try.
+                if last.to_ascii_lowercase().contains("signature") {
+                    break;
+                }
+            }
+        }
+    }
+    Err(last)
 }
 
 /// The background check. `announce` is handed each newly found version and

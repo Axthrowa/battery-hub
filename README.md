@@ -253,11 +253,21 @@ until the device's own measured use supports it.
   the evening reminder is not lost. Only a device at 5% or below gets a word
   in, as a short, silent toast. **Settings → Alerts → Game mode** turns this
   off.
-- **Game profiles.** **Settings → Games** raises the mouse's polling rate
-  while a listed game runs and puts the previous rate back when it ends.
-  It is off by default.
-  - **Rates.** Each game gets its own rate (4000 Hz by default). A mouse
-    without that rate gets the nearest lower rate it offers.
+- **Game profiles.** **Settings → Games** gives the mouse a polling rate
+  and DPI of each game's own while it runs, and the desktop settings back
+  when it ends. It is off by default.
+  - **Rates and DPI.** Each game gets its own rate (4000 Hz by default) and,
+    optionally, DPI. A mouse without that rate gets the nearest lower rate
+    it offers, and the DPI is snapped to what it accepts.
+  - **Desktop settings.** After a game the mouse goes to the chosen desktop
+    rate and DPI, or back to what it had. On Ajazz mice, where DPI is
+    written into the active stage, the stage is restored too.
+  - **Automatic detection.** A program run from a game library counts as a
+    game, with the automatic profile, and is listed under "Detected games".
+    The libraries are Steam, Epic, Riot, Battle.net, Xbox, Ubisoft, EA,
+    GOG and Rockstar. Launchers, updaters, crash reporters and anti-cheat
+    do not count. "Customize" gives a detected game its own row, and
+    "Not a game" stops it from being detected again.
   - **Timing.** The game must stay in front for 3 s, so a launcher flash
     does not count. Alt-tab keeps the game's rate. The rate goes back 10 s
     after the game exits, so a game that restarts itself keeps it.
@@ -476,7 +486,14 @@ Pick a long random one, or point **Server** at your own ntfy.
 ## Updates
 
 Battery Hub checks GitHub Releases for a new version once a day, from the tray
-process, so the check runs with the window closed too. A new version is
+process, so the check runs with the window closed too.
+
+- **Manifest.** The manifest is read through `api.github.com`; see
+  RELEASE.md for why.
+- **Download.** The installer is downloaded with a short connect timeout
+  and retried, and the download shows its progress.
+- **Checking by hand.** Clicking the version in the dashboard's footer checks
+  at once, and so does **Check for updates** on the tray card. A new version is
 announced with a notification and nothing is installed without asking:
 **Settings → General → Updates** has the daily-check switch, a **Check now**
 button and, when an update exists, **Update and restart**. The update is the

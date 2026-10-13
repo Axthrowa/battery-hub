@@ -75,16 +75,26 @@ unsafe extern "system" fn on_foreground(
     if pid == 0 {
         return;
     }
-    let Some(exe) = image_name(pid) else { return };
+    let Some(path) = image_path(pid) else { return };
+    let exe = file_name(&path).to_string();
     SINK.with(|sink| {
         if let Some(sink) = &*sink.borrow() {
-            let _ = sink.send(Signal::Foreground { pid, exe });
+            let _ = sink.send(Signal::Foreground { pid, exe, path });
         }
     });
 }
 
+fn file_name(path: &str) -> &str {
+    path.rsplit('\\').next().unwrap_or(path)
+}
+
 /// The executable's file name, e.g. `TslGame.exe`.
 pub(crate) fn image_name(pid: u32) -> Option<String> {
+    image_path(pid).map(|path| file_name(&path).to_string())
+}
+
+/// The executable's full path.
+pub(crate) fn image_path(pid: u32) -> Option<String> {
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buf = [0u16; 1024];
@@ -92,8 +102,7 @@ pub(crate) fn image_name(pid: u32) -> Option<String> {
         let named = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
         let _ = CloseHandle(process);
         named.ok()?;
-        let path = String::from_utf16_lossy(&buf[..len as usize]);
-        Some(path.rsplit('\\').next().unwrap_or(&path).to_string())
+        Some(String::from_utf16_lossy(&buf[..len as usize]))
     }
 }
 

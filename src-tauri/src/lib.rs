@@ -318,7 +318,8 @@ pub fn run() {
             report::share_learned_device,
             commands::device_rated_hours,
             commands::set_game_profiles,
-            commands::game_profile_status
+            commands::game_profile_status,
+            commands::forget_detected_game
         ])
         .on_window_event(|window, event| {
             if window.label() == TRAY_CARD_LABEL {

@@ -1,7 +1,9 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import packageInfo from "../../package.json";
 import { closeToTray, isTauri } from "../lib/bridge";
+import { useUpdates } from "../hooks/useUpdates";
 
 function RefreshIcon({ active }: { active: boolean }) {
   return (
@@ -9,6 +11,55 @@ function RefreshIcon({ active }: { active: boolean }) {
       <path d="M20 11a8 8 0 1 0-2.2 6.8" />
       <path d="M20 4v7h-7" />
     </svg>
+  );
+}
+
+/** The version in the footer: a click checks for an update, and what the
+ *  check found (or the download under way) is shown right beside it. */
+function VersionCheck() {
+  const { t } = useTranslation();
+  const { status, phase, percent, error, busy, check, install } = useUpdates();
+  const [asked, setAsked] = useState(false);
+  const available = status?.available ?? null;
+  const note =
+    phase === "checking"
+      ? t("updateChecking")
+      : phase === "downloading"
+        ? t("updateDownloading", { percent: percent ?? 0 })
+        : phase === "installing"
+          ? t("updateInstalling")
+          : error && asked
+            ? t("updateCheckFailedShort")
+            : available
+              ? null
+              : asked && status?.lastCheckMs
+                ? t("updateUpToDateShort")
+                : null;
+  return (
+    <>
+      <button
+        type="button"
+        className="app-version version-check"
+        disabled={busy || !isTauri}
+        title={t("versionCheckTitle")}
+        onClick={() => {
+          setAsked(true);
+          void check();
+        }}
+      >
+        v{packageInfo.version}
+      </button>
+      {note ? (
+        <span className="version-note" role="status" title={error ?? undefined}>
+          {note}
+        </span>
+      ) : null}
+      {available && !busy ? (
+        <button type="button" className="version-update" onClick={() => void install()}>
+          {t("updateToVersion", { version: available.version })}
+        </button>
+      ) : null}
+    </>
   );
 }
 
@@ -45,7 +96,7 @@ export function AppFooter({
       <div className="app-footnote">
         <span className="app-credit">Created by AxthrowA</span>
         <span className="footnote-divider" aria-hidden="true">·</span>
-        <span className="app-version">v{packageInfo.version}</span>
+        <VersionCheck />
         <span className="footnote-divider" aria-hidden="true">·</span>
         <span>
           {t("minimizeHint")}
