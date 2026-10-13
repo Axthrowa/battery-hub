@@ -60,27 +60,13 @@ pub(crate) struct GameProfileSettings {
     pub(crate) rules: Vec<GameRule>,
 }
 
+/// Off and empty: the rule list, defaults included, comes from the window
+/// (`DEFAULT_GAME_PROFILES` in src/lib/gameProfile.ts), the only place the
+/// feature can be switched on.
 impl Default for GameProfileSettings {
     fn default() -> Self {
-        Self { enabled: false, desktop_rate_hz: None, rules: default_rules() }
+        Self { enabled: false, desktop_rate_hz: None, rules: Vec::new() }
     }
-}
-
-pub(crate) fn default_rules() -> Vec<GameRule> {
-    let rule = |exe: &str, label: &str, match_minutes| GameRule {
-        exe: exe.into(),
-        label: label.into(),
-        rate_hz: 4000,
-        match_minutes,
-    };
-    vec![
-        rule("TslGame.exe", "PUBG: BATTLEGROUNDS", 30),
-        rule("cod.exe", "Call of Duty", 25),
-        rule("cs2.exe", "Counter-Strike 2", 40),
-        rule("VALORANT-Win64-Shipping.exe", "VALORANT", 35),
-        rule("FortniteClient-Win64-Shipping.exe", "Fortnite", 25),
-        rule("r5apex.exe", "Apex Legends", 20),
-    ]
 }
 
 impl GameProfileSettings {
@@ -492,7 +478,8 @@ mod tests {
     use super::*;
 
     fn rules() -> Vec<GameRule> {
-        default_rules()
+        let rule = |exe: &str, label: &str| GameRule { exe: exe.into(), label: label.into(), rate_hz: 4000, match_minutes: 30 };
+        vec![rule("TslGame.exe", "PUBG: BATTLEGROUNDS"), rule("cod.exe", "Call of Duty")]
     }
 
     #[test]

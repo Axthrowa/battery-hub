@@ -10,8 +10,9 @@ notes are in [COPYRIGHT.md](COPYRIGHT.md).
 Download `Battery.Hub_<version>_x64-setup.exe` (or the `-portable.exe`,
 which runs without installing but does not update itself) from the newest
 [GitHub release](https://github.com/Axthrowa/battery-hub-releases/releases) and run it.
-Installed copies look for new versions once a day and install them only when
-their signature checks out (Settings → General → Updates). Building from
+Installed copies look for new versions once a day, offer them, and install
+one only when you agree and its signature checks out (Settings → General →
+Updates). Building from
 source, signing and Smart App Control are covered in [RELEASE.md](RELEASE.md).
 
 The panel speaks Turkish, English, German, Spanish and Russian
@@ -252,6 +253,24 @@ until the device's own measured use supports it.
   the evening reminder is not lost. Only a device at 5% or below gets a word
   in, as a short, silent toast. **Settings → Alerts → Game mode** turns this
   off.
+- **Game profiles.** **Settings → Games** raises the mouse's polling rate
+  while a listed game runs and puts the previous rate back when it ends.
+  It is off by default.
+  - **Rates.** Each game gets its own rate (4000 Hz by default). A mouse
+    without that rate gets the nearest lower rate it offers.
+  - **Timing.** The game must stay in front for 3 s, so a launcher flash
+    does not count. Alt-tab keeps the game's rate. The rate goes back 10 s
+    after the game exits, so a game that restarts itself keeps it.
+  - **Safety.** The old rate is saved before the first write. A clean quit
+    restores it, and so does the next launch after a crash.
+  - **Detection.** The program in front comes from Windows' foreground
+    event (`SetWinEventHook`), and a game's exit from a wait on its process
+    handle. Nothing is scanned, and the game is only asked its file name.
+  - **Match warning.** As a game starts, every device that will not last
+    the game's match length gets a toast, before the game goes full screen.
+    The overview shows the running game and those devices.
+  - **Estimates.** The estimate uses the drain learned at that polling rate.
+    A rate not learned yet borrows the nearest learned one and says so.
 - **Shortcut.** Ctrl+Alt+B opens and closes the battery card from anywhere.
   **Settings → General → Shortcut** sets another combination or turns it
   off. A combination Windows will not give (another app holds it) is refused
@@ -520,8 +539,10 @@ node --test scripts/report-relay/worker.test.mjs         # report relay
 The Rust side is split by job: `poll.rs` runs the reader loop, `charge.rs`
 judges charging claims, `history.rs` keeps full-charge and runtime records,
 `notify.rs` raises toasts, `tray.rs` owns the tray icon and windows,
-`store.rs` the settings stores, `report.rs` device reports and `commands.rs`
-the remaining WebView commands. Under `devices/`, `poll.rs` runs every reader,
+`store.rs` the settings stores, `report.rs` device reports,
+`game_profile.rs` the per-game polling rate (its decision is the pure
+`step()`), `game_watch.rs` the foreground and exit watching it relies on, and
+`commands.rs` the remaining WebView commands. Under `devices/`, `poll.rs` runs every reader,
 `merge.rs` folds their answers into one card per device and `reading.rs` holds
 the types they share.
 

@@ -1,4 +1,6 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
+import { STANDARD_RATES } from "./pollingRate";
+
 /** Game profiles: the mouse's report rate per game, and the warning before a
  *  match. The tray process applies them (`src-tauri/src/game_profile.rs`). */
 
@@ -43,7 +45,8 @@ export interface GameStatus {
   lastForeground: string | null;
 }
 
-export const RATE_CHOICES = [500, 1000, 2000, 4000, 8000] as const;
+/** Rates offered for a game: the standard ones from 500 Hz up. */
+export const RATE_CHOICES = STANDARD_RATES.filter((hz) => hz >= 500);
 const MAX_RULES = 40;
 
 const rule = (exe: string, label: string, matchMinutes: number): GameRule => ({
@@ -53,7 +56,8 @@ const rule = (exe: string, label: string, matchMinutes: number): GameRule => ({
   matchMinutes,
 });
 
-/** Kept the same as `default_rules` in game_profile.rs. */
+/** The only copy of the default list: the tray starts empty and takes the
+ *  rules from here when the window sends them. */
 export const DEFAULT_GAME_PROFILES: GameProfiles = {
   enabled: false,
   desktopRateHz: null,

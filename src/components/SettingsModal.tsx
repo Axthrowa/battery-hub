@@ -36,6 +36,7 @@ import type {
 } from "../lib/bridge";
 import { DEFAULT_SHORTCUT, acceleratorFrom } from "../lib/shortcut";
 import { RATE_CHOICES, validExe, withRule } from "../lib/gameProfile";
+import { STANDARD_RATES } from "../lib/pollingRate";
 import type { GameProfiles, GameRule } from "../lib/gameProfile";
 import { useGameStatus } from "../hooks/useGameStatus";
 
@@ -421,7 +422,7 @@ function GameProfilesSection() {
           }
         >
           <option value="">{t("gameDesktopRestore")}</option>
-          {[125, ...RATE_CHOICES].map((hz) => (
+          {STANDARD_RATES.map((hz) => (
             <option key={hz} value={hz}>
               {hz} Hz
             </option>
