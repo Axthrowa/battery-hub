@@ -59,7 +59,16 @@ Each release:
    `createUpdaterArtifacts`. It uploads the installer, its `.sig`,
    `latest.json` and the portable exe to a draft release in
    `battery-hub-releases`.
-4. Check the draft, then publish it.
+4. Check the draft, then publish it. Publishing runs `manifest.yml` in
+   `battery-hub-releases`, which copies the release's `latest.json` into that
+   repository's `main` branch.
+
+From 0.3.46, installed copies read the manifest from the GitHub contents API
+(`api.github.com/.../contents/latest.json`), falling back to the release
+download. Release downloads redirect to `release-assets.githubusercontent.com`,
+and some networks stall about 20 s on its TLS handshake. A check through it
+was slow and an install often failed on the first try. The installer can only
+come from there, so it is retried.
 
 The updater signature covers the exact installer bytes. Authenticode-signing
 the installer after the workflow has built it would invalidate the `.sig`, so

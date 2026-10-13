@@ -20,7 +20,7 @@ describe("game profiles", () => {
       ],
     });
     expect(profiles.desktopRateHz).toBe(125);
-    expect(profiles.rules).toEqual([{ exe: "game.exe", label: "game", rateHz: 8000, matchMinutes: 1 }]);
+    expect(profiles.rules).toEqual([{ exe: "game.exe", label: "game", rateHz: 8000, dpi: null, matchMinutes: 1 }]);
   });
 
   it("adds a program once, by file name only", () => {
@@ -29,6 +29,6 @@ describe("game profiles", () => {
     const once = withRule(DEFAULT_GAME_PROFILES, "CS2.EXE");
     expect(once).toBe(DEFAULT_GAME_PROFILES);
     const added = withRule(DEFAULT_GAME_PROFILES, "Overwatch.exe");
-    expect(added.rules[added.rules.length - 1]).toEqual({ exe: "Overwatch.exe", label: "Overwatch", rateHz: 4000, matchMinutes: 30 });
+    expect(added.rules[added.rules.length - 1]).toEqual({ exe: "Overwatch.exe", label: "Overwatch", rateHz: 4000, dpi: null, matchMinutes: 30 });
   });
 });

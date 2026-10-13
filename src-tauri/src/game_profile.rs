@@ -1,7 +1,10 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
-//! Game profiles: a game the user listed coming to the front raises the
-//! mouse's report rate; the game ending puts back what the mouse had. As the
-//! game starts, every device that will not last a match is named.
+//! Game profiles: a game coming to the front gives the mouse that game's
+//! report rate and DPI; the game ending puts back the desktop settings (or
+//! what the mouse had). Games are the ones the user listed and, with
+//! automatic detection on, any program run from a game library (Steam, Epic,
+//! Riot, Battle.net, Xbox, …). As the game starts, every device that will
+//! not last a match is named.
 //!
 //! The decision is the pure `step` below, so it can be tested without a game;
 //! the worker does the I/O. It blocks on its channel and only keeps a clock
@@ -37,7 +40,13 @@ const LEAVE_MS: u64 = 10_000;
 const TICK: Duration = Duration::from_millis(500);
 /// Session-store key for the rates to put back; see the module note.
 const RESTORE_KEY: &str = "gameProfileRestore";
+/// Session-store key for the games found on their own.
+const DETECTED_KEY: &str = "detectedGames";
 const MAX_RULES: usize = 40;
+const MAX_DETECTED: usize = 60;
+const MAX_IGNORED: usize = 100;
+/// Match length assumed for a detected game until the user sets one.
+const AUTO_MATCH_MINUTES: u16 = 30;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +55,9 @@ pub(crate) struct GameRule {
     pub(crate) exe: String,
     pub(crate) label: String,
     pub(crate) rate_hz: u16,
+    /// DPI in this game; `None` leaves the mouse's own.
+    #[serde(default)]
+    pub(crate) dpi: Option<u16>,
     /// How long one match usually runs, for the warning as it starts.
     pub(crate) match_minutes: u16,
 }
@@ -55,9 +67,17 @@ pub(crate) struct GameRule {
 pub(crate) struct GameProfileSettings {
     /// Off until the user turns it on: it writes to their mouse.
     pub(crate) enabled: bool,
-    /// The rate after a game; `None` puts back what the mouse had before.
+    /// The rate and DPI after a game; `None` puts back what the mouse had.
     pub(crate) desktop_rate_hz: Option<u16>,
+    pub(crate) desktop_dpi: Option<u16>,
     pub(crate) rules: Vec<GameRule>,
+    /// Treat any program run from a game library as a game.
+    pub(crate) auto_detect: bool,
+    /// The profile a detected game gets until the user gives it its own.
+    pub(crate) auto_rate_hz: u16,
+    pub(crate) auto_dpi: Option<u16>,
+    /// Executables the user said are not games.
+    pub(crate) ignored: Vec<String>,
 }
 
 /// Off and empty: the rule list, defaults included, comes from the window
@@ -65,7 +85,16 @@ pub(crate) struct GameProfileSettings {
 /// feature can be switched on.
 impl Default for GameProfileSettings {
     fn default() -> Self {
-        Self { enabled: false, desktop_rate_hz: None, rules: Vec::new() }
+        Self {
+            enabled: false,
+            desktop_rate_hz: None,
+            desktop_dpi: None,
+            rules: Vec::new(),
+            auto_detect: true,
+            auto_rate_hz: 4000,
+            auto_dpi: None,
+            ignored: Vec::new(),
+        }
     }
 }
 
@@ -80,11 +109,89 @@ impl GameProfileSettings {
                 rule.label = rule.exe.trim_end_matches(".exe").to_string();
             }
             rule.rate_hz = rule.rate_hz.clamp(125, 8000);
+            rule.dpi = rule.dpi.map(clamp_dpi);
             rule.match_minutes = rule.match_minutes.clamp(1, 240);
         }
         self.desktop_rate_hz = self.desktop_rate_hz.map(|hz| hz.clamp(125, 8000));
+        self.desktop_dpi = self.desktop_dpi.map(clamp_dpi);
+        self.auto_rate_hz = self.auto_rate_hz.clamp(125, 8000);
+        self.auto_dpi = self.auto_dpi.map(clamp_dpi);
+        self.ignored.retain(|exe| valid_exe(exe));
+        self.ignored.truncate(MAX_IGNORED);
         self
     }
+
+    pub(crate) fn is_ignored(&self, exe: &str) -> bool {
+        self.ignored.iter().any(|ignored| ignored.eq_ignore_ascii_case(exe))
+    }
+
+    /// The profile a detected game runs with.
+    pub(crate) fn auto_rule(&self, exe: &str) -> GameRule {
+        GameRule {
+            exe: exe.to_string(),
+            label: exe.trim_end_matches(".exe").trim_end_matches(".EXE").to_string(),
+            rate_hz: self.auto_rate_hz,
+            dpi: self.auto_dpi,
+            match_minutes: AUTO_MATCH_MINUTES,
+        }
+    }
+}
+
+fn clamp_dpi(dpi: u16) -> u16 {
+    dpi.clamp(50, 50_000)
+}
+
+/// Folders games are installed under, lower case with backslashes.
+const GAME_LIBRARIES: &[&str] = &[
+    "\\steamapps\\common\\",
+    "\\epic games\\",
+    "\\riot games\\",
+    "\\xboxgames\\",
+    "\\battle.net\\",
+    "\\blizzard",
+    "\\call of duty",
+    "\\ubisoft game launcher\\games\\",
+    "\\ea games\\",
+    "\\electronic arts\\",
+    "\\gog galaxy\\games\\",
+    "\\gog games\\",
+    "\\rockstar games\\",
+    "\\wargaming.net\\",
+    "\\steamlibrary\\",
+];
+
+/// Programs in those folders that are not the game itself.
+const NOT_GAMES: &[&str] = &[
+    "launcher", "crashreport", "crashhandler", "bugreport", "easyanticheat", "beservice", "battleye",
+    "unins", "setup", "install", "redist", "vc_redist", "dxsetup", "steamerrorreporter", "updater",
+    "cefprocess", "webhelper", "socialclub", "battle.net", "riotclient", "epicgames", "ubisoftconnect",
+    "eadesktop", "origin", "galaxyclient", "steam.exe", "agent.exe", "overlay",
+];
+
+/// Whether a program at this full path is a game: it is installed in a game
+/// library and is not a launcher, updater, crash reporter or anti-cheat.
+pub(crate) fn looks_like_game(path: &str) -> bool {
+    let lower = path.replace('/', "\\").to_ascii_lowercase();
+    if !lower.ends_with(".exe") || !GAME_LIBRARIES.iter().any(|library| lower.contains(library)) {
+        return false;
+    }
+    let file = lower.rsplit('\\').next().unwrap_or(&lower);
+    !NOT_GAMES.iter().any(|word| file.contains(word))
+}
+
+/// The DPI the mouse accepts nearest to the wish, from its `[from, to, step]`
+/// runs.
+pub(crate) fn nearest_dpi(ranges: &[[u16; 3]], wanted: u16) -> Option<u16> {
+    ranges
+        .iter()
+        .filter(|[from, to, step]| from <= to && *step > 0)
+        .map(|&[from, to, step]| {
+            let inside = wanted.clamp(from, to);
+            let steps = (f64::from(inside - from) / f64::from(step)).round() as u32;
+            let snapped = u32::from(from) + steps * u32::from(step);
+            snapped.min(u32::from(to)) as u16
+        })
+        .min_by_key(|dpi| dpi.abs_diff(wanted))
 }
 
 fn valid_exe(exe: &str) -> bool {
@@ -200,6 +307,7 @@ pub(crate) struct ActiveGame {
     pub(crate) label: String,
     pub(crate) exe: String,
     pub(crate) rate_hz: u16,
+    pub(crate) dpi: Option<u16>,
     pub(crate) match_minutes: u16,
     pub(crate) estimates: Vec<GameEstimate>,
 }
@@ -210,6 +318,8 @@ pub(crate) struct GameStatus {
     pub(crate) active: Option<ActiveGame>,
     /// The program last in front, offered as a one-click new rule.
     pub(crate) last_foreground: Option<String>,
+    /// Games found on their own, newest last.
+    pub(crate) detected: Vec<String>,
 }
 
 /// How long each shown device lasts in this game, the mouse at the rate the
@@ -244,16 +354,30 @@ pub(crate) fn estimates(
 // --- the worker ---------------------------------------------------------------
 
 pub(crate) enum Signal {
-    Foreground { pid: u32, exe: String },
+    /// `path` is the executable's full path, for telling a game by where it
+    /// is installed.
+    Foreground { pid: u32, exe: String, path: String },
     Exited { pid: u32 },
     /// Settings changed; a game turned off mid-match is left at once.
     Settings,
 }
 
+/// What a mouse had before a game, to put back after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Before {
+    pub(crate) rate_hz: Option<u16>,
+    pub(crate) dpi: Option<u16>,
+    /// Ajazz writes DPI into the active stage; the stage goes back too, so a
+    /// stage changed mid-match by the mouse's button is not overwritten.
+    pub(crate) stage: Option<u8>,
+}
+
 struct Running {
     rule: GameRule,
-    /// Mouse target to the rate it had before the game.
-    before: HashMap<String, u16>,
+    /// Mouse target to what it had before the game.
+    before: HashMap<String, Before>,
+    /// Mouse target to the rate it runs at in this game.
     raised: HashMap<String, u16>,
 }
 
@@ -269,8 +393,26 @@ pub(crate) fn spawn(app: AppHandle, shared: Arc<Shared>) -> Sender<Signal> {
     tx
 }
 
+/// The listed rules, then every game found on its own that the user has not
+/// listed or ignored, with the automatic profile.
+pub(crate) fn effective_rules(settings: &GameProfileSettings, detected: &[String]) -> Vec<GameRule> {
+    let mut rules = settings.rules.clone();
+    if settings.auto_detect {
+        for exe in detected {
+            if rule_for(&rules, exe).is_none() && !settings.is_ignored(exe) {
+                rules.push(settings.auto_rule(exe));
+            }
+        }
+    }
+    rules
+}
+
 fn run(app: AppHandle, shared: Arc<Shared>, rx: Receiver<Signal>, exits: Sender<Signal>) {
     restore_saved(&app);
+    // Kept in the shared status only, so the window can forget one.
+    shared.game_status.locked().detected = crate::store::session_value(&app, DETECTED_KEY)
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default();
     let mut phase = Phase::Desktop;
     let mut running: Option<Running> = None;
     loop {
@@ -287,8 +429,18 @@ fn run(app: AppHandle, shared: Arc<Shared>, rx: Receiver<Signal>, exits: Sender<
             }
         };
         let settings = shared.game_profiles.locked().clone();
-        if let Some(Signal::Foreground { exe, .. }) = &signal {
+        let mut detected = shared.game_status.locked().detected.clone();
+        if let Some(Signal::Foreground { exe, path, .. }) = &signal {
             shared.game_status.locked().last_foreground = Some(exe.clone());
+            let known = rule_for(&settings.rules, exe).is_some() || detected.iter().any(|d| d.eq_ignore_ascii_case(exe));
+            if settings.enabled && settings.auto_detect && !known && !settings.is_ignored(exe) && looks_like_game(path) {
+                devices::diagnostics::emit_line(&format!("[game] detected {exe}"));
+                detected.push(exe.clone());
+                detected.truncate(MAX_DETECTED);
+                crate::store::session_set(&app, DETECTED_KEY, serde_json::to_value(&detected).unwrap_or_default());
+                shared.game_status.locked().detected = detected.clone();
+                publish_status(&app, &shared);
+            }
         }
         if !settings.enabled {
             phase = Phase::Desktop;
@@ -297,15 +449,16 @@ fn run(app: AppHandle, shared: Arc<Shared>, rx: Receiver<Signal>, exits: Sender<
             }
             continue;
         }
+        let rules = effective_rules(&settings, &detected);
         let input = match &signal {
-            Some(Signal::Foreground { pid, exe }) => Input::Foreground { pid: *pid, exe },
+            Some(Signal::Foreground { pid, exe, .. }) => Input::Foreground { pid: *pid, exe },
             Some(Signal::Exited { pid }) => Input::Exited { pid: *pid },
             Some(Signal::Settings) | None => Input::Tick,
         };
-        match step(&mut phase, input, &settings.rules, now_ms()) {
+        match step(&mut phase, input, &rules, now_ms()) {
             Action::Enter { pid, rule } => {
                 watch_exit(pid, exits.clone());
-                let rule = settings.rules[rule].clone();
+                let rule = rules[rule].clone();
                 let carried = running.take().map(|game| game.before);
                 running = Some(enter(&app, &shared, rule, carried));
             }
@@ -326,7 +479,7 @@ fn watch_exit(pid: u32, exits: Sender<Signal>) {
     let _ = (pid, exits);
 }
 
-/// Every mouse in the last snapshot that can change its rate, once each.
+/// Every mouse in the last snapshot that can change its rate or DPI, once each.
 fn mice(shared: &Shared) -> Vec<MouseConfig> {
     let snapshot = shared.last_snapshot.locked().clone();
     let mut seen = std::collections::HashSet::new();
@@ -335,98 +488,165 @@ fn mice(shared: &Shared) -> Vec<MouseConfig> {
         .unwrap_or_default()
         .into_iter()
         .filter_map(|device| device.mouse_config)
-        .filter(|config| config.polling_hz.is_some() && !config.polling_choices.is_empty())
+        .filter(|config| {
+            (config.polling_hz.is_some() && !config.polling_choices.is_empty())
+                || (config.dpi.is_some() && !config.dpi_ranges.is_empty())
+        })
         .filter(|config| seen.insert(config.target.clone()))
         .collect()
 }
 
-fn set_rate(app: &AppHandle, shared: &Shared, target: &str, hz: u16) -> bool {
-    let change = MouseChange { polling_hz: Some(hz), ..Default::default() };
-    match devices::apply_mouse_change(target, &change) {
+fn apply(app: &AppHandle, shared: &Shared, target: &str, change: &MouseChange) -> bool {
+    match devices::apply_mouse_change(target, change) {
         Ok(config) => {
-            devices::diagnostics::emit_line(&format!("[game] {target} -> {hz} Hz (now {:?})", config.polling_hz));
+            devices::diagnostics::emit_line(&format!(
+                "[game] {target} -> {:?} Hz {:?} DPI (now {:?} Hz {:?} DPI)",
+                change.polling_hz, change.dpi, config.polling_hz, config.dpi
+            ));
             crate::commands::publish_mouse_config(app, shared, config);
             true
         }
         Err(err) => {
-            devices::diagnostics::emit_line(&format!("[game] {target} -> {hz} Hz refused: {err}"));
+            devices::diagnostics::emit_line(&format!("[game] {target} change {change:?} refused: {err}"));
             false
         }
     }
 }
 
-/// `carried`: the rates from before a game that restarted itself, which are
-/// still the ones to go back to.
-fn enter(app: &AppHandle, shared: &Shared, rule: GameRule, carried: Option<HashMap<String, u16>>) -> Running {
+/// The change that gives `mouse` this game's rate and DPI, as near as it
+/// allows; `None` when it already has them.
+pub(crate) fn game_change(mouse: &MouseConfig, rule: &GameRule) -> Option<MouseChange> {
+    let rate = mouse
+        .polling_hz
+        .and_then(|_| best_rate(&mouse.polling_choices, rule.rate_hz))
+        .filter(|hz| Some(*hz) != mouse.polling_hz);
+    let dpi = rule
+        .dpi
+        .and_then(|wanted| nearest_dpi(&mouse.dpi_ranges, wanted))
+        .filter(|dpi| mouse.dpi.is_some() && Some(*dpi) != mouse.dpi);
+    (rate.is_some() || dpi.is_some()).then(|| MouseChange { polling_hz: rate, dpi, ..Default::default() })
+}
+
+/// The change that puts a mouse back: the desktop settings when chosen,
+/// otherwise what it had before the game.
+pub(crate) fn desktop_change(before: &Before, settings: &GameProfileSettings, mouse: Option<&MouseConfig>) -> MouseChange {
+    let rate = settings.desktop_rate_hz.or(before.rate_hz);
+    let rate = match mouse {
+        Some(mouse) if !mouse.polling_choices.is_empty() => rate.and_then(|hz| best_rate(&mouse.polling_choices, hz)),
+        _ => rate,
+    };
+    let dpi = settings.desktop_dpi.or(before.dpi);
+    let dpi = match mouse {
+        Some(mouse) if !mouse.dpi_ranges.is_empty() => dpi.and_then(|value| nearest_dpi(&mouse.dpi_ranges, value)),
+        _ => dpi,
+    };
+    MouseChange {
+        polling_hz: rate,
+        dpi,
+        stage: before.stage.filter(|_| dpi.is_some()),
+        ..Default::default()
+    }
+}
+
+/// `carried`: what the mice had before a game that restarted itself, which
+/// is still what to go back to.
+fn enter(app: &AppHandle, shared: &Shared, rule: GameRule, carried: Option<HashMap<String, Before>>) -> Running {
     devices::diagnostics::emit_line(&format!("[game] {} started", rule.exe));
     let mut before = carried.unwrap_or_default();
     let mut plan = Vec::new();
     for mouse in mice(shared) {
-        let (Some(now), Some(hz)) = (mouse.polling_hz, best_rate(&mouse.polling_choices, rule.rate_hz)) else {
-            continue;
-        };
-        before.entry(mouse.target.clone()).or_insert(now);
-        if now != hz {
-            plan.push((mouse.target, hz));
+        before.entry(mouse.target.clone()).or_insert(Before {
+            rate_hz: mouse.polling_hz,
+            dpi: mouse.dpi,
+            stage: mouse.stage,
+        });
+        if let Some(change) = game_change(&mouse, &rule) {
+            plan.push((mouse.target.clone(), change));
         }
     }
     // Written down before the mouse is touched; see the module note.
     save_restore(app, &before);
     let mut raised = HashMap::new();
-    for (target, hz) in plan {
-        if set_rate(app, shared, &target, hz) {
-            raised.insert(target, hz);
+    for (target, change) in plan {
+        if apply(app, shared, &target, &change) {
+            if let Some(hz) = change.polling_hz {
+                raised.insert(target, hz);
+            }
         }
     }
     let game = Running { rule, before, raised };
     let active = active_game(shared, &game);
     warn_before_match(app, shared, &active);
-    publish(app, shared, Some(active));
+    shared.game_status.locked().active = Some(active);
+    publish_status(app, shared);
     game
 }
 
 fn leave(app: &AppHandle, shared: &Shared, game: Running, settings: &GameProfileSettings) {
     devices::diagnostics::emit_line(&format!("[game] {} ended", game.rule.exe));
+    let configs: HashMap<String, MouseConfig> = mice(shared).into_iter().map(|c| (c.target.clone(), c)).collect();
     let mut failed = HashMap::new();
     for (target, had) in &game.before {
-        let back = settings.desktop_rate_hz.unwrap_or(*had);
-        if !set_rate(app, shared, target, back) {
+        let change = desktop_change(had, settings, configs.get(target));
+        if change.is_empty() {
+            continue;
+        }
+        if !apply(app, shared, target, &change) {
             failed.insert(target.clone(), *had);
         }
     }
     // A mouse that was asleep or out of range keeps its entry for next launch.
     save_restore(app, &failed);
-    publish(app, shared, None);
+    shared.game_status.locked().active = None;
+    publish_status(app, shared);
 }
 
-/// Called on a clean quit mid-match, so the mouse is not left raised.
+/// Called on a clean quit mid-match, so the mouse is not left at the game's
+/// settings.
 pub(crate) fn restore_now(app: &AppHandle) {
     restore_saved(app);
 }
 
 fn restore_saved(app: &AppHandle) {
-    let saved: HashMap<String, u16> = crate::store::session_value(app, RESTORE_KEY)
-        .and_then(|value| serde_json::from_value(value).ok())
+    let Some(value) = crate::store::session_value(app, RESTORE_KEY) else { return };
+    // Before 0.3.46 only the rate was kept, as a bare number.
+    let saved: HashMap<String, Before> = serde_json::from_value(value.clone())
+        .or_else(|_| {
+            serde_json::from_value::<HashMap<String, u16>>(value).map(|rates| {
+                rates
+                    .into_iter()
+                    .map(|(target, hz)| (target, Before { rate_hz: Some(hz), dpi: None, stage: None }))
+                    .collect()
+            })
+        })
         .unwrap_or_default();
     if saved.is_empty() {
         return;
     }
     let mut left = HashMap::new();
-    for (target, hz) in saved {
-        let change = MouseChange { polling_hz: Some(hz), ..Default::default() };
+    for (target, had) in saved {
+        let change = MouseChange {
+            polling_hz: had.rate_hz,
+            dpi: had.dpi,
+            stage: had.stage.filter(|_| had.dpi.is_some()),
+            ..Default::default()
+        };
+        if change.is_empty() {
+            continue;
+        }
         match devices::apply_mouse_change(&target, &change) {
-            Ok(_) => devices::diagnostics::emit_line(&format!("[game] restored {target} to {hz} Hz")),
+            Ok(_) => devices::diagnostics::emit_line(&format!("[game] restored {target} to {change:?}")),
             Err(err) => {
-                devices::diagnostics::emit_line(&format!("[game] restore {target} to {hz} Hz failed: {err}"));
-                left.insert(target, hz);
+                devices::diagnostics::emit_line(&format!("[game] restore {target} failed: {err}"));
+                left.insert(target, had);
             }
         }
     }
     save_restore(app, &left);
 }
 
-fn save_restore(app: &AppHandle, rates: &HashMap<String, u16>) {
-    let value = serde_json::to_value(rates).unwrap_or_default();
+fn save_restore(app: &AppHandle, before: &HashMap<String, Before>) {
+    let value = serde_json::to_value(before).unwrap_or_default();
     crate::store::session_set(app, RESTORE_KEY, value);
 }
 
@@ -439,6 +659,7 @@ fn active_game(shared: &Shared, game: &Running) -> ActiveGame {
         label: game.rule.label.clone(),
         exe: game.rule.exe.clone(),
         rate_hz: game.raised.values().copied().max().unwrap_or(game.rule.rate_hz),
+        dpi: game.rule.dpi,
         match_minutes: game.rule.match_minutes,
         estimates: found,
     }
@@ -464,13 +685,19 @@ fn warn_before_match(app: &AppHandle, shared: &Shared, game: &ActiveGame) {
     }
 }
 
-fn publish(app: &AppHandle, shared: &Shared, active: Option<ActiveGame>) {
-    let status = {
-        let mut status = shared.game_status.locked();
-        status.active = active;
-        status.clone()
-    };
+fn publish_status(app: &AppHandle, shared: &Shared) {
+    let status = shared.game_status.locked().clone();
     let _ = app.emit(EVENT_GAME_PROFILE, &status);
+}
+
+/// Forget a detected game (the window's "remove" on it).
+pub(crate) fn forget_detected(app: &AppHandle, shared: &Shared, exe: &str) {
+    let mut status = shared.game_status.locked();
+    status.detected.retain(|d| !d.eq_ignore_ascii_case(exe));
+    let value = serde_json::to_value(&status.detected).unwrap_or_default();
+    drop(status);
+    crate::store::session_set(app, DETECTED_KEY, value);
+    publish_status(app, shared);
 }
 
 #[cfg(test)]
@@ -478,7 +705,7 @@ mod tests {
     use super::*;
 
     fn rules() -> Vec<GameRule> {
-        let rule = |exe: &str, label: &str| GameRule { exe: exe.into(), label: label.into(), rate_hz: 4000, match_minutes: 30 };
+        let rule = |exe: &str, label: &str| GameRule { exe: exe.into(), label: label.into(), rate_hz: 4000, dpi: None, match_minutes: 30 };
         vec![rule("TslGame.exe", "PUBG: BATTLEGROUNDS"), rule("cod.exe", "Call of Duty")]
     }
 
@@ -538,11 +765,15 @@ mod tests {
             enabled: true,
             desktop_rate_hz: Some(1),
             rules: vec![
-                GameRule { exe: "C:\\Games\\x.exe".into(), label: "x".into(), rate_hz: 4000, match_minutes: 30 },
-                GameRule { exe: "game.exe".into(), label: "  ".into(), rate_hz: 64_000, match_minutes: 0 },
+                GameRule { exe: "C:\\Games\\x.exe".into(), label: "x".into(), rate_hz: 4000, dpi: None, match_minutes: 30 },
+                GameRule { exe: "game.exe".into(), label: "  ".into(), rate_hz: 64_000, dpi: Some(60_000), match_minutes: 0 },
             ],
+            ignored: vec!["ok.exe".into(), "C:\\x.exe".into()],
+            ..Default::default()
         }
         .sanitized();
+        assert_eq!(sent.rules[0].dpi, Some(50_000));
+        assert_eq!(sent.ignored, vec!["ok.exe".to_string()]);
         assert_eq!(sent.desktop_rate_hz, Some(125));
         assert_eq!(sent.rules.len(), 1, "a path is not a file name");
         assert_eq!(sent.rules[0].label, "game");
@@ -579,5 +810,86 @@ mod tests {
         assert!(found[0].short);
         let desktop = estimates(std::slice::from_ref(&mouse), &HashMap::new(), 35, |_| false);
         assert_eq!(desktop[0].minutes, 300, "at its own 1000 Hz");
+    }
+
+    #[test]
+    fn a_game_is_told_by_its_library_folder_not_its_launcher() {
+        assert!(looks_like_game(r"C:\Program Files (x86)\Steam\steamapps\common\PUBG\TslGame\Binaries\Win64\TslGame.exe"));
+        assert!(looks_like_game(r"D:\SteamLibrary\steamapps\common\Counter-Strike Global Offensive\game\bin\win64\cs2.exe"));
+        assert!(looks_like_game(r"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe"));
+        assert!(!looks_like_game(r"C:\Riot Games\Riot Client\RiotClientServices.exe"), "the launcher");
+        assert!(!looks_like_game(r"C:\Program Files (x86)\Steam\steamapps\common\X\EasyAntiCheat_EOS_Setup.exe"));
+        assert!(!looks_like_game(r"C:\Program Files (x86)\Steam\steam.exe"), "not in a library");
+        assert!(!looks_like_game(r"C:\Program Files\Mozilla Firefox\firefox.exe"));
+    }
+
+    #[test]
+    fn nearest_dpi_snaps_to_what_the_mouse_accepts() {
+        let ranges = [[50, 10_000, 50], [10_100, 42_000, 100]];
+        assert_eq!(nearest_dpi(&ranges, 1600), Some(1600));
+        assert_eq!(nearest_dpi(&ranges, 1625), Some(1650), "half way rounds up");
+        assert_eq!(nearest_dpi(&ranges, 10_040), Some(10_000));
+        assert_eq!(nearest_dpi(&ranges, 60_000), Some(42_000));
+        assert_eq!(nearest_dpi(&[], 800), None);
+    }
+
+    fn mouse() -> MouseConfig {
+        MouseConfig {
+            target: "ajazz:5007".into(),
+            dpi: Some(1600),
+            stage: Some(2),
+            stages: vec![800, 1200, 1600, 3200],
+            dpi_ranges: vec![[50, 26_000, 50]],
+            polling_hz: Some(1000),
+            polling_choices: vec![125, 500, 1000, 2000, 4000],
+            volatile: false,
+            verified: true,
+            buttons: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_game_gets_its_rate_and_dpi_and_the_desktop_gets_them_back() {
+        let mut rule = rules().remove(0);
+        rule.dpi = Some(800);
+        let change = game_change(&mouse(), &rule).unwrap();
+        assert_eq!((change.polling_hz, change.dpi, change.stage), (Some(4000), Some(800), None));
+        rule.rate_hz = 1000;
+        rule.dpi = None;
+        assert_eq!(game_change(&mouse(), &rule), None, "already right");
+
+        let before = Before { rate_hz: Some(1000), dpi: Some(1600), stage: Some(2) };
+        let settings = GameProfileSettings::default();
+        let back = desktop_change(&before, &settings, Some(&mouse()));
+        assert_eq!((back.polling_hz, back.dpi, back.stage), (Some(1000), Some(1600), Some(2)));
+        let settings = GameProfileSettings { desktop_rate_hz: Some(500), desktop_dpi: Some(1210), ..Default::default() };
+        let back = desktop_change(&before, &settings, Some(&mouse()));
+        assert_eq!((back.polling_hz, back.dpi), (Some(500), Some(1200)), "desktop settings, snapped");
+    }
+
+    #[test]
+    fn detected_games_join_the_listed_ones_unless_ignored() {
+        let settings = GameProfileSettings {
+            rules: rules(),
+            auto_dpi: Some(800),
+            ignored: vec!["Notes.exe".into()],
+            ..Default::default()
+        };
+        let detected = vec!["eldenring.exe".to_string(), "notes.exe".to_string(), "TSLGAME.EXE".to_string()];
+        let all = effective_rules(&settings, &detected);
+        assert_eq!(all.len(), 3, "two listed, one detected");
+        assert_eq!(all[2].exe, "eldenring.exe");
+        assert_eq!((all[2].rate_hz, all[2].dpi, all[2].label.as_str()), (4000, Some(800), "eldenring"));
+        let off = GameProfileSettings { auto_detect: false, ..settings };
+        assert_eq!(effective_rules(&off, &detected).len(), 2);
+    }
+
+    #[test]
+    fn a_rate_only_restore_from_an_older_version_is_still_read() {
+        let old = serde_json::json!({ "logitech:c547:1": 1000 });
+        let parsed: Result<HashMap<String, Before>, _> = serde_json::from_value(old.clone());
+        assert!(parsed.is_err(), "the old shape needs the fallback");
+        let rates: HashMap<String, u16> = serde_json::from_value(old).unwrap();
+        assert_eq!(rates["logitech:c547:1"], 1000);
     }
 }

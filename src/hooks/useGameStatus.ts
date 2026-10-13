@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { EVENT_GAME_PROFILE, gameProfileStatus, onEvent } from "../lib/bridge";
 import type { GameStatus } from "../lib/gameProfile";
 
-const IDLE: GameStatus = { active: null, lastForeground: null };
+const IDLE: GameStatus = { active: null, lastForeground: null, detected: [] };
 
 /** The game the tray is running a profile for, kept live. */
 export function useGameStatus(): GameStatus {

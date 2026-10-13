@@ -8,19 +8,16 @@ import { ACCENTS, BACKGROUNDS, POLL_OPTIONS } from "../i18n/resources";
 import type { Background } from "../i18n/resources";
 import { useSettings } from "../context/SettingsContext";
 import {
-  checkForUpdate,
   createDeviceReport,
   deviceReportCanSend,
   exportCsv,
+  forgetDetectedGame,
   pushSecretStatus,
   setApiConfig,
   setGlobalShortcut,
   setPushSecret,
   testPush,
   systemSounds,
-  getUpdateStatus,
-  installUpdate,
-  openReleasesPage,
   sendDeviceReport,
   getNotificationStatus,
   setNotificationSoundFile,
@@ -32,13 +29,13 @@ import type {
   PushSecretName,
   PushSecretStatus,
   SoundKind,
-  UpdateStatus,
 } from "../lib/bridge";
 import { DEFAULT_SHORTCUT, acceleratorFrom } from "../lib/shortcut";
-import { RATE_CHOICES, validExe, withRule } from "../lib/gameProfile";
+import { DPI_MAX, DPI_MIN, RATE_CHOICES, dpiOrNull, validExe, withIgnored, withRule } from "../lib/gameProfile";
 import { STANDARD_RATES } from "../lib/pollingRate";
 import type { GameProfiles, GameRule } from "../lib/gameProfile";
 import { useGameStatus } from "../hooks/useGameStatus";
+import { useUpdates } from "../hooks/useUpdates";
 
 import type { InterfaceTheme, Theme } from "../context/SettingsContext";
 
@@ -377,7 +374,72 @@ function ApiSection() {
 const FIELD =
   "rounded-lg border border-white/10 bg-ink-900 px-2 py-1 text-neutral-100 outline-none focus:border-accent/60";
 
-/** Settings → Games: report rate per game and the match length it warns for. */
+/** A DPI box: empty means "leave the mouse's own". Saved on blur or Enter. */
+function DpiField({ value, onChange, label }: { value: number | null; onChange: (dpi: number | null) => void; label: string }) {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState(value == null ? "" : String(value));
+  useEffect(() => setDraft(value == null ? "" : String(value)), [value]);
+  const commit = () => {
+    const next = draft.trim() === "" ? null : dpiOrNull(Number(draft));
+    setDraft(next == null ? "" : String(next));
+    if (next !== value) onChange(next);
+  };
+  return (
+    <input
+      type="number"
+      min={DPI_MIN}
+      max={DPI_MAX}
+      step={50}
+      inputMode="numeric"
+      aria-label={label}
+      title={label}
+      placeholder={t("gameDpiKeep")}
+      className={`${FIELD} w-20 text-right tabular-nums`}
+      value={draft}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") commit();
+      }}
+    />
+  );
+}
+
+function RateSelect({
+  value,
+  onChange,
+  label,
+  choices,
+  keepLabel,
+}: {
+  value: number | null;
+  onChange: (hz: number | null) => void;
+  label: string;
+  choices: readonly number[];
+  keepLabel?: string;
+}) {
+  return (
+    <select
+      aria-label={label}
+      title={label}
+      className={FIELD}
+      value={value ?? ""}
+      onChange={(event) => onChange(event.target.value ? Number(event.target.value) : null)}
+    >
+      {keepLabel ? <option value="">{keepLabel}</option> : null}
+      {choices.map((hz) => (
+        <option key={hz} value={hz}>
+          {hz} Hz
+        </option>
+      ))}
+    </select>
+  );
+}
+
+const ROW = "flex flex-wrap items-center gap-2 rounded-xl border border-white/5 bg-ink-800/60 px-3 py-2 text-xs text-neutral-300";
+
+/** Settings → Games: rate and DPI per game, the desktop settings to go back
+ *  to, and the games found on their own. */
 function GameProfilesSection() {
   const { t } = useTranslation();
   const { settings, update } = useSettings();
@@ -400,9 +462,11 @@ function GameProfilesSection() {
     setDraft("");
     save(withRule(profiles, name));
   };
+  const listed = (exe: string) => profiles.rules.some((rule) => rule.exe.toLowerCase() === exe.toLowerCase());
+  const ignored = (exe: string) => profiles.ignored.some((e) => e.toLowerCase() === exe.toLowerCase());
+  const detected = status.detected.filter((exe) => !listed(exe) && !ignored(exe));
   const front = status.lastForeground;
-  const offerFront =
-    front && validExe(front) && !profiles.rules.some((rule) => rule.exe.toLowerCase() === front.toLowerCase());
+  const offerFront = front && validExe(front) && !listed(front);
 
   return (
     <Section title={t("gameProfiles")} hint={t("gameProfilesHint")}>
@@ -412,47 +476,96 @@ function GameProfilesSection() {
         checked={profiles.enabled}
         onChange={(value) => save({ ...profiles, enabled: value })}
       />
-      <label className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-white/5 bg-ink-800/60 px-3 py-2 text-xs text-neutral-300">
-        <span>{t("gameDesktopRate")}</span>
-        <select
-          className={FIELD}
-          value={profiles.desktopRateHz ?? ""}
-          onChange={(event) =>
-            save({ ...profiles, desktopRateHz: event.target.value ? Number(event.target.value) : null })
-          }
-        >
-          <option value="">{t("gameDesktopRestore")}</option>
-          {STANDARD_RATES.map((hz) => (
-            <option key={hz} value={hz}>
-              {hz} Hz
-            </option>
-          ))}
-        </select>
-      </label>
+
+      <p className="mt-4 mb-1 text-xs text-neutral-400">{t("gameDesktopSettings")}</p>
+      <div className={ROW}>
+        <span className="min-w-0 flex-1">
+          <span className="block text-neutral-200">{t("gameDesktopRate")}</span>
+          <span className="block text-[11px] text-neutral-500">{t("gameDesktopHint")}</span>
+        </span>
+        <RateSelect
+          label={t("gameRate")}
+          value={profiles.desktopRateHz}
+          choices={STANDARD_RATES}
+          keepLabel={t("gameDesktopRestore")}
+          onChange={(hz) => save({ ...profiles, desktopRateHz: hz })}
+        />
+        <DpiField label={t("gameDpi")} value={profiles.desktopDpi} onChange={(dpi) => save({ ...profiles, desktopDpi: dpi })} />
+      </div>
+
+      <div className="mt-4">
+        <Toggle
+          label={t("gameAutoDetect")}
+          hint={t("gameAutoDetectHint")}
+          checked={profiles.autoDetect}
+          onChange={(value) => save({ ...profiles, autoDetect: value })}
+        />
+      </div>
+      {profiles.autoDetect ? (
+        <>
+          <div className={`${ROW} mt-2`}>
+            <span className="min-w-0 flex-1 text-neutral-200">{t("gameAutoProfile")}</span>
+            <RateSelect
+              label={t("gameRate")}
+              value={profiles.autoRateHz}
+              choices={RATE_CHOICES}
+              onChange={(hz) => save({ ...profiles, autoRateHz: hz ?? 4000 })}
+            />
+            <DpiField label={t("gameDpi")} value={profiles.autoDpi} onChange={(dpi) => save({ ...profiles, autoDpi: dpi })} />
+          </div>
+          {detected.length ? (
+            <>
+              <p className="mt-3 mb-1 text-xs text-neutral-400">{t("gameDetected")}</p>
+              <ul className="flex flex-col gap-1.5">
+                {detected.map((exe) => (
+                  <li key={exe} className={ROW}>
+                    <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-neutral-200">{exe}</span>
+                    <button
+                      type="button"
+                      onClick={() => save(withRule(profiles, exe, true))}
+                      className="rounded-lg border border-accent/40 px-2 py-0.5 text-xs text-accent transition hover:border-accent"
+                    >
+                      {t("gameCustomize")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        save(withIgnored(profiles, exe));
+                        void forgetDetectedGame(exe);
+                      }}
+                      className="rounded-lg border border-white/10 px-2 py-0.5 text-xs transition hover:border-white/25"
+                    >
+                      {t("gameNotAGame")}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+        </>
+      ) : null}
 
       <p className="mt-4 mb-1 text-xs text-neutral-400">{t("gameRules")}</p>
+      <div className="game-rule-head" aria-hidden>
+        <span>{t("gameRate")}</span>
+        <span>{t("gameDpi")}</span>
+        <span>{t("gameMatchMinutes")}</span>
+        <span />
+      </div>
       <ul className="game-rules flex flex-col gap-1.5">
         {profiles.rules.map((rule, index) => (
-          <li
-            key={rule.exe}
-            className="flex flex-wrap items-center gap-2 rounded-xl border border-white/5 bg-ink-800/60 px-3 py-2 text-xs text-neutral-300"
-          >
-            <span className="min-w-0 flex-1">
+          <li key={rule.exe} className={`${ROW} game-rule`}>
+            <span className="min-w-0">
               <span className="block truncate text-neutral-200">{rule.label}</span>
               <span className="block truncate font-mono text-[11px] text-neutral-500">{rule.exe}</span>
             </span>
-            <select
-              aria-label={`${rule.label} — ${t("gameRate")}`}
-              className={FIELD}
+            <RateSelect
+              label={`${rule.label} — ${t("gameRate")}`}
               value={rule.rateHz}
-              onChange={(event) => patch(index, { rateHz: Number(event.target.value) })}
-            >
-              {RATE_CHOICES.map((hz) => (
-                <option key={hz} value={hz}>
-                  {hz} Hz
-                </option>
-              ))}
-            </select>
+              choices={RATE_CHOICES}
+              onChange={(hz) => patch(index, { rateHz: hz ?? 4000 })}
+            />
+            <DpiField label={`${rule.label} — ${t("gameDpi")}`} value={rule.dpi} onChange={(dpi) => patch(index, { dpi })} />
             <input
               type="number"
               min={1}
@@ -460,7 +573,7 @@ function GameProfilesSection() {
               inputMode="numeric"
               aria-label={`${rule.label} — ${t("gameMatchMinutes")}`}
               title={t("gameMatchMinutes")}
-              className={`${FIELD} w-16 text-right tabular-nums`}
+              className={`${FIELD} w-14 text-right tabular-nums`}
               value={rule.matchMinutes}
               onChange={(event) => {
                 const minutes = Math.round(Number(event.target.value));
@@ -470,9 +583,10 @@ function GameProfilesSection() {
             <button
               type="button"
               onClick={() => remove(index)}
+              aria-label={`${rule.label} — ${t("remove")}`}
               className="rounded-lg border border-white/10 px-2 py-0.5 text-xs transition hover:border-white/25"
             >
-              {t("remove")}
+              ✕
             </button>
           </li>
         ))}
@@ -509,6 +623,22 @@ function GameProfilesSection() {
         <p className="mt-1 text-xs text-red-400" role="status">
           {t("gameExeInvalid")}
         </p>
+      ) : null}
+      {profiles.ignored.length ? (
+        <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-neutral-400">
+          <span>{t("gameIgnored")}</span>
+          {profiles.ignored.map((exe) => (
+            <button
+              key={exe}
+              type="button"
+              title={t("gameUnignore")}
+              onClick={() => save({ ...profiles, ignored: profiles.ignored.filter((e) => e !== exe) })}
+              className="rounded-full border border-white/10 px-2 py-0.5 font-mono text-[11px] transition hover:border-white/25"
+            >
+              {exe} ✕
+            </button>
+          ))}
+        </div>
       ) : null}
       <p className="mt-2 text-xs text-neutral-500">{t("gameRateNote")}</p>
     </Section>
@@ -787,46 +917,10 @@ function ExportSection() {
 }
 
 /** Settings → General: the daily check switch, and checking or installing by hand. */
-function UpdateSection({ visible }: { visible: boolean }) {
+function UpdateSection() {
   const { t } = useTranslation();
   const { settings, update } = useSettings();
-  const [status, setStatus] = useState<UpdateStatus | null>(null);
-  const [busy, setBusy] = useState<"checking" | "installing" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!visible) return;
-    let cancelled = false;
-    void getUpdateStatus().then((value) => {
-      if (!cancelled && value) setStatus(value);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [visible]);
-
-  const check = async () => {
-    setBusy("checking");
-    setError(null);
-    try {
-      setStatus(await checkForUpdate());
-    } catch (err) {
-      setError(t("updateFailed", { error: String(err) }));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const install = async () => {
-    setBusy("installing");
-    setError(null);
-    try {
-      await installUpdate();
-    } catch (err) {
-      setError(String(err));
-      setBusy(null);
-    }
-  };
+  const { status, phase, percent, error, busy, check, install } = useUpdates();
 
   const available = status?.available ?? null;
   const lastChecked = status?.lastCheckMs
@@ -850,38 +944,39 @@ function UpdateSection({ visible }: { visible: boolean }) {
             : t("updateUpToDate", { version: status?.currentVersion ?? "" })}
         </p>
         <p className="mt-0.5 text-xs text-neutral-500">{lastChecked}</p>
+        {phase === "downloading" ? (
+          <div className="update-progress mt-2" aria-label={t("updateDownloading", { percent: percent ?? 0 })}>
+            <span style={{ width: `${percent ?? 4}%` }} />
+          </div>
+        ) : null}
         {available && status && !status.installable ? (
           <p className="mt-1 text-xs text-neutral-400">{t("updatePortableHint")}</p>
         ) : null}
-        {error ? <p className="mt-1 text-xs text-red-300">{error}</p> : null}
+        {error ? <p className="mt-1 text-xs text-red-300">{t("updateFailed", { error })}</p> : null}
         <div className="mt-2.5 flex gap-2">
           <button
             type="button"
-            disabled={busy !== null}
+            disabled={busy}
             onClick={() => void check()}
             className="flex-1 rounded-lg border border-white/10 py-1.5 text-xs text-neutral-300 transition hover:border-white/25 disabled:opacity-50"
           >
-            {busy === "checking" ? t("updateChecking") : t("updateCheckNow")}
+            {phase === "checking" ? t("updateChecking") : t("updateCheckNow")}
           </button>
           {available ? (
-            status?.installable ? (
-              <button
-                type="button"
-                disabled={busy !== null}
-                onClick={() => void install()}
-                className="flex-1 rounded-lg border border-accent/40 py-1.5 text-xs text-accent transition hover:border-accent/70 disabled:opacity-50"
-              >
-                {busy === "installing" ? t("updateInstalling") : t("updateInstall")}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void openReleasesPage()}
-                className="flex-1 rounded-lg border border-accent/40 py-1.5 text-xs text-accent transition hover:border-accent/70"
-              >
-                {t("updateDownloadPage")}
-              </button>
-            )
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void install()}
+              className="flex-1 rounded-lg border border-accent/40 py-1.5 text-xs text-accent transition hover:border-accent/70 disabled:opacity-50"
+            >
+              {phase === "downloading"
+                ? t("updateDownloading", { percent: percent ?? 0 })
+                : phase === "installing"
+                  ? t("updateInstalling")
+                  : status?.installable
+                    ? t("updateInstall")
+                    : t("updateDownloadPage")}
+            </button>
           ) : null}
         </div>
       </div>
@@ -1425,7 +1520,7 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
           />
 
           <div className="mt-5">
-            <UpdateSection visible={open && activeTab === "general"} />
+            <UpdateSection />
           </div>
 
           <div className="mt-5">

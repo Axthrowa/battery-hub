@@ -248,7 +248,15 @@ export interface UpdateInfo {
   dateMs: number | null;
 }
 
+export type UpdatePhase = "idle" | "checking" | "downloading" | "installing";
+
 export interface UpdateStatus {
+  phase: UpdatePhase;
+  /** Bytes downloaded and the size, while downloading. */
+  downloaded: number;
+  total: number | null;
+  /** The last check or install that failed. */
+  error: string | null;
   autoCheck: boolean;
   currentVersion: string;
   available: UpdateInfo | null;
@@ -266,6 +274,8 @@ export const checkForUpdate = () => invoke<UpdateStatus>("check_for_update");
 /** Ends this process on success: the setup program takes over and restarts it. */
 export const installUpdate = () => invoke<void>("install_update");
 export const openReleasesPage = () => safeInvoke<void>("open_releases_page");
+/** The tray's updater state, pushed to every window as it changes. */
+export const EVENT_UPDATE = "update://status";
 
 /** What Settings → Alerts holds that the tray needs with the window closed. */
 export interface AlertSettings {
@@ -321,6 +331,8 @@ export const audioOutputs = (name: string, brand: string) =>
 export const setGameProfiles = (settings: GameProfiles) => safeInvoke<void>("set_game_profiles", { settings });
 export const gameProfileStatus = () => safeInvoke<GameStatus>("game_profile_status");
 export const EVENT_GAME_PROFILE = "game://profile";
+/** Drop a game found on its own from the detected list. */
+export const forgetDetectedGame = (exe: string) => safeInvoke<void>("forget_detected_game", { exe });
 
 export const setAudioSettings = (settings: { enabled: boolean; overrides: Record<string, string> }) =>
   safeInvoke<void>("set_audio_settings", { settings });

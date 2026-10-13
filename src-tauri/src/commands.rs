@@ -122,6 +122,12 @@ pub(crate) fn set_game_profiles(state: State<'_, Arc<Shared>>, settings: crate::
     state.game_signal(crate::game_profile::Signal::Settings);
 }
 
+/// Settings → Games: drop a game found on its own from the list.
+#[tauri::command]
+pub(crate) fn forget_detected_game(app: AppHandle, state: State<'_, Arc<Shared>>, exe: String) {
+    crate::game_profile::forget_detected(&app, &state, &exe);
+}
+
 #[tauri::command]
 pub(crate) fn game_profile_status(state: State<'_, Arc<Shared>>) -> crate::game_profile::GameStatus {
     state.game_status.locked().clone()

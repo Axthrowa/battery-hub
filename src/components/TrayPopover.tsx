@@ -20,6 +20,7 @@ import { deviceIdentity } from "../lib/identity";
 import { useCardImages } from "../lib/images";
 import { arrangeCards } from "../lib/deviceOrder";
 import { useSettings } from "../context/SettingsContext";
+import { useUpdates } from "../hooks/useUpdates";
 
 function visible(snapshot: DeviceSnapshot | null): DeviceReading[] {
   return snapshot?.devices.filter((device) => device.ok || device.present) ?? [];
@@ -44,6 +45,15 @@ function SettingsIcon() {
   );
 }
 
+function UpdateIcon({ spinning }: { spinning: boolean }) {
+  return (
+    <svg className={spinning ? "is-spinning" : undefined} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M20 11a8 8 0 1 0-2.2 6.8" />
+      <path d="M20 4v7h-7" />
+    </svg>
+  );
+}
+
 function QuitIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" aria-hidden>
@@ -58,6 +68,8 @@ export function TrayPopover() {
   const [devices, setDevices] = useState<DeviceReading[]>([]);
   const { cardImageFor } = useCardImages();
   const { settings } = useSettings();
+  const updates = useUpdates();
+  const [asked, setAsked] = useState(false);
   const shown = arrangeCards(devices, deviceIdentity, settings.pinnedDevices, settings.hiddenDevices).shown;
 
   // `npm run dev` with ?preview=1#tray: the sample devices, to lay the card out.
@@ -156,20 +168,66 @@ export function TrayPopover() {
           })}
         </ul>
       )}
+      <TrayUpdateLine updates={updates} asked={asked} />
       <div className="tray-card-actions">
         <button type="button" onClick={() => void showDashboard()}>
           <ShowIcon />
-          {t("trayShow")}
+          <span>{t("trayShow")}</span>
         </button>
         <button type="button" onClick={() => void openDashboardSettings()}>
           <SettingsIcon />
-          {t("traySettings")}
+          <span>{t("traySettings")}</span>
+        </button>
+        <button
+          type="button"
+          disabled={updates.busy}
+          onClick={() => {
+            setAsked(true);
+            void updates.check();
+          }}
+        >
+          <UpdateIcon spinning={updates.phase === "checking"} />
+          <span>{t("trayCheckUpdates")}</span>
         </button>
         <button type="button" className="is-quit" onClick={() => void quitApp()}>
           <QuitIcon />
-          {t("trayQuit")}
+          <span>{t("trayQuit")}</span>
         </button>
       </div>
+    </div>
+  );
+}
+
+/** What the last update check found, or the download under way; quiet when
+ *  there is nothing to say. */
+function TrayUpdateLine({ updates, asked }: { updates: ReturnType<typeof useUpdates>; asked: boolean }) {
+  const { t } = useTranslation();
+  const { status, phase, percent, error, busy, install } = updates;
+  const available = status?.available ?? null;
+  if (phase === "downloading" || phase === "installing") {
+    return (
+      <div className="tray-update" role="status">
+        <span>{phase === "installing" ? t("updateInstalling") : t("updateDownloading", { percent: percent ?? 0 })}</span>
+        <span className="tray-update-bar" aria-hidden>
+          <span style={{ width: `${percent ?? 4}%` }} />
+        </span>
+      </div>
+    );
+  }
+  if (available) {
+    return (
+      <div className="tray-update is-available" role="status">
+        <span>{t("updateAvailableShort", { version: available.version })}</span>
+        <button type="button" disabled={busy} onClick={() => void install()}>
+          {status?.installable ? t("updateNow") : t("updateDownloadPage")}
+        </button>
+      </div>
+    );
+  }
+  if (!asked) return null;
+  return (
+    <div className={`tray-update${error ? " is-error" : ""}`} role="status" title={error ?? undefined}>
+      <span>{phase === "checking" ? t("updateChecking") : error ? t("updateCheckFailedShort") : t("updateUpToDateShort")}</span>
     </div>
   );
 }

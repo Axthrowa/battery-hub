@@ -57,8 +57,27 @@ fn tray_fingerprint(snapshot: &DeviceSnapshot) -> String {
 
 pub(crate) const TRAY_CARD_LABEL: &str = "tray-card";
 /// Logical pixels; the click that opens the card arrives in physical ones.
-const TRAY_CARD_WIDTH: f64 = 330.0;
-const TRAY_CARD_HEIGHT: f64 = 380.0;
+const TRAY_CARD_WIDTH: f64 = 360.0;
+/// Header, the update line, the two rows of buttons and the padding.
+const TRAY_CARD_CHROME: f64 = 196.0;
+/// One device row and the gap after it.
+const TRAY_CARD_ROW: f64 = 68.0;
+const TRAY_CARD_MAX_HEIGHT: f64 = 600.0;
+
+/// Tall enough for every device the card lists, up to a screen-friendly
+/// limit past which the list scrolls. A fixed size cut a long list short.
+pub(crate) fn tray_card_height(devices: usize) -> f64 {
+    (TRAY_CARD_CHROME + TRAY_CARD_ROW * devices.max(1) as f64).min(TRAY_CARD_MAX_HEIGHT)
+}
+
+fn listed_devices(app: &AppHandle) -> usize {
+    let Some(shared) = app.try_state::<std::sync::Arc<Shared>>() else { return 0 };
+    let snapshot = shared.last_snapshot.locked().clone();
+    snapshot
+        .map(|snapshot| crate::notify::shown(&shared, &snapshot))
+        .map(|shown| shown.devices.iter().filter(|device| device.ok || device.present).count())
+        .unwrap_or(0)
+}
 pub(crate) static TRAY_CARD_ARMED: AtomicBool = AtomicBool::new(false);
 /// How long a hidden card is kept so a second right-click opens instantly.
 const TRAY_CARD_LINGER: Duration = Duration::from_secs(15);
@@ -170,8 +189,9 @@ pub(crate) fn show_tray_card(app: &AppHandle, position: PhysicalPosition<f64>) {
         })
         .unwrap_or((f64::MIN, f64::MIN, f64::MAX, f64::MAX));
     let margin = 8.0 * scale;
+    let card_height = tray_card_height(listed_devices(app));
     let width = (TRAY_CARD_WIDTH + 16.0) * scale;
-    let height = (TRAY_CARD_HEIGHT + 16.0) * scale;
+    let height = (card_height + 16.0) * scale;
     let x = (position.x - width / 2.0)
         .min(right - width - margin)
         .max(left + margin) as i32;
@@ -180,6 +200,12 @@ pub(crate) fn show_tray_card(app: &AppHandle, position: PhysicalPosition<f64>) {
         .max(top + margin) as i32;
     let place = PhysicalPosition::new(x, y);
     if let Some(window) = app.get_webview_window(TRAY_CARD_LABEL) {
+        // Set in physical pixels for this screen: a card first opened on a
+        // screen at another scale kept that screen's size and clipped.
+        let _ = window.set_size(tauri::PhysicalSize::new(
+            (TRAY_CARD_WIDTH * scale).round() as u32,
+            (card_height * scale).round() as u32,
+        ));
         let _ = window.set_position(place);
         let _ = window.show();
         let _ = window.set_focus();
@@ -192,7 +218,7 @@ pub(crate) fn show_tray_card(app: &AppHandle, position: PhysicalPosition<f64>) {
         WebviewUrl::App("index.html#tray".into()),
     )
     .title("Battery Hub")
-    .inner_size(TRAY_CARD_WIDTH, TRAY_CARD_HEIGHT)
+    .inner_size(TRAY_CARD_WIDTH, card_height)
     .position(x as f64 / scale, y as f64 / scale)
     .decorations(false)
     .always_on_top(true)
@@ -277,4 +303,16 @@ pub(crate) fn show_main_window(app: &AppHandle) {
 pub(crate) fn close_window_to_tray(window: &Window) {
     WINDOW_READY.store(false, Ordering::Release);
     let _ = window.close();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tray_card_grows_with_its_list_up_to_a_limit() {
+        assert_eq!(tray_card_height(0), tray_card_height(1), "room for the empty message");
+        assert!(tray_card_height(5) > tray_card_height(4));
+        assert_eq!(tray_card_height(50), TRAY_CARD_MAX_HEIGHT, "a long list scrolls");
+    }
 }
