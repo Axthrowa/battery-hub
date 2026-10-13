@@ -7,6 +7,7 @@ import { levelColor } from "./BatteryRing";
 import { DeviceArtwork } from "./DeviceArtwork";
 import {
   EVENT_DEVICES,
+  isTauri,
   lastDevices,
   onEvent,
   openDashboardSettings,
@@ -58,6 +59,13 @@ export function TrayPopover() {
   const { cardImageFor } = useCardImages();
   const { settings } = useSettings();
   const shown = arrangeCards(devices, deviceIdentity, settings.pinnedDevices, settings.hiddenDevices).shown;
+
+  // `npm run dev` with ?preview=1#tray: the sample devices, to lay the card out.
+  useEffect(() => {
+    if (!import.meta.env.DEV || isTauri) return;
+    if (!new URLSearchParams(window.location.search).has("preview")) return;
+    void import("../lib/previewDevices").then((mod) => setDevices(visible(mod.previewDevices())));
+  }, []);
 
   useEffect(() => {
     // The card window is hidden, not closed, between uses: read the latest
