@@ -2,7 +2,7 @@
 //! Full-charge times, runtimes and the learned drain rate, kept per device
 //! model in `charge-history.json` by the tray process.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use tauri::AppHandle;
 use tauri_plugin_store::StoreExt;
@@ -37,6 +37,10 @@ pub(crate) struct ChargeHistoryEntry {
     /// once the time passes `DRAIN_WINDOW_MS`, so newer use counts more.
     drain_points: Option<u32>,
     drain_ms: Option<u64>,
+    /// The same drain split by the report rate the mouse ran at (Hz to
+    /// points and time), so a game at 4 kHz is not judged by desktop use.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    drain_by_rate: BTreeMap<u16, (u32, u64)>,
     /// When the device was last read, to tell use from a gap.
     last_read_ms: Option<u64>,
     /// Completed full-to-recharge cycles long enough to measure, oldest
@@ -317,6 +321,7 @@ fn recorded_full_percent(percent: Option<u8>) -> u8 {
     }
 }
 
+#[cfg(test)]
 fn update_charge_history_entry(
     entry: &mut ChargeHistoryEntry,
     charging: bool,
@@ -324,6 +329,21 @@ fn update_charge_history_entry(
     percent: Option<u8>,
     finished: bool,
     unplugged: bool,
+    now: u64,
+) -> bool {
+    update_charge_history_entry_at(entry, charging, full, percent, finished, unplugged, None, now)
+}
+
+/// `rate_hz` is the mouse's report rate at this reading, when it tells it.
+#[allow(clippy::too_many_arguments)]
+fn update_charge_history_entry_at(
+    entry: &mut ChargeHistoryEntry,
+    charging: bool,
+    full: bool,
+    percent: Option<u8>,
+    finished: bool,
+    unplugged: bool,
+    rate_hz: Option<u16>,
     now: u64,
 ) -> bool {
     let prior = entry.last_percent;
@@ -346,6 +366,15 @@ fn update_charge_history_entry(
                 }
                 entry.drain_points = Some(points);
                 entry.drain_ms = Some(time);
+                if let Some(hz) = rate_hz {
+                    let slot = entry.drain_by_rate.entry(hz).or_insert((0, 0));
+                    slot.0 += u32::from(used);
+                    slot.1 += gap;
+                    if slot.1 > DRAIN_WINDOW_MS {
+                        slot.0 /= 2;
+                        slot.1 /= 2;
+                    }
+                }
             }
         }
         entry.last_read_ms = Some(now);
@@ -440,13 +469,14 @@ pub(crate) fn apply_charge_history(
         let eligible = can_alert_for(device);
         if eligible {
             let entry = history.entry(key.clone()).or_default();
-            changed |= update_charge_history_entry(
+            changed |= update_charge_history_entry_at(
                 entry,
                 device.charging,
                 device.full,
                 device.percent,
                 finished.contains(&key) || unplugged.contains(&key),
                 unplugged.contains(&key),
+                device.mouse_config.as_ref().and_then(|config| config.polling_hz),
                 now,
             );
         }
@@ -463,6 +493,7 @@ pub(crate) fn apply_charge_history(
             device.previous_battery_active_ms = entry.previous_active_ms;
             device.drain_points = entry.drain_points;
             device.drain_ms = entry.drain_ms;
+            device.drain_by_rate = entry.drain_by_rate.clone();
             device.battery_runtime_complete = entry.cycle_complete;
             if let Some(found) = health(&entry.cycles) {
                 device.hours_per_full = Some(found.hours_per_full);

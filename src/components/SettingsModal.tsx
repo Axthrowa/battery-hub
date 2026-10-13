@@ -35,6 +35,9 @@ import type {
   UpdateStatus,
 } from "../lib/bridge";
 import { DEFAULT_SHORTCUT, acceleratorFrom } from "../lib/shortcut";
+import { RATE_CHOICES, validExe, withRule } from "../lib/gameProfile";
+import type { GameProfiles, GameRule } from "../lib/gameProfile";
+import { useGameStatus } from "../hooks/useGameStatus";
 
 import type { InterfaceTheme, Theme } from "../context/SettingsContext";
 
@@ -82,15 +85,16 @@ const INTERFACE_THEMES = [
     | "uiFolioHint";
 }>;
 
-type SettingsTab = "appearance" | "general" | "notifications" | "images";
+type SettingsTab = "appearance" | "general" | "notifications" | "games" | "images";
 const SETTINGS_TABS = [
   { id: "appearance", labelKey: "tabAppearance" },
   { id: "general", labelKey: "tabGeneral" },
   { id: "notifications", labelKey: "tabAlerts" },
+  { id: "games", labelKey: "tabGames" },
   { id: "images", labelKey: "tabImages" },
 ] as const satisfies ReadonlyArray<{
   id: SettingsTab;
-  labelKey: "tabAppearance" | "tabGeneral" | "tabAlerts" | "tabImages";
+  labelKey: "tabAppearance" | "tabGeneral" | "tabAlerts" | "tabGames" | "tabImages";
 }>;
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
@@ -365,6 +369,147 @@ function ApiSection() {
           {error}
         </p>
       ) : null}
+    </Section>
+  );
+}
+
+const FIELD =
+  "rounded-lg border border-white/10 bg-ink-900 px-2 py-1 text-neutral-100 outline-none focus:border-accent/60";
+
+/** Settings → Games: report rate per game and the match length it warns for. */
+function GameProfilesSection() {
+  const { t } = useTranslation();
+  const { settings, update } = useSettings();
+  const status = useGameStatus();
+  const profiles = settings.gameProfiles;
+  const [draft, setDraft] = useState("");
+  const [invalid, setInvalid] = useState(false);
+
+  const save = (next: GameProfiles) => void update({ gameProfiles: next });
+  const patch = (index: number, change: Partial<GameRule>) =>
+    save({ ...profiles, rules: profiles.rules.map((rule, at) => (at === index ? { ...rule, ...change } : rule)) });
+  const remove = (index: number) => save({ ...profiles, rules: profiles.rules.filter((_, at) => at !== index) });
+  const add = (exe: string) => {
+    const name = exe.trim();
+    if (!validExe(name)) {
+      setInvalid(true);
+      return;
+    }
+    setInvalid(false);
+    setDraft("");
+    save(withRule(profiles, name));
+  };
+  const front = status.lastForeground;
+  const offerFront =
+    front && validExe(front) && !profiles.rules.some((rule) => rule.exe.toLowerCase() === front.toLowerCase());
+
+  return (
+    <Section title={t("gameProfiles")} hint={t("gameProfilesHint")}>
+      <Toggle
+        label={t("gameProfilesEnable")}
+        hint={t("gameProfilesEnableHint")}
+        checked={profiles.enabled}
+        onChange={(value) => save({ ...profiles, enabled: value })}
+      />
+      <label className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-white/5 bg-ink-800/60 px-3 py-2 text-xs text-neutral-300">
+        <span>{t("gameDesktopRate")}</span>
+        <select
+          className={FIELD}
+          value={profiles.desktopRateHz ?? ""}
+          onChange={(event) =>
+            save({ ...profiles, desktopRateHz: event.target.value ? Number(event.target.value) : null })
+          }
+        >
+          <option value="">{t("gameDesktopRestore")}</option>
+          {[125, ...RATE_CHOICES].map((hz) => (
+            <option key={hz} value={hz}>
+              {hz} Hz
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <p className="mt-4 mb-1 text-xs text-neutral-400">{t("gameRules")}</p>
+      <ul className="game-rules flex flex-col gap-1.5">
+        {profiles.rules.map((rule, index) => (
+          <li
+            key={rule.exe}
+            className="flex flex-wrap items-center gap-2 rounded-xl border border-white/5 bg-ink-800/60 px-3 py-2 text-xs text-neutral-300"
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-neutral-200">{rule.label}</span>
+              <span className="block truncate font-mono text-[11px] text-neutral-500">{rule.exe}</span>
+            </span>
+            <select
+              aria-label={`${rule.label} — ${t("gameRate")}`}
+              className={FIELD}
+              value={rule.rateHz}
+              onChange={(event) => patch(index, { rateHz: Number(event.target.value) })}
+            >
+              {RATE_CHOICES.map((hz) => (
+                <option key={hz} value={hz}>
+                  {hz} Hz
+                </option>
+              ))}
+            </select>
+            <input
+              type="number"
+              min={1}
+              max={240}
+              inputMode="numeric"
+              aria-label={`${rule.label} — ${t("gameMatchMinutes")}`}
+              title={t("gameMatchMinutes")}
+              className={`${FIELD} w-16 text-right tabular-nums`}
+              value={rule.matchMinutes}
+              onChange={(event) => {
+                const minutes = Math.round(Number(event.target.value));
+                if (minutes >= 1 && minutes <= 240) patch(index, { matchMinutes: minutes });
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => remove(index)}
+              className="rounded-lg border border-white/10 px-2 py-0.5 text-xs transition hover:border-white/25"
+            >
+              {t("remove")}
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      <form
+        className="mt-2 flex flex-wrap items-center gap-2 text-xs"
+        onSubmit={(event) => {
+          event.preventDefault();
+          add(draft);
+        }}
+      >
+        <input
+          className={`${FIELD} min-w-0 flex-1 font-mono`}
+          placeholder={t("gameAddExe")}
+          aria-label={t("gameAddExe")}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        <button type="submit" className="rounded-lg border border-white/10 px-2.5 py-1 transition hover:border-white/25">
+          {t("gameAdd")}
+        </button>
+        {offerFront ? (
+          <button
+            type="button"
+            onClick={() => add(front)}
+            className="rounded-lg border border-accent/40 px-2.5 py-1 text-accent transition hover:border-accent"
+          >
+            {t("gameAddFront", { exe: front })}
+          </button>
+        ) : null}
+      </form>
+      {invalid ? (
+        <p className="mt-1 text-xs text-red-400" role="status">
+          {t("gameExeInvalid")}
+        </p>
+      ) : null}
+      <p className="mt-2 text-xs text-neutral-500">{t("gameRateNote")}</p>
     </Section>
   );
 }
@@ -1237,6 +1382,10 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
           <div className="mt-5">
             <PhoneSection visible={open && activeTab === "notifications"} />
           </div>
+          </div>
+
+          <div hidden={activeTab !== "games"}>
+            <GameProfilesSection />
           </div>
 
           <div hidden={activeTab !== "images"}>

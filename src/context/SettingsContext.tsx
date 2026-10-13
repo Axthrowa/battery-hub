@@ -15,6 +15,8 @@ import type { Background, Locale } from "../i18n/resources";
 import type { PushChannel } from "../lib/bridge";
 import { isLocale } from "../i18n/locales";
 import { sanitizePinned } from "../lib/deviceOrder";
+import { DEFAULT_GAME_PROFILES, sanitizeGameProfiles } from "../lib/gameProfile";
+import type { GameProfiles } from "../lib/gameProfile";
 import {
   applyLocalization,
   isTauri,
@@ -23,6 +25,7 @@ import {
   setAlertSettings,
   setAudioSettings,
   setAutoUpdateCheck,
+  setGameProfiles,
   setNotificationSound,
   setPollSeconds,
 } from "../lib/bridge";
@@ -84,6 +87,8 @@ export interface Settings {
   audioSwitch: boolean;
   /** The output picked by hand for a headset, by history key. */
   audioOverrides: Record<string, string>;
+  /** The mouse's report rate per game; see `lib/gameProfile.ts`. */
+  gameProfiles: GameProfiles;
   /** Cards shown first, by card identity. */
   pinnedDevices: string[];
   /** Cards kept out of sight, card identity to history key: the tray leaves
@@ -129,6 +134,7 @@ const DEFAULTS: Settings = {
   pushReminder: true,
   audioSwitch: false,
   audioOverrides: {},
+  gameProfiles: DEFAULT_GAME_PROFILES,
   pinnedDevices: [],
   hiddenDevices: {},
   soundFileFull: null,
@@ -277,6 +283,7 @@ function sanitize(raw: unknown): Settings {
     pushReminder: value.pushReminder !== false,
     audioSwitch: value.audioSwitch === true,
     audioOverrides: stringMap(value.audioOverrides),
+    gameProfiles: sanitizeGameProfiles(value.gameProfiles),
     pinnedDevices: sanitizePinned(value.pinnedDevices),
     hiddenDevices: stringMap(value.hiddenDevices),
     soundFileFull: fileName(value.soundFileFull),
@@ -409,6 +416,11 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     if (!ready) return;
     void setAudioSettings({ enabled: settings.audioSwitch, overrides: settings.audioOverrides });
   }, [ready, settings.audioSwitch, settings.audioOverrides]);
+
+  useEffect(() => {
+    if (!ready) return;
+    void setGameProfiles(settings.gameProfiles);
+  }, [ready, settings.gameProfiles]);
 
   // Painted before `ready` too, so the first frame is not the wrong theme.
   useEffect(() => {
