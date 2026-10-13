@@ -114,6 +114,43 @@ pub(crate) fn estimated_minutes_left(device: &DeviceReading) -> Option<u32> {
     Some((f64::from(left) / rate / 60_000.0).round() as u32)
 }
 
+/// Minutes the current level should last with the mouse at `hz`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RateEstimate {
+    pub(crate) minutes: u32,
+    /// Learned at another rate (the nearest one) or from all use together,
+    /// so only a rough guess at this one.
+    pub(crate) guessed: bool,
+}
+
+/// What this rate has taught us; else the nearest learned rate, else the
+/// overall estimate — both marked as guesses. Never a made-up multiplier.
+pub(crate) fn minutes_at(device: &DeviceReading, hz: Option<u16>) -> Option<RateEstimate> {
+    let left = device.percent.filter(|p| *p > 0)?;
+    if !device.ok || device.charging {
+        return None;
+    }
+    let learned = |rate: u16| {
+        device
+            .drain_by_rate
+            .get(&rate)
+            .and_then(|(points, ms)| drain_rate(Some(*points), Some(*ms), 3, 20 * 60_000))
+    };
+    let minutes = |rate: f64| (f64::from(left) / rate / 60_000.0).round() as u32;
+    if let Some(hz) = hz {
+        if let Some(rate) = learned(hz) {
+            return Some(RateEstimate { minutes: minutes(rate), guessed: false });
+        }
+        let mut near: Vec<u16> = device.drain_by_rate.keys().copied().collect();
+        near.sort_by_key(|rate| rate.abs_diff(hz));
+        if let Some(rate) = near.into_iter().find_map(learned) {
+            return Some(RateEstimate { minutes: minutes(rate), guessed: true });
+        }
+    }
+    estimated_minutes_left(device).map(|minutes| RateEstimate { minutes, guessed: hz.is_some() })
+}
+
 pub(crate) fn public_device(device: &DeviceReading) -> PublicDevice {
     let threshold = device.low_threshold.unwrap_or_else(|| default_low_threshold(device.kind));
     let percent = device.percent.filter(|_| device.ok);
@@ -612,6 +649,22 @@ mod tests {
         assert_eq!(estimated_minutes_left(&device), Some(30 * 60));
         device.charging = true;
         assert_eq!(estimated_minutes_left(&device), None, "not while charging");
+    }
+
+    #[test]
+    fn a_rate_is_judged_by_its_own_drain_and_otherwise_marked_a_guess() {
+        let mut device = DeviceReading::ok(devices::Brand::new("X"), "x", "2.4 GHz", 30, false);
+        assert_eq!(minutes_at(&device, Some(4000)), None, "nothing learned");
+        // 1000 Hz: 3 points an hour → 30% is 10 hours.
+        device.drain_by_rate.insert(1000, (6, 2 * 3_600_000));
+        assert_eq!(minutes_at(&device, Some(1000)), Some(RateEstimate { minutes: 600, guessed: false }));
+        assert_eq!(minutes_at(&device, Some(4000)), Some(RateEstimate { minutes: 600, guessed: true }));
+        // 4000 Hz learned: 9 points an hour → 200 minutes, no longer a guess.
+        device.drain_by_rate.insert(4000, (9, 3_600_000));
+        assert_eq!(minutes_at(&device, Some(4000)), Some(RateEstimate { minutes: 200, guessed: false }));
+        // Too little at a rate is not a lesson yet.
+        device.drain_by_rate.insert(8000, (1, 60_000));
+        assert_eq!(minutes_at(&device, Some(8000)), Some(RateEstimate { minutes: 200, guessed: true }));
     }
 
     #[test]

@@ -8,6 +8,9 @@ mod commands;
 mod device_watch;
 mod devices;
 mod export;
+mod game_profile;
+#[cfg(windows)]
+mod game_watch;
 mod history;
 mod i18n;
 mod image_db;
@@ -109,6 +112,11 @@ struct Shared {
     api: api::ApiState,
     /// Moving the default audio output to a headset; see `audio`.
     audio: Mutex<audio::AudioSwitch>,
+    /// Report rate per game; see `game_profile`.
+    game_profiles: Mutex<game_profile::GameProfileSettings>,
+    game_status: Mutex<game_profile::GameStatus>,
+    /// The game-profile worker's inbox, once it runs.
+    game_tx: Mutex<Option<std::sync::mpsc::Sender<game_profile::Signal>>>,
 }
 
 impl Shared {
@@ -146,6 +154,15 @@ impl Shared {
             shortcut: Mutex::new(None),
             api: api::ApiState::default(),
             audio: Mutex::new(audio::AudioSwitch::default()),
+            game_profiles: Mutex::new(game_profile::GameProfileSettings::default()),
+            game_status: Mutex::new(game_profile::GameStatus::default()),
+            game_tx: Mutex::new(None),
+        }
+    }
+
+    fn game_signal(&self, signal: game_profile::Signal) {
+        if let Some(tx) = self.game_tx.locked().as_ref() {
+            let _ = tx.send(signal);
         }
     }
 
@@ -299,7 +316,9 @@ pub fn run() {
             commands::set_audio_settings,
             report::learned_share_preview,
             report::share_learned_device,
-            commands::device_rated_hours
+            commands::device_rated_hours,
+            commands::set_game_profiles,
+            commands::game_profile_status
         ])
         .on_window_event(|window, event| {
             if window.label() == TRAY_CARD_LABEL {
@@ -461,6 +480,8 @@ pub fn run() {
                     shared.nudge(true);
                 }
             });
+            let game_tx = game_profile::spawn(app.handle().clone(), state.clone());
+            *state.game_tx.locked() = Some(game_tx);
             state.scanning.store(true, Ordering::Release);
             let handle = app.handle().clone();
             std::thread::spawn(move || poll_loop(handle, state));

@@ -3,6 +3,8 @@
 //! the rank that decides which of two readings of one device wins.
 
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 use super::{now_ms, stepped, Brand, DeviceKind, MouseConfig};
@@ -99,6 +101,9 @@ pub struct DeviceReading {
     /// discharge, not only from a full charge): the learned drain rate.
     pub drain_points: Option<u32>,
     pub drain_ms: Option<u64>,
+    /// That drain by the mouse's report rate: Hz to (points, ms).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub drain_by_rate: BTreeMap<u16, (u32, u64)>,
     /// True once the device has begun its next charge and the runtime is final.
     pub battery_runtime_complete: bool,
     /// The key its charge history and battery history are kept under, so the
@@ -155,6 +160,7 @@ impl DeviceReading {
             previous_battery_active_ms: None,
             drain_points: None,
             drain_ms: None,
+            drain_by_rate: BTreeMap::new(),
             battery_runtime_complete: false,
             history_key: None,
             low_threshold: None,
@@ -314,6 +320,7 @@ impl DeviceReading {
             previous_battery_active_ms: None,
             drain_points: None,
             drain_ms: None,
+            drain_by_rate: BTreeMap::new(),
             battery_runtime_complete: false,
             history_key: None,
             low_threshold: None,

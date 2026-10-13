@@ -1,5 +1,6 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import { useTranslation } from "react-i18next";
+import { useGameStatus } from "../hooks/useGameStatus";
 
 export function OverviewPanel({
   searching,
@@ -13,6 +14,8 @@ export function OverviewPanel({
   chargingCount: number;
 }) {
   const { t } = useTranslation();
+  const game = useGameStatus().active;
+  const short = game?.estimates.filter((estimate) => estimate.short) ?? [];
   return (
     <section className="hero-panel" aria-label={t("overview")}>
       <div className="hero-topline">
@@ -26,6 +29,20 @@ export function OverviewPanel({
           {searching ? t("refreshing") : `${onlineCount} ${t("online").toLowerCase()}`}
         </span>
       </div>
+      {game ? (
+        <p className={`game-pill${short.length ? " is-short" : ""}`} role="status">
+          <span className="game-pill-title">{t("gameActive", { game: game.label, rate: game.rateHz })}</span>
+          {short.map((estimate) => (
+            <span key={estimate.historyKey ?? estimate.name} className="game-pill-warn">
+              {t("gameShort", {
+                device: estimate.name,
+                minutes: `${estimate.guessed ? "~" : ""}${estimate.minutes}`,
+                match: game.matchMinutes,
+              })}
+            </span>
+          ))}
+        </p>
+      ) : null}
       <div className="overview">
         <div className="overview-stat">
           <span className="overview-value">{onlineCount}</span>
