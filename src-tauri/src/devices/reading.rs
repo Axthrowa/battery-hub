@@ -66,6 +66,8 @@ pub struct DeviceReading {
     pub unverified: bool,
     /// Which kind of source produced this, one of the `RANK_*` constants.
     pub rank: u8,
+    /// How far the reading can be trusted, for the badge on the card.
+    pub trust: super::trust::Trust,
     /// USB ids of the hardware behind the reading, `0` where a reader cannot
     /// say (Bluetooth names, COM ports). Two sources describing the same ids
     /// are the same device however differently they spell its name.
@@ -161,6 +163,7 @@ impl DeviceReading {
             drain_points: None,
             drain_ms: None,
             drain_by_rate: BTreeMap::new(),
+            trust: Default::default(),
             battery_runtime_complete: false,
             history_key: None,
             low_threshold: None,
@@ -321,6 +324,7 @@ impl DeviceReading {
             drain_points: None,
             drain_ms: None,
             drain_by_rate: BTreeMap::new(),
+            trust: Default::default(),
             battery_runtime_complete: false,
             history_key: None,
             low_threshold: None,

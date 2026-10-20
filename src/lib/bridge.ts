@@ -22,6 +22,8 @@ export type DeviceBrand = string;
 /** What a device is, when nobody has given it artwork. */
 export type DeviceKind = "keyboard" | "mouse" | "headset" | "speaker" | "gamepad" | "device";
 
+export type DeviceTrust = "proven" | "documented" | "standard" | "taught";
+
 export interface DeviceReading {
   /** Stable identity supplied by Windows/device protocol; used across polls and reconnects. */
   deviceId: string;
@@ -52,6 +54,8 @@ export interface DeviceReading {
   taught: boolean;
   /** That byte has since stopped moving — shown, but not as a measurement. */
   unverified: boolean;
+  /** How far the reading can be trusted; see `devices/trust.rs`. */
+  trust?: DeviceTrust;
   /** Which kind of source produced this: 40 vendor, 30 descriptor, 20 taught, 10 generic. */
   rank: number;
   /** USB ids of the hardware, 0 where the reader cannot say. */

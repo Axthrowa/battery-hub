@@ -10,6 +10,7 @@ import { formatRuntime, remainingEstimate } from "../lib/chargeStats";
 import { levelRange } from "../lib/history";
 import { levelColor } from "./BatteryRing";
 import { BatteryChart } from "./BatteryTrend";
+import { TrustBadge } from "./TrustBadge";
 import { intlLocale } from "../i18n/locales";
 
 interface ChargeStatsModalProps {
@@ -148,7 +149,9 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
             <span>{level != null ? levelNumber(device) : "—"}</span>
           </div>
           <div className="min-w-0 flex-1">
-            <p className="stats-brand">{device.brandLabel}</p>
+            <p className="stats-brand">
+              {device.brandLabel} <TrustBadge trust={device.trust} />
+            </p>
             <h2 id="charge-stats-title" className="stats-name">
               {name}
             </h2>
