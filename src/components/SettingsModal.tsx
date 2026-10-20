@@ -360,6 +360,8 @@ function ApiSection() {
           GET http://{base}/devices{query}
           <br />
           WS ws://{base}/events{query}
+          <br />
+          {t("apiOverlay")} http://{base}/overlay{query}
         </p>
       ) : null}
       {error ? (

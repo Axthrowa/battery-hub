@@ -402,6 +402,20 @@ battery-hub.exe --json > state.json
 (battery-hub.exe --json | ConvertFrom-Json).lowest
 ```
 
+### Stream overlay
+
+`GET /overlay` is a ready-made widget for an OBS browser source. It is a
+transparent page with one row per device, in AxthrowA's dark and neon look.
+It updates itself over `/events`. Query options:
+
+- `kinds=mouse,headset` shows only those kinds.
+- `low=1` shows only devices below their warning level; they pulse.
+- `layout=row` puts the devices in a single row.
+- `token=…` passes the API token, when one is set.
+
+The page carries a strict Content-Security-Policy. It may connect only back
+to this server, and device names reach it as text, never as markup.
+
 ### Examples
 
 **Rainmeter.** A meter showing the lowest level (WebParser, polled every

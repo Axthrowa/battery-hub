@@ -1,0 +1,92 @@
+<!doctype html>
+<!-- Battery Hub stream overlay: add http://127.0.0.1:<port>/overlay as an OBS
+     browser source. Options in the query string:
+       kinds=mouse,headset   only these kinds
+       low=1                 only devices below their warning level
+       layout=row            a single row instead of a column
+       token=…               the API token, when one is set -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Battery Hub overlay</title>
+<style>
+  :root { --bg: rgba(8, 9, 11, 0.78); --line: rgba(124, 92, 255, 0.45); --accent: #7c5cff; --glow: #39d9ff; --text: #f4f7fb; --muted: #a1adbb; --low: #ff4d6d; --mid: #ffb300; --ok: #39d9ff; }
+  html, body { margin: 0; background: transparent; font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; color: var(--text); }
+  #list { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 10px; }
+  body.row #list { flex-direction: row; flex-wrap: wrap; }
+  .device { display: grid; grid-template-columns: 28px minmax(140px, 1fr) auto; align-items: center; gap: 10px; padding: 8px 12px; width: 300px; box-sizing: border-box;
+    border: 1px solid var(--line); border-radius: 12px; background: var(--bg); box-shadow: 0 0 18px rgba(124, 92, 255, 0.18); transition: opacity 300ms ease; }
+  .icon { width: 28px; height: 28px; color: var(--glow); }
+  .name { overflow: hidden; font-size: 14px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+  .bar { grid-column: 2 / 3; height: 4px; margin-top: 5px; overflow: hidden; border-radius: 999px; background: rgba(255, 255, 255, 0.1); }
+  .bar > span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--accent), var(--level)); box-shadow: 0 0 8px var(--level); transition: width 500ms ease; }
+  .level { justify-self: end; white-space: nowrap; color: var(--level); font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .device.is-low { border-color: var(--low); animation: pulse 1.6s ease-in-out infinite; }
+  .device.is-charging .level::after { content: " ⚡"; font-size: 13px; }
+  @keyframes pulse { 50% { box-shadow: 0 0 22px rgba(255, 77, 109, 0.55); } }
+  @media (prefers-reduced-motion: reduce) { .device.is-low { animation: none; } }
+</style>
+</head>
+<body>
+<div id="list" aria-live="polite"></div>
+<script>
+(() => {
+  const params = new URLSearchParams(location.search);
+  const kinds = (params.get("kinds") || "").split(",").map((k) => k.trim()).filter(Boolean);
+  const onlyLow = params.get("low") === "1";
+  if (params.get("layout") === "row") document.body.classList.add("row");
+  const token = params.get("token");
+  const query = token ? "?token=" + encodeURIComponent(token) : "";
+  const icons = {
+    mouse: '<rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 7v3"/>',
+    keyboard: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+    headset: '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/>',
+    speaker: '<rect x="6" y="3" width="12" height="18" rx="2"/><circle cx="12" cy="14" r="3"/><path d="M12 7h.01"/>',
+    gamepad: '<path d="M6 9h12a4 4 0 0 1 4 4v1a3 3 0 0 1-5.4 1.8L15 14H9l-1.6 1.8A3 3 0 0 1 2 14v-1a4 4 0 0 1 4-4z"/>',
+    device: '<rect x="5" y="4" width="14" height="16" rx="2"/>',
+  };
+  const list = document.getElementById("list");
+  const color = (d) => (d.percent == null ? "#718092" : d.low ? "var(--low)" : d.percent < 50 ? "var(--mid)" : "var(--ok)");
+
+  function render(state) {
+    const shown = (state.devices || []).filter((d) => d.connected && (!kinds.length || kinds.includes(d.kind)) && (!onlyLow || d.low));
+    list.replaceChildren(...shown.map((d) => {
+      const row = document.createElement("div");
+      row.className = "device" + (d.low ? " is-low" : "") + (d.charging ? " is-charging" : "");
+      row.style.setProperty("--level", color(d));
+      const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      icon.setAttribute("viewBox", "0 0 24 24");
+      icon.setAttribute("class", "icon");
+      icon.setAttribute("fill", "none");
+      icon.setAttribute("stroke", "currentColor");
+      icon.setAttribute("stroke-width", "1.8");
+      icon.innerHTML = icons[d.kind] || icons.device; // fixed markup from this page, never device data
+      const body = document.createElement("div");
+      const name = document.createElement("div");
+      name.className = "name";
+      name.textContent = d.name;
+      const bar = document.createElement("div");
+      bar.className = "bar";
+      const fill = document.createElement("span");
+      fill.style.width = (d.percent ?? 0) + "%";
+      bar.append(fill);
+      body.append(name, bar);
+      const level = document.createElement("div");
+      level.className = "level";
+      level.textContent = d.percent == null ? "—" : d.percent + "%";
+      row.append(icon, body, level);
+      return row;
+    }));
+  }
+
+  function connect() {
+    const socket = new WebSocket("ws://" + location.host + "/events" + query);
+    socket.onmessage = (event) => { try { render(JSON.parse(event.data)); } catch (_) {} };
+    socket.onclose = () => setTimeout(connect, 3000);
+  }
+  fetch("/devices" + query).then((r) => r.json()).then(render).catch(() => {});
+  connect();
+})();
+</script>
+</body>
+</html>
