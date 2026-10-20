@@ -17,6 +17,7 @@ import {
   setGlobalShortcut,
   setPushSecret,
   testPush,
+  testWebhook,
   systemSounds,
   sendDeviceReport,
   getNotificationStatus,
@@ -29,6 +30,7 @@ import type {
   PushSecretName,
   PushSecretStatus,
   SoundKind,
+  WebhookTrigger,
 } from "../lib/bridge";
 import { DEFAULT_SHORTCUT, acceleratorFrom } from "../lib/shortcut";
 import { DPI_MAX, DPI_MIN, RATE_CHOICES, dpiOrNull, validExe, withIgnored, withRule } from "../lib/gameProfile";
@@ -360,6 +362,8 @@ function ApiSection() {
           GET http://{base}/devices{query}
           <br />
           WS ws://{base}/events{query}
+          <br />
+          {t("apiOverlay")} http://{base}/overlay{query}
         </p>
       ) : null}
       {error ? (
@@ -641,6 +645,80 @@ function GameProfilesSection() {
         </div>
       ) : null}
       <p className="mt-2 text-xs text-neutral-500">{t("gameRateNote")}</p>
+    </Section>
+  );
+}
+
+/** Settings → Alerts → Smart plug: an address told when a device reaches 80%
+ *  or full, so a Home Assistant or plug bridge can switch the charger off. */
+function WebhookSection() {
+  const { t } = useTranslation();
+  const { settings, update } = useSettings();
+  const [draft, setDraft] = useState(settings.webhookUrl);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setDraft(settings.webhookUrl), [settings.webhookUrl]);
+
+  const commit = () => {
+    const url = draft.trim();
+    if (url !== settings.webhookUrl) void update({ webhookUrl: url });
+  };
+  const test = async () => {
+    setBusy(true);
+    setResult(null);
+    try {
+      await testWebhook(draft.trim());
+      setResult({ ok: true, text: t("webhookTestOk") });
+    } catch (err) {
+      setResult({ ok: false, text: String(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Section title={t("webhookTitle")} hint={t("webhookHint")}>
+      <label className="flex items-center justify-between gap-3 rounded-xl border border-white/5 bg-ink-800/60 px-3 py-2 text-xs text-neutral-300">
+        <span>{t("webhookTrigger")}</span>
+        <select
+          className={FIELD}
+          value={settings.webhookTrigger}
+          onChange={(event) => void update({ webhookTrigger: event.target.value as WebhookTrigger })}
+        >
+          <option value="off">{t("webhookOff")}</option>
+          <option value="eighty">{t("webhookEighty")}</option>
+          <option value="full">{t("webhookFull")}</option>
+        </select>
+      </label>
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+        <input
+          type="url"
+          inputMode="url"
+          spellCheck={false}
+          placeholder="http://homeassistant.local:8123/api/webhook/…"
+          aria-label={t("webhookUrl")}
+          className={`${FIELD} min-w-0 flex-1 font-mono`}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") commit();
+          }}
+        />
+        <button
+          type="button"
+          disabled={busy || !draft.trim()}
+          onClick={() => void test()}
+          className="rounded-lg border border-white/10 px-2.5 py-1 transition hover:border-white/25 disabled:opacity-50"
+        >
+          {t("test")}
+        </button>
+      </div>
+      {result ? (
+        <p className={`mt-1 text-xs ${result.ok ? "text-emerald-400" : "text-red-400"}`} role="status">
+          {result.text}
+        </p>
+      ) : null}
     </Section>
   );
 }
@@ -1262,6 +1340,29 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
                 onChange={(value) => void update({ translucent: value })}
               />
             </div>
+            <div className="mt-3">
+              <Toggle
+                label={t("hudEnabled")}
+                hint={t("hudEnabledHint")}
+                checked={settings.hudEnabled}
+                onChange={(value) => void update({ hudEnabled: value })}
+              />
+              {settings.hudEnabled ? (
+                <label className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-white/5 bg-ink-800/60 px-3 py-2 text-xs text-neutral-300">
+                  <span>{t("hudOpacity")}</span>
+                  <input
+                    type="range"
+                    min={30}
+                    max={100}
+                    step={5}
+                    value={settings.hudOpacity}
+                    onChange={(event) => void update({ hudOpacity: Number(event.target.value) })}
+                    className="w-40 accent-[var(--color-accent)]"
+                  />
+                  <span className="w-9 text-right tabular-nums">%{settings.hudOpacity}</span>
+                </label>
+              ) : null}
+            </div>
           </Section>
 
           <Section title={t("accentColor")}>
@@ -1477,6 +1578,9 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
           </Section>
           <div className="mt-5">
             <PhoneSection visible={open && activeTab === "notifications"} />
+          </div>
+          <div className="mt-5">
+            <WebhookSection />
           </div>
           </div>
 

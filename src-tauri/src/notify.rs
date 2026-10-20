@@ -67,6 +67,10 @@ pub(crate) struct AlertSettings {
     /// Devices hidden in the panel: card identity to history key. A hidden
     /// device is left out of the tray icon, the tooltip and every alert.
     pub(crate) hidden_devices: HashMap<String, String>,
+    /// A smart-plug or home-automation address told about charge events,
+    /// and which event: "off", "eighty" or "full". See `webhook`.
+    pub(crate) webhook_url: String,
+    pub(crate) webhook_trigger: String,
 }
 
 impl AlertSettings {
@@ -112,6 +116,8 @@ impl Default for AlertSettings {
             push_full: false,
             push_reminder: true,
             hidden_devices: HashMap::new(),
+            webhook_url: String::new(),
+            webhook_trigger: "off".into(),
         }
     }
 }

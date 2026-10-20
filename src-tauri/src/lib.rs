@@ -12,6 +12,7 @@ mod game_profile;
 #[cfg(windows)]
 mod game_watch;
 mod history;
+mod hud;
 mod i18n;
 mod image_db;
 mod images;
@@ -25,6 +26,7 @@ mod store;
 mod tray;
 mod tray_battery;
 mod updater;
+mod webhook;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -312,6 +314,7 @@ pub fn run() {
             push::push_secret_status,
             push::set_push_secret,
             push::test_push,
+            webhook::test_webhook,
             commands::audio_outputs,
             commands::set_audio_settings,
             report::learned_share_preview,
@@ -319,9 +322,17 @@ pub fn run() {
             commands::device_rated_hours,
             commands::set_game_profiles,
             commands::game_profile_status,
-            commands::forget_detected_game
+            commands::forget_detected_game,
+            hud::set_hud,
+            hud::hud_config
         ])
         .on_window_event(|window, event| {
+            if window.label() == hud::HUD_LABEL {
+                if let WindowEvent::Moved(position) = event {
+                    hud::moved(window.app_handle(), *position);
+                }
+                return;
+            }
             if window.label() == TRAY_CARD_LABEL {
                 match event {
                     WindowEvent::Focused(true) => {
@@ -403,6 +414,7 @@ pub fn run() {
             load_settings_from_store(app.handle(), &state);
             load_charge_history(app.handle(), &state);
             samples::load(app.handle(), &state, now_ms());
+            hud::apply(app.handle(), store::stored_hud_config(app.handle()));
             let stored_shortcut = store::stored_setting(app.handle(), "globalShortcut");
             shortcut::apply_stored(app.handle(), &state, stored_shortcut.as_deref());
             if let Err(err) = state.api.apply(store::stored_api_config(app.handle()), None) {

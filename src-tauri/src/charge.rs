@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 
 use tauri::AppHandle;
 
-use crate::devices::DeviceSnapshot;
+use crate::devices::{DeviceReading, DeviceSnapshot};
 use crate::history::{
     adopt_endpoint_history, apply_charge_history, charge_history_key, device_state_key,
 };
@@ -341,8 +341,16 @@ pub(crate) fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mu
         .filter(|key| !shared.alerts.locked().hides(key))
         .collect();
     notify_full_charge(app, shared, snapshot, &finished);
+    for device in snapshot.devices.iter().filter(|d| d.history_key.as_ref().is_some_and(|key| finished.contains(key))) {
+        crate::webhook::fire(shared, crate::webhook::ChargeEvent::Full, device);
+    }
+    let shown: Vec<&DeviceReading> =
+        eighty.iter().filter(|d| !crate::notify::is_hidden(shared, d, &snapshot.devices)).collect();
+    for device in &shown {
+        crate::webhook::fire(shared, crate::webhook::ChargeEvent::Eighty, device);
+    }
     if shared.alerts.locked().notify_eighty {
-        for device in eighty.iter().filter(|d| !crate::notify::is_hidden(shared, d, &snapshot.devices)) {
+        for device in shown {
             notify_eighty(app, shared, device);
         }
     }

@@ -22,6 +22,8 @@ export type DeviceBrand = string;
 /** What a device is, when nobody has given it artwork. */
 export type DeviceKind = "keyboard" | "mouse" | "headset" | "speaker" | "gamepad" | "device";
 
+export type DeviceTrust = "proven" | "documented" | "standard" | "taught";
+
 export interface DeviceReading {
   /** Stable identity supplied by Windows/device protocol; used across polls and reconnects. */
   deviceId: string;
@@ -52,6 +54,8 @@ export interface DeviceReading {
   taught: boolean;
   /** That byte has since stopped moving — shown, but not as a measurement. */
   unverified: boolean;
+  /** How far the reading can be trusted; see `devices/trust.rs`. */
+  trust?: DeviceTrust;
   /** Which kind of source produced this: 40 vendor, 30 descriptor, 20 taught, 10 generic. */
   rank: number;
   /** USB ids of the hardware, 0 where the reader cannot say. */
@@ -80,6 +84,8 @@ export interface DeviceReading {
   drainMs?: number | null;
   /** That drain by the mouse's report rate: Hz to [points, ms]. */
   drainByRate?: Record<string, [number, number]>;
+  /** The same drain while each game ran, by executable. */
+  drainByGame?: Record<string, [number, number]>;
   batteryRuntimeComplete?: boolean;
   /** The key the tray keeps this device's histories and warning level under. */
   historyKey?: string | null;
@@ -88,6 +94,8 @@ export interface DeviceReading {
   /** Hours of use per full charge lately, and the capacity that implies. Estimates. */
   hoursPerFull?: number | null;
   healthPercent?: number | null;
+  /** When capacity should fall below 80%, from the cycle trend (an estimate). */
+  healthFadeAtMs?: number | null;
   /** Firmware version, where the vendor protocol reports one. */
   firmware?: string | null;
   /** Sensor settings, for mice that let them be read back. */
@@ -296,7 +304,14 @@ export interface AlertSettings {
   pushReminder: boolean;
   /** Card identity to history key; these devices stay out of the tray and its alerts. */
   hiddenDevices: Record<string, string>;
+  /** A smart-plug address told about charge events; see `webhook.rs`. */
+  webhookUrl: string;
+  webhookTrigger: WebhookTrigger;
 }
+
+export type WebhookTrigger = "off" | "eighty" | "full";
+/** Sends a test event to the address. Rejects with the reason. */
+export const testWebhook = (url: string) => invoke<void>("test_webhook", { url });
 
 export type PushChannel = "off" | "ntfy" | "pushover";
 export type PushSecretName = "ntfyTopic" | "pushoverToken" | "pushoverUser";
@@ -327,6 +342,8 @@ export interface AudioOutput {
 /** Windows' audio outputs, and the one a headset of this name matches. Rejects with the reason. */
 export const audioOutputs = (name: string, brand: string) =>
   invoke<{ outputs: AudioOutput[]; matched: string | null }>("audio_outputs", { name, brand });
+/** Opens, closes or re-tints the always-on-top HUD. */
+export const setHud = (config: { enabled: boolean; opacity: number }) => safeInvoke<void>("set_hud", { config });
 /** Game profiles go to the tray at once; it applies them with the window closed. */
 export const setGameProfiles = (settings: GameProfiles) => safeInvoke<void>("set_game_profiles", { settings });
 export const gameProfileStatus = () => safeInvoke<GameStatus>("game_profile_status");

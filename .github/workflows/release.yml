@@ -12,25 +12,30 @@ on:
   push:
     tags: ["v*"]
 
+# The release goes to the other repository through RELEASES_TOKEN; this
+# workflow's own token only needs to read the code.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # The whole history and tags, for the release notes below.
+          fetch-depth: 0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
 
       - run: npm ci --no-audit --no-fund
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           workspaces: src-tauri
 
@@ -52,7 +57,23 @@ jobs:
       - name: cargo test
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
-      - uses: tauri-apps/tauri-action@v0
+      # The subject of every commit since the previous tag, merges left out.
+      - name: Release notes
+        id: notes
+        shell: bash
+        run: |
+          previous=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          range=${previous:+$previous..}$GITHUB_REF_NAME
+          {
+            echo "body<<NOTES_END"
+            echo "Setup installs and updates itself; portable runs from any folder without installing."
+            echo
+            echo "Changes${previous:+ since $previous}:"
+            git log --no-merges --pretty='- %s' "$range" | grep -v '^- Merge ' | head -60
+            echo NOTES_END
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
           # A fine-grained token with Contents read/write on the releases
           # repository; this workflow's own token cannot reach another repo.
@@ -69,7 +90,7 @@ jobs:
           releaseCommitish: main
           tagName: ${{ github.ref_name }}
           releaseName: Battery Hub ${{ github.ref_name }}
-          releaseBody: "Setup installs and updates itself; portable runs from any folder without installing. Installed copies offer this update from Settings → General once the release is published."
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
           includeUpdaterJson: true
           args: --config src-tauri/tauri.release.conf.json

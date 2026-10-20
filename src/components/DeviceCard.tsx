@@ -6,6 +6,7 @@ import type { HistorySample } from "../lib/history";
 import { BatterySparkline } from "./BatteryTrend";
 import type { DeviceColour } from "../lib/deviceImage";
 import { TransportIcon } from "./TransportIcon";
+import { TrustBadge } from "./TrustBadge";
 import { keepsCardBackground } from "../lib/images";
 import { BrandLogo, brandAccent } from "./BrandLogo";
 import { levelColor } from "./BatteryRing";
@@ -324,6 +325,7 @@ export function DeviceCard({
                 FW {device.firmware}
               </span>
             ) : null}
+            {online ? <TrustBadge trust={device.trust} quiet /> : null}
           </span>
         </div>
         <DeviceArtwork

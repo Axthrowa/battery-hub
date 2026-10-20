@@ -7,7 +7,7 @@
 //!   AJAZZ 2.4G 8K                       VID=0x3151 PID=0x5007
 //!   soundcore Select 4 Go              (Bluetooth name match)
 
-use hidapi::{BusType, DeviceInfo, HidApi, HidResult};
+use hidapi::{BusType, DeviceInfo, HidApi, HidDevice, HidResult};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -162,6 +162,27 @@ pub fn with_api<T>(f: impl FnOnce(&HidApi) -> T) -> Result<T, String> {
         }
     }
     Ok(f(api))
+}
+
+/// The listed interfaces that match, copied out so the lock is let go at
+/// once. Talking to a device happens after, through `open`: a reader that
+/// kept the lock through its timeouts made every other reader wait, which is
+/// how one slow receiver turned each poll into ten seconds.
+pub fn infos(filter: impl Fn(&DeviceInfo) -> bool) -> Vec<DeviceInfo> {
+    with_api(|api| api.device_list().filter(|info| filter(info)).cloned().collect()).unwrap_or_default()
+}
+
+/// Open one interface by path. Opening needs no fresh enumeration and holds
+/// the shared context only for the open call itself.
+pub fn open(path: &std::ffi::CStr) -> Result<HidDevice, String> {
+    let mut guard = hid_context()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if guard.is_none() {
+        *guard = Some(HidApi::new().map_err(|e| format!("HID init failed: {e}"))?);
+    }
+    let api = guard.as_ref().ok_or("HID init failed")?;
+    api.open_path(path).map_err(|e| e.to_string())
 }
 
 fn refresh_device_list(api: &mut HidApi) -> HidResult<()> {

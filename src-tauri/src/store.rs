@@ -95,6 +95,20 @@ pub(crate) fn stored_setting(app: &AppHandle, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The mini HUD as stored: off unless switched on.
+pub(crate) fn stored_hud_config(app: &AppHandle) -> crate::hud::HudConfig {
+    let value = app.store(SETTINGS_STORE_FILE).ok().and_then(|s| s.get(SETTINGS_KEY));
+    crate::hud::HudConfig {
+        enabled: value.as_ref().and_then(|v| v.get("hudEnabled")).and_then(|v| v.as_bool()).unwrap_or(false),
+        opacity: value
+            .as_ref()
+            .and_then(|v| v.get("hudOpacity"))
+            .and_then(|v| v.as_u64())
+            .map(|o| crate::hud::clamp_opacity(o.min(255) as u8))
+            .unwrap_or(85),
+    }
+}
+
 /// The local API's settings as stored: off unless switched on.
 pub(crate) fn stored_api_config(app: &AppHandle) -> crate::api::ApiConfig {
     let Some(value) = app.store(SETTINGS_STORE_FILE).ok().and_then(|s| s.get(SETTINGS_KEY)) else {

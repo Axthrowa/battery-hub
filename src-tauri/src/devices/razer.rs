@@ -279,9 +279,10 @@ pub fn read_all() -> Vec<DeviceReading> {
     }
 
     let mut out = Vec::new();
-    let _ = hid::with_api(|api| {
+    // Opened and read outside the shared HID lock; see `hid::infos`.
+    {
         for (path, pid, product, transport) in &devices {
-            let Ok(dev) = api.open_path(path) else {
+            let Ok(dev) = hid::open(path) else {
                 continue;
             };
 
@@ -326,7 +327,7 @@ pub fn read_all() -> Vec<DeviceReading> {
                 }
             }
         }
-    });
+    }
 
     if out.is_empty() {
         // The dongle stays enumerated while the headset is off. Name it as the

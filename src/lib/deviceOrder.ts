@@ -1,7 +1,7 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 
 /** How many cards can be pinned or hidden; a stored list past this is cut. */
-export const ARRANGE_LIMIT = 64;
+const ARRANGE_LIMIT = 64;
 
 /**
  * Split the cards into those shown and those hidden, pinned ones first.

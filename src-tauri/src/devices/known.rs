@@ -14,7 +14,7 @@
 
 use super::hid;
 use super::{Brand, DeviceKind, DeviceReading, RANK_VENDOR};
-use hidapi::{DeviceInfo, HidApi, HidDevice};
+use hidapi::{DeviceInfo, HidDevice};
 
 /// What a reply said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,8 +107,8 @@ fn matches(model: &Model, info: &DeviceInfo) -> bool {
         && model.usage_page.is_none_or(|page| info.usage_page() == page)
 }
 
-fn read_one(api: &HidApi, model: &Model, info: &DeviceInfo) -> Option<Outcome> {
-    let dev = api.open_path(info.path()).ok()?;
+fn read_one(model: &Model, info: &DeviceInfo) -> Option<Outcome> {
+    let dev = hid::open(info.path()).ok()?;
     if let Some(custom) = model.custom {
         return custom(&dev, info);
     }
@@ -121,9 +121,10 @@ fn read_one(api: &HidApi, model: &Model, info: &DeviceInfo) -> Option<Outcome> {
 
 /// Read every connected device that matches one of `models`.
 pub fn read(models: &[Model]) -> Vec<DeviceReading> {
-    hid::with_api(|api| {
+    let found = hid::infos(|info| models.iter().any(|m| matches(m, info)));
+    {
         let mut out: Vec<DeviceReading> = Vec::new();
-        for info in api.device_list() {
+        for info in &found {
             let Some(model) = models.iter().find(|m| matches(m, info)) else {
                 continue;
             };
@@ -131,7 +132,7 @@ pub fn read(models: &[Model]) -> Vec<DeviceReading> {
             if out.iter().any(|d| d.vendor_id == model.vendor_id && d.product_id == pid) {
                 continue;
             }
-            let reading = match read_one(api, model, info) {
+            let reading = match read_one(model, info) {
                 Some(Outcome::Level { percent, charging }) => {
                     DeviceReading::ok(Brand::new(model.brand), model.name, "2.4 GHz", percent.min(100), charging)
                         .ranked(RANK_VENDOR)
@@ -155,8 +156,7 @@ pub fn read(models: &[Model]) -> Vec<DeviceReading> {
             out.push(reading.measured_on(model.vendor_id, pid).of_kind(model.kind));
         }
         out
-    })
-    .unwrap_or_default()
+    }
 }
 
 #[cfg(test)]

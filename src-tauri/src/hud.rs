@@ -1,0 +1,117 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
+//! The mini HUD: a small always-on-top window with every device's level, to
+//! glance at while playing (borderless window games) or working. It can be
+//! dragged anywhere and remembers where; its opacity is a setting.
+
+use std::sync::atomic::{AtomicU8, Ordering};
+
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
+
+pub(crate) const HUD_LABEL: &str = "hud";
+const EVENT_HUD_CONFIG: &str = "hud://config";
+const POSITION_KEY: &str = "hudPosition";
+const WIDTH: f64 = 210.0;
+const START_HEIGHT: f64 = 120.0;
+const MARGIN: f64 = 24.0;
+
+/// Opacity in percent, 30–100.
+static OPACITY: AtomicU8 = AtomicU8::new(85);
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HudConfig {
+    pub(crate) enabled: bool,
+    pub(crate) opacity: u8,
+}
+
+pub(crate) fn clamp_opacity(opacity: u8) -> u8 {
+    opacity.clamp(30, 100)
+}
+
+/// A saved spot is used only while some screen still contains it.
+fn saved_position(app: &AppHandle) -> Option<PhysicalPosition<i32>> {
+    let value = crate::store::session_value(app, POSITION_KEY)?;
+    let (x, y) = (value.get("x")?.as_i64()? as i32, value.get("y")?.as_i64()? as i32);
+    let on_screen = app.available_monitors().ok()?.iter().any(|monitor| {
+        let (at, size) = (monitor.position(), monitor.size());
+        x >= at.x && y >= at.y && x < at.x + size.width as i32 && y < at.y + size.height as i32
+    });
+    on_screen.then_some(PhysicalPosition::new(x, y))
+}
+
+/// The top-right corner of the primary screen.
+fn default_position(app: &AppHandle) -> Option<PhysicalPosition<i32>> {
+    let monitor = app.primary_monitor().ok().flatten()?;
+    let scale = monitor.scale_factor();
+    let (at, size) = (monitor.position(), monitor.size());
+    let x = at.x + size.width as i32 - ((WIDTH + MARGIN) * scale) as i32;
+    Some(PhysicalPosition::new(x, at.y + (MARGIN * scale) as i32))
+}
+
+/// Open or close the HUD to match the setting.
+pub(crate) fn apply(app: &AppHandle, config: HudConfig) {
+    OPACITY.store(clamp_opacity(config.opacity), Ordering::Relaxed);
+    let existing = app.get_webview_window(HUD_LABEL);
+    match (config.enabled, existing) {
+        (true, Some(window)) => {
+            let _ = window.emit(EVENT_HUD_CONFIG, current());
+        }
+        (true, None) => {
+            let place = saved_position(app).or_else(|| default_position(app));
+            let mut builder = WebviewWindowBuilder::new(app, HUD_LABEL, WebviewUrl::App("index.html#hud".into()))
+                .title("Battery Hub HUD")
+                .inner_size(WIDTH, START_HEIGHT)
+                .decorations(false)
+                .transparent(true)
+                .shadow(false)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .resizable(false)
+                .focused(false)
+                .visible(true);
+            if let Some(place) = place {
+                builder = builder.position(f64::from(place.x), f64::from(place.y));
+            }
+            if let Err(err) = builder.build() {
+                crate::devices::diagnostics::emit_line(&format!("[hud] could not open: {err}"));
+            }
+        }
+        (false, Some(window)) => {
+            let _ = window.close();
+        }
+        (false, None) => {}
+    }
+}
+
+pub(crate) fn current() -> HudConfig {
+    HudConfig { enabled: true, opacity: OPACITY.load(Ordering::Relaxed) }
+}
+
+/// Remember where the HUD was dragged to.
+pub(crate) fn moved(app: &AppHandle, position: PhysicalPosition<i32>) {
+    crate::store::session_set(app, POSITION_KEY, serde_json::json!({ "x": position.x, "y": position.y }));
+}
+
+/// Settings → Appearance: the switch and the opacity.
+#[tauri::command]
+pub(crate) fn set_hud(app: AppHandle, config: HudConfig) {
+    apply(&app, config);
+}
+
+/// The HUD asks its opacity when it opens.
+#[tauri::command]
+pub(crate) fn hud_config() -> HudConfig {
+    current()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opacity_stays_readable() {
+        assert_eq!(clamp_opacity(0), 30);
+        assert_eq!(clamp_opacity(85), 85);
+        assert_eq!(clamp_opacity(255), 100);
+    }
+}

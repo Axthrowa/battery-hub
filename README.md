@@ -238,6 +238,17 @@ until the device's own measured use supports it.
 - **Alert sounds.** Your own WAV, or one of the Windows sounds this machine
   has, for each of "charge complete" and "low battery".
 
+## Smart plug
+
+**Settings → Alerts → Smart plug** sends a JSON POST to an address you choose
+when a device reaches 80% or finishes charging. The address can be a Home
+Assistant webhook or a Shelly or Tuya bridge, so the plug can switch the
+charger off; Battery Hub cannot stop a charge by itself.
+
+- The body is `{app, event: "eighty" | "full", device, id, percent, atMs}`.
+- Only http(s) addresses are called, with no credentials in the address, no
+  redirects and a 10 s timeout.
+
 ## Playing games
 
 - **Tray number.** The tray icon shows the lowest battery level. It is red
@@ -281,6 +292,10 @@ until the device's own measured use supports it.
     The overview shows the running game and those devices.
   - **Estimates.** The estimate uses the drain learned at that polling rate.
     A rate not learned yet borrows the nearest learned one and says so.
+- **Mini HUD.** **Settings → Appearance → Always-on-top mini HUD** opens a
+  small window with one line per device. It stays on top, also over
+  borderless full-screen games, and can be dragged anywhere; the spot is
+  remembered. Its opacity is adjustable from 30% to 100%.
 - **Shortcut.** Ctrl+Alt+B opens and closes the battery card from anywhere.
   **Settings → General → Shortcut** sets another combination or turns it
   off. A combination Windows will not give (another app holds it) is refused
@@ -401,6 +416,20 @@ kind of device.
 battery-hub.exe --json > state.json
 (battery-hub.exe --json | ConvertFrom-Json).lowest
 ```
+
+### Stream overlay
+
+`GET /overlay` is a ready-made widget for an OBS browser source. It is a
+transparent page with one row per device, in AxthrowA's dark and neon look.
+It updates itself over `/events`. Query options:
+
+- `kinds=mouse,headset` shows only those kinds.
+- `low=1` shows only devices below their warning level; they pulse.
+- `layout=row` puts the devices in a single row.
+- `token=…` passes the API token, when one is set.
+
+The page carries a strict Content-Security-Policy. It may connect only back
+to this server, and device names reach it as text, never as markup.
 
 ### Examples
 

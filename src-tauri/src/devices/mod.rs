@@ -26,6 +26,7 @@ pub mod soundcore;
 mod soundcore_rfcomm;
 mod known;
 mod steelseries;
+mod trust;
 pub mod stepped;
 mod windows_battery;
 mod known_names;

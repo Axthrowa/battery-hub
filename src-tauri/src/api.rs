@@ -151,6 +151,23 @@ pub(crate) fn minutes_at(device: &DeviceReading, hz: Option<u16>) -> Option<Rate
     estimated_minutes_left(device).map(|minutes| RateEstimate { minutes, guessed: hz.is_some() })
 }
 
+/// Minutes left in this game: what the device has used in that game's own
+/// matches, once there is enough of it; else the estimate at the rate.
+pub(crate) fn minutes_in_game(device: &DeviceReading, exe: &str, hz: Option<u16>) -> Option<RateEstimate> {
+    let left = device.percent.filter(|p| *p > 0)?;
+    if !device.ok || device.charging {
+        return None;
+    }
+    let learned = device
+        .drain_by_game
+        .get(&exe.to_ascii_lowercase())
+        .and_then(|(points, ms)| drain_rate(Some(*points), Some(*ms), 3, 20 * 60_000));
+    match learned {
+        Some(rate) => Some(RateEstimate { minutes: (f64::from(left) / rate / 60_000.0).round() as u32, guessed: false }),
+        None => minutes_at(device, hz),
+    }
+}
+
 pub(crate) fn public_device(device: &DeviceReading) -> PublicDevice {
     let threshold = device.low_threshold.unwrap_or_else(|| default_low_threshold(device.kind));
     let percent = device.percent.filter(|_| device.ok);
@@ -196,6 +213,8 @@ pub(crate) fn public_state(snapshot: &DeviceSnapshot) -> PublicState {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Route {
     Devices,
+    /// The stream overlay page for an OBS browser source.
+    Overlay,
     Events { key: String },
 }
 
@@ -289,6 +308,7 @@ pub(crate) fn authorize(head: &Head, port: u16, token: Option<&str>) -> Result<(
     let path = head.target.split('?').next().unwrap_or("");
     match path {
         "/devices" => Ok((Route::Devices, authenticated)),
+        "/overlay" => Ok((Route::Overlay, authenticated)),
         "/events" => {
             let upgrade = head.upgrade.as_deref().is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
             match (upgrade, head.ws_key.clone()) {
@@ -473,6 +493,7 @@ impl Worker {
                 let body = self.current.locked().clone();
                 respond(&mut stream, 200, &body, "application/json; charset=utf-8", cors)
             }
+            Ok((Route::Overlay, _)) => respond_page(&mut stream, OVERLAY_PAGE, self.config.port),
             Ok((Route::Events { key }, _)) => self.events(stream, &key),
         }
     }
@@ -540,6 +561,26 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
+/// The overlay page, built into the app; see `overlay.html`.
+const OVERLAY_PAGE: &str = include_str!("overlay.html");
+
+/// A page of ours, locked down: its own inline script and style, and a
+/// connection back to this server only. Device names reach it as text.
+fn respond_page(stream: &mut TcpStream, body: &str, port: u16) -> std::io::Result<()> {
+    let policy = format!(
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' ws://127.0.0.1:{port} ws://localhost:{port}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    );
+    write!(
+        stream,
+        "HTTP/1.1 200 OK{CRLF}Content-Type: text/html; charset=utf-8{CRLF}Content-Length: {}{CRLF}Cache-Control: no-store{CRLF}X-Content-Type-Options: nosniff{CRLF}Referrer-Policy: no-referrer{CRLF}Content-Security-Policy: {policy}{CRLF}Connection: close{CRLF}{CRLF}{body}",
+        body.len()
+    )?;
+    stream.flush()
+}
+
+/// Header line end.
+const CRLF: &str = "\r\n";
+
 fn respond(stream: &mut TcpStream, status: u16, body: &str, kind: &str, cors: bool) -> std::io::Result<()> {
     let cors = if cors {
         "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Authorization\r\n"
@@ -603,6 +644,17 @@ mod tests {
         assert_eq!(authorize(&obs, 47821, Some("s3cret")), Ok((Route::Devices, true)));
         // An empty token is no token.
         assert_eq!(authorize(&head("/devices", &[]), 47821, Some("")), Ok((Route::Devices, false)));
+    }
+
+    #[test]
+    fn the_overlay_page_is_served_under_the_same_rules() {
+        assert_eq!(authorize(&head("/overlay", &[]), 47821, None), Ok((Route::Overlay, false)));
+        assert_eq!(
+            authorize(&head("/overlay?token=s3cret&kinds=mouse", &[]), 47821, Some("s3cret")),
+            Ok((Route::Overlay, true))
+        );
+        assert!(authorize(&head("/overlay", &[]), 47821, Some("s3cret")).is_err(), "token still required");
+        assert!(OVERLAY_PAGE.contains("textContent = d.name"), "names are written as text, never markup");
     }
 
     #[test]

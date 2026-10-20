@@ -41,6 +41,10 @@ pub(crate) struct ChargeHistoryEntry {
     /// points and time), so a game at 4 kHz is not judged by desktop use.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     drain_by_rate: BTreeMap<u16, (u32, u64)>,
+    /// The same drain while a game ran, by its executable, so the warning
+    /// before a match uses what that game really costs.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    drain_by_game: BTreeMap<String, (u32, u64)>,
     /// When the device was last read, to tell use from a gap.
     last_read_ms: Option<u64>,
     /// Completed full-to-recharge cycles long enough to measure, oldest
@@ -99,6 +103,43 @@ const MIN_HEALTH_CYCLES: usize = 4;
 pub(crate) struct Health {
     pub(crate) hours_per_full: f32,
     pub(crate) capacity_percent: Option<u8>,
+    /// When the trend reaches 80% of the first cycles' runtime, the usual
+    /// end-of-life mark for a lithium cell; `None` without a falling trend.
+    pub(crate) fade_at_ms: Option<u64>,
+}
+
+/// Further out than this the line says nothing worth showing.
+const MAX_FORECAST_MS: u64 = 5 * 365 * 24 * 3_600_000;
+
+/// A least-squares line through hours per full charge over time, and the
+/// moment it crosses 80% of the earliest cycles' figure.
+pub(crate) fn fade_forecast(cycles: &[CycleRecord]) -> Option<u64> {
+    let first = cycles.first()?.ended_ms;
+    let last = cycles.last()?.ended_ms;
+    if cycles.len() < MIN_HEALTH_CYCLES || last.saturating_sub(first) < MIN_HEALTH_SPAN_MS {
+        return None;
+    }
+    let points: Vec<(f64, f64)> = cycles
+        .iter()
+        .map(|c| ((c.ended_ms - first) as f64, f64::from(c.hours_per_full())))
+        .collect();
+    let n = points.len() as f64;
+    let mean_x = points.iter().map(|p| p.0).sum::<f64>() / n;
+    let mean_y = points.iter().map(|p| p.1).sum::<f64>() / n;
+    let spread: f64 = points.iter().map(|p| (p.0 - mean_x).powi(2)).sum();
+    if spread <= 0.0 {
+        return None;
+    }
+    let slope = points.iter().map(|p| (p.0 - mean_x) * (p.1 - mean_y)).sum::<f64>() / spread;
+    if slope >= 0.0 {
+        return None;
+    }
+    let k = (cycles.len() / 2).clamp(1, 3);
+    let baseline = f64::from(median(cycles[..k].iter().map(|c| c.hours_per_full()).collect()));
+    let intercept = mean_y - slope * mean_x;
+    let crossing = (0.8 * baseline - intercept) / slope;
+    let at = first as f64 + crossing.max((last - first) as f64);
+    (at - last as f64 <= MAX_FORECAST_MS as f64).then_some(at as u64)
 }
 
 fn median(mut values: Vec<f32>) -> f32 {
@@ -129,6 +170,7 @@ pub(crate) fn health(cycles: &[CycleRecord]) -> Option<Health> {
     Some(Health {
         hours_per_full,
         capacity_percent,
+        fade_at_ms: fade_forecast(cycles),
     })
 }
 
@@ -331,10 +373,25 @@ fn update_charge_history_entry(
     unplugged: bool,
     now: u64,
 ) -> bool {
-    update_charge_history_entry_at(entry, charging, full, percent, finished, unplugged, None, now)
+    update_charge_history_entry_at(entry, charging, full, percent, finished, unplugged, None, None, now)
 }
 
-/// `rate_hz` is the mouse's report rate at this reading, when it tells it.
+/// Games remembered per device; the least played one gives way.
+const MAX_GAMES: usize = 30;
+
+/// Add one stretch of use to a (points, ms) record, halving both once it
+/// spans the drain window so newer use counts more.
+fn learn(slot: &mut (u32, u64), used: u8, gap: u64) {
+    slot.0 += u32::from(used);
+    slot.1 += gap;
+    if slot.1 > DRAIN_WINDOW_MS {
+        slot.0 /= 2;
+        slot.1 /= 2;
+    }
+}
+
+/// `rate_hz` is the mouse's report rate at this reading, when it tells it;
+/// `game` the executable of a game running now.
 #[allow(clippy::too_many_arguments)]
 fn update_charge_history_entry_at(
     entry: &mut ChargeHistoryEntry,
@@ -344,6 +401,7 @@ fn update_charge_history_entry_at(
     finished: bool,
     unplugged: bool,
     rate_hz: Option<u16>,
+    game: Option<&str>,
     now: u64,
 ) -> bool {
     let prior = entry.last_percent;
@@ -367,13 +425,17 @@ fn update_charge_history_entry_at(
                 entry.drain_points = Some(points);
                 entry.drain_ms = Some(time);
                 if let Some(hz) = rate_hz {
-                    let slot = entry.drain_by_rate.entry(hz).or_insert((0, 0));
-                    slot.0 += u32::from(used);
-                    slot.1 += gap;
-                    if slot.1 > DRAIN_WINDOW_MS {
-                        slot.0 /= 2;
-                        slot.1 /= 2;
+                    learn(entry.drain_by_rate.entry(hz).or_insert((0, 0)), used, gap);
+                }
+                if let Some(game) = game {
+                    let game = game.to_ascii_lowercase();
+                    if !entry.drain_by_game.contains_key(&game) && entry.drain_by_game.len() >= MAX_GAMES {
+                        // Make room by forgetting the game least played.
+                        if let Some(least) = entry.drain_by_game.iter().min_by_key(|(_, s)| s.1).map(|(k, _)| k.clone()) {
+                            entry.drain_by_game.remove(&least);
+                        }
                     }
+                    learn(entry.drain_by_game.entry(game).or_insert((0, 0)), used, gap);
                 }
             }
         }
@@ -449,6 +511,8 @@ pub(crate) fn apply_charge_history(
     unplugged: &[String],
     now: u64,
 ) {
+    // The game in front, whose matches teach their own drain.
+    let game = shared.game_status.locked().active.as_ref().map(|active| active.exe.clone());
     let mut history = shared.charge_history.locked();
     let mut changed = false;
     let keys: Vec<(String, String)> = snapshot
@@ -477,6 +541,7 @@ pub(crate) fn apply_charge_history(
                 finished.contains(&key) || unplugged.contains(&key),
                 unplugged.contains(&key),
                 device.mouse_config.as_ref().and_then(|config| config.polling_hz),
+                game.as_deref(),
                 now,
             );
         }
@@ -494,10 +559,12 @@ pub(crate) fn apply_charge_history(
             device.drain_points = entry.drain_points;
             device.drain_ms = entry.drain_ms;
             device.drain_by_rate = entry.drain_by_rate.clone();
+            device.drain_by_game = entry.drain_by_game.clone();
             device.battery_runtime_complete = entry.cycle_complete;
             if let Some(found) = health(&entry.cycles) {
                 device.hours_per_full = Some(found.hours_per_full);
                 device.health_percent = found.capacity_percent;
+                device.health_fade_at_ms = found.fade_at_ms;
             }
         }
     }
@@ -689,6 +756,20 @@ mod tests {
         // A battery that lasts longer than it used to is not over 100%.
         let better = [cycle(0, 50.0), cycle(20, 50.0), cycle(40, 70.0), cycle(60, 70.0)];
         assert_eq!(health(&better).unwrap().capacity_percent, Some(100));
+    }
+
+    #[test]
+    fn a_falling_trend_is_projected_to_the_eighty_percent_mark() {
+        let day = 24 * 3_600_000u64;
+        // About 0.2 h less per charge each day, from 70 h: 56 h (80%) is
+        // reached a little after the last cycle at day 60.
+        let aged = [cycle(0, 70.0), cycle(10, 70.0), cycle(30, 66.0), cycle(45, 60.0), cycle(60, 60.0)];
+        let at = fade_forecast(&aged).expect("a falling trend");
+        assert!(at > 60 * day && at < 120 * day, "{} days", at / day);
+        // Not falling, or too short a record: nothing to say.
+        let better = [cycle(0, 50.0), cycle(20, 50.0), cycle(40, 70.0), cycle(60, 70.0)];
+        assert_eq!(fade_forecast(&better), None);
+        assert_eq!(fade_forecast(&[cycle(0, 70.0), cycle(4, 60.0), cycle(8, 50.0), cycle(12, 40.0)]), None);
     }
 
     #[test]

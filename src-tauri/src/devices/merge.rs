@@ -294,6 +294,7 @@ pub(super) fn snapshot_from_readings(mut merged: Vec<DeviceReading>) -> DeviceSn
 
     for reading in &mut merged {
         catalog::enrich(reading);
+        reading.trust = super::trust::of(reading);
     }
 
     // Stable-ish order: OK first, then by brand label.

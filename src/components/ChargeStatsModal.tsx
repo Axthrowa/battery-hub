@@ -10,6 +10,8 @@ import { formatRuntime, remainingEstimate } from "../lib/chargeStats";
 import { levelRange } from "../lib/history";
 import { levelColor } from "./BatteryRing";
 import { BatteryChart } from "./BatteryTrend";
+import { TrustBadge } from "./TrustBadge";
+import { chargeProgress } from "../lib/chargePhase";
 import { intlLocale } from "../i18n/locales";
 
 interface ChargeStatsModalProps {
@@ -117,6 +119,13 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
     .filter((rate) => rate.ms >= 20 * 60_000 && rate.perHour > 0)
     .sort((a, b) => a.hz - b.hz);
   const fastest = rates.reduce((max, rate) => Math.max(max, rate.perHour), 0);
+  const games = Object.entries(device.drainByGame ?? {})
+    .map(([exe, [points, ms]]) => ({ exe: exe.replace(/\.exe$/i, ""), perHour: ms > 0 ? (points / ms) * 3_600_000 : 0, ms }))
+    .filter((game) => game.ms >= 20 * 60_000 && game.perHour > 0)
+    .sort((a, b) => b.perHour - a.perHour)
+    .slice(0, 8);
+  const hungriest = games.reduce((max, game) => Math.max(max, game.perHour), 0);
+  const progress = device.ok && device.charging && !device.full ? chargeProgress(samples, level) : null;
 
   return (
     <div
@@ -148,13 +157,23 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
             <span>{level != null ? levelNumber(device) : "—"}</span>
           </div>
           <div className="min-w-0 flex-1">
-            <p className="stats-brand">{device.brandLabel}</p>
+            <p className="stats-brand">
+              {device.brandLabel} <TrustBadge trust={device.trust} />
+            </p>
             <h2 id="charge-stats-title" className="stats-name">
               {name}
             </h2>
             <p className="stats-state">
               <span className="stats-dot" />
               {stateLabel}
+              {progress ? (
+                <span className="stats-left">
+                  {progress.minutesToFull != null
+                    ? t("statsFullIn", { time: duration(progress.minutesToFull * 60_000) })
+                    : null}
+                  <em>{progress.phase === "trickle" ? t("statsTrickle") : t("statsFast")}</em>
+                </span>
+              ) : null}
               {remaining != null && !device.charging ? (
                 <span className="stats-left">
                   {t("statsLeft", { time: duration(remaining) })}
@@ -234,6 +253,13 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
                 <span className="stats-bar is-health" aria-hidden>
                   <span style={{ width: `${Math.min(100, device.healthPercent)}%` }} />
                 </span>
+                <span className="stats-tile-sub">
+                  {device.healthFadeAtMs
+                    ? t("healthFadeAt", {
+                        date: new Date(device.healthFadeAtMs).toLocaleDateString(intlLocale(locale), { month: "long", year: "numeric" }),
+                      })
+                    : t("healthNoFade")}
+                </span>
               </>
             ) : (
               <span className="stats-tile-sub">{t("healthNotYet")}</span>
@@ -254,6 +280,25 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
                     <span style={{ width: `${fastest ? (rate.perHour / fastest) * 100 : 0}%` }} />
                   </span>
                   <span className="stats-rate-value">{t("statsPerHour", { points: rate.perHour.toFixed(1) })}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
+        {games.length ? (
+          <section className="stats-card" aria-labelledby="drain-by-game-title">
+            <h3 id="drain-by-game-title" className="stats-card-title">
+              {t("statsDrainByGame")}
+            </h3>
+            <ul className="stats-rates is-games">
+              {games.map((game) => (
+                <li key={game.exe}>
+                  <span className="stats-rate-hz" title={game.exe}>{game.exe}</span>
+                  <span className="stats-bar" aria-hidden>
+                    <span style={{ width: `${hungriest ? (game.perHour / hungriest) * 100 : 0}%` }} />
+                  </span>
+                  <span className="stats-rate-value">{t("statsPerHour", { points: game.perHour.toFixed(1) })}</span>
                 </li>
               ))}
             </ul>

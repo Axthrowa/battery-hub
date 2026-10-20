@@ -1,8 +1,6 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
-import React from "react";
+import React, { Suspense, lazy } from "react";
 import ReactDOM from "react-dom/client";
-import App from "./App";
-import { TrayPopover } from "./components/TrayPopover";
 import { SettingsProvider, applyStoredTheme } from "./context/SettingsContext";
 import "./i18n";
 import "./styles.css";
@@ -10,11 +8,26 @@ import "./styles.css";
 applyStoredTheme();
 
 const trayCard = window.location.hash === "#tray";
+const hud = window.location.hash === "#hud";
+// The HUD window is transparent: only its rows are painted.
+if (hud) document.documentElement.classList.add("is-hud");
+
+// Each window loads only its own code: the tray card and the HUD do not
+// parse the whole dashboard, so they open faster and stay lighter.
+const View = lazy(() =>
+  trayCard
+    ? import("./components/TrayPopover").then((m) => ({ default: m.TrayPopover }))
+    : hud
+      ? import("./components/Hud").then((m) => ({ default: m.Hud }))
+      : import("./App"),
+);
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <SettingsProvider>
-      {trayCard ? <TrayPopover /> : <App />}
+      <Suspense fallback={null}>
+        <View />
+      </Suspense>
     </SettingsProvider>
   </React.StrictMode>,
 );

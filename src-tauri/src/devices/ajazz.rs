@@ -267,9 +267,10 @@ pub fn receiver_present() -> bool {
 }
 
 pub fn read_all() -> Vec<DeviceReading> {
-    // Enumerate + open + probe inside ONE with_api lock so reset_devices
-    // cannot invalidate paths between list and open.
-    match hid::with_api(|api| {
+    // The list is copied under the shared HID lock and the receivers are
+    // probed after it is let go. Paths are the OS device paths, which a later
+    // re-enumeration does not invalidate.
+    let listed = hid::with_api(|api| {
         let mut ranked: Vec<(i32, CString, String, u16, u16)> = api
             .device_list()
             .filter(|d| name_looks_ajazz(d))
@@ -284,7 +285,13 @@ pub fn read_all() -> Vec<DeviceReading> {
             })
             .collect();
         ranked.sort_by_key(|(score, _, _, _, _)| Reverse(*score));
-
+        ranked
+    });
+    let ranked = match listed {
+        Ok(ranked) => ranked,
+        Err(e) => return vec![DeviceReading::failed(Brand::ajazz(), PRODUCT_FALLBACK, "", e, false)],
+    };
+    {
         if ranked.is_empty() {
             return vec![DeviceReading::failed(
                 Brand::ajazz(),
@@ -297,7 +304,7 @@ pub fn read_all() -> Vec<DeviceReading> {
 
         let mut out = Vec::new();
         for (_, path, product, vid, pid) in &ranked {
-            if let Ok(dev) = api.open_path(path) {
+            if let Ok(dev) = hid::open(path) {
                 if let Some((percent, on_air)) = read_aj_series_battery(&dev) {
                     let brand = Brand::identify(*vid, "Ajazz", product);
                     let wired = cable_mouse(*pid);
@@ -374,15 +381,6 @@ pub fn read_all() -> Vec<DeviceReading> {
         } else {
             out
         }
-    }) {
-        Ok(r) => r,
-        Err(e) => vec![DeviceReading::failed(
-            Brand::ajazz(),
-            PRODUCT_FALLBACK,
-            "",
-            e,
-            false,
-        )],
     }
 }
 

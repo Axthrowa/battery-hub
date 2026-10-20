@@ -66,6 +66,8 @@ pub struct DeviceReading {
     pub unverified: bool,
     /// Which kind of source produced this, one of the `RANK_*` constants.
     pub rank: u8,
+    /// How far the reading can be trusted, for the badge on the card.
+    pub trust: super::trust::Trust,
     /// USB ids of the hardware behind the reading, `0` where a reader cannot
     /// say (Bluetooth names, COM ports). Two sources describing the same ids
     /// are the same device however differently they spell its name.
@@ -104,6 +106,9 @@ pub struct DeviceReading {
     /// That drain by the mouse's report rate: Hz to (points, ms).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub drain_by_rate: BTreeMap<u16, (u32, u64)>,
+    /// That drain while each game ran, by executable (lower case).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub drain_by_game: BTreeMap<String, (u32, u64)>,
     /// True once the device has begun its next charge and the runtime is final.
     pub battery_runtime_complete: bool,
     /// The key its charge history and battery history are kept under, so the
@@ -116,6 +121,8 @@ pub struct DeviceReading {
     /// enough cycles have been measured.
     pub hours_per_full: Option<f32>,
     pub health_percent: Option<u8>,
+    /// When capacity is expected to fall below 80%, from the cycle trend.
+    pub health_fade_at_ms: Option<u64>,
     /// Firmware version, where the vendor protocol reports one.
     pub firmware: Option<String>,
     /// Sensor settings read back from a mouse that exposes them.
@@ -161,11 +168,14 @@ impl DeviceReading {
             drain_points: None,
             drain_ms: None,
             drain_by_rate: BTreeMap::new(),
+            drain_by_game: BTreeMap::new(),
+            trust: Default::default(),
             battery_runtime_complete: false,
             history_key: None,
             low_threshold: None,
             hours_per_full: None,
             health_percent: None,
+            health_fade_at_ms: None,
             firmware: None,
             mouse_config: None,
             transport: transport.into(),
@@ -321,11 +331,14 @@ impl DeviceReading {
             drain_points: None,
             drain_ms: None,
             drain_by_rate: BTreeMap::new(),
+            drain_by_game: BTreeMap::new(),
+            trust: Default::default(),
             battery_runtime_complete: false,
             history_key: None,
             low_threshold: None,
             hours_per_full: None,
             health_percent: None,
+            health_fade_at_ms: None,
             firmware: None,
             mouse_config: None,
             transport: transport.into(),

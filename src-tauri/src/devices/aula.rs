@@ -317,10 +317,12 @@ fn cached_label(info: &DeviceInfo) -> String {
 /// Every Aula radio currently plugged in — no PID table, so a keyboard bought
 /// later is found the moment it is paired.
 pub fn read_all() -> Vec<DeviceReading> {
-    hid::with_api(|api| {
+    // Opened and read outside the shared HID lock; see `hid::infos`.
+    let interfaces = hid::infos(|info| AULA_VIDS.contains(&info.vendor_id()));
+    {
         let mut out = Vec::new();
         let mut queried: Vec<(u16, u16, i32)> = Vec::new();
-        for info in api.device_list() {
+        for info in &interfaces {
             if !AULA_VIDS.contains(&info.vendor_id()) || !is_compx_usage_page(info.usage_page()) {
                 continue;
             }
@@ -330,7 +332,7 @@ pub fn read_all() -> Vec<DeviceReading> {
             }
             queried.push(key);
 
-            let Ok(dev) = api.open_path(info.path()) else {
+            let Ok(dev) = hid::open(info.path()) else {
                 continue;
             };
             let _ = dev.set_blocking_mode(false);
@@ -408,8 +410,7 @@ pub fn read_all() -> Vec<DeviceReading> {
         }
         fold_cable_into_receiver(&mut out);
         out
-    })
-    .unwrap_or_default()
+    }
 }
 
 /// An F75 on its cable also enumerates as a BY Tech keyboard (258A:010C)
