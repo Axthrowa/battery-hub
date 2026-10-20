@@ -25,6 +25,7 @@ mod store;
 mod tray;
 mod tray_battery;
 mod updater;
+mod webhook;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -312,6 +313,7 @@ pub fn run() {
             push::push_secret_status,
             push::set_push_secret,
             push::test_push,
+            webhook::test_webhook,
             commands::audio_outputs,
             commands::set_audio_settings,
             report::learned_share_preview,

@@ -300,7 +300,14 @@ export interface AlertSettings {
   pushReminder: boolean;
   /** Card identity to history key; these devices stay out of the tray and its alerts. */
   hiddenDevices: Record<string, string>;
+  /** A smart-plug address told about charge events; see `webhook.rs`. */
+  webhookUrl: string;
+  webhookTrigger: WebhookTrigger;
 }
+
+export type WebhookTrigger = "off" | "eighty" | "full";
+/** Sends a test event to the address. Rejects with the reason. */
+export const testWebhook = (url: string) => invoke<void>("test_webhook", { url });
 
 export type PushChannel = "off" | "ntfy" | "pushover";
 export type PushSecretName = "ntfyTopic" | "pushoverToken" | "pushoverUser";

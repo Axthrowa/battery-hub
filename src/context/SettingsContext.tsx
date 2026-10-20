@@ -12,7 +12,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { BACKGROUNDS, DEFAULT_ACCENT, DEFAULT_BACKGROUND } from "../i18n/resources";
 import type { Background, Locale } from "../i18n/resources";
-import type { PushChannel } from "../lib/bridge";
+import type { PushChannel, WebhookTrigger } from "../lib/bridge";
 import { isLocale } from "../i18n/locales";
 import { sanitizePinned } from "../lib/deviceOrder";
 import { DEFAULT_GAME_PROFILES, sanitizeGameProfiles } from "../lib/gameProfile";
@@ -94,6 +94,9 @@ export interface Settings {
   /** Cards kept out of sight, card identity to history key: the tray leaves
    *  them out of its icon and its alerts too. */
   hiddenDevices: Record<string, string>;
+  /** Smart plug / home automation: the address and which charge event. */
+  webhookUrl: string;
+  webhookTrigger: WebhookTrigger;
   /** Names of the chosen sound files, for showing which is which. The files
    *  themselves live beside the settings, written by Rust. */
   soundFileFull: string | null;
@@ -137,6 +140,8 @@ const DEFAULTS: Settings = {
   gameProfiles: DEFAULT_GAME_PROFILES,
   pinnedDevices: [],
   hiddenDevices: {},
+  webhookUrl: "",
+  webhookTrigger: "off",
   soundFileFull: null,
   soundFileLow: null,
   backgroundImage: null,
@@ -286,6 +291,8 @@ function sanitize(raw: unknown): Settings {
     gameProfiles: sanitizeGameProfiles(value.gameProfiles),
     pinnedDevices: sanitizePinned(value.pinnedDevices),
     hiddenDevices: stringMap(value.hiddenDevices),
+    webhookUrl: typeof value.webhookUrl === "string" && value.webhookUrl.length <= 500 ? value.webhookUrl.trim() : "",
+    webhookTrigger: value.webhookTrigger === "eighty" || value.webhookTrigger === "full" ? value.webhookTrigger : "off",
     soundFileFull: fileName(value.soundFileFull),
     soundFileLow: fileName(value.soundFileLow),
     backgroundImage: dataUri(value.backgroundImage),
@@ -394,6 +401,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       pushFull: settings.pushFull,
       pushReminder: settings.pushReminder,
       hiddenDevices: settings.hiddenDevices,
+      webhookUrl: settings.webhookUrl,
+      webhookTrigger: settings.webhookTrigger,
     });
   }, [
     ready,
@@ -410,6 +419,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     settings.pushFull,
     settings.pushReminder,
     settings.hiddenDevices,
+    settings.webhookUrl,
+    settings.webhookTrigger,
   ]);
 
   useEffect(() => {

@@ -238,6 +238,17 @@ until the device's own measured use supports it.
 - **Alert sounds.** Your own WAV, or one of the Windows sounds this machine
   has, for each of "charge complete" and "low battery".
 
+## Smart plug
+
+**Settings → Alerts → Smart plug** sends a JSON POST to an address you choose
+when a device reaches 80% or finishes charging. The address can be a Home
+Assistant webhook or a Shelly or Tuya bridge, so the plug can switch the
+charger off; Battery Hub cannot stop a charge by itself.
+
+- The body is `{app, event: "eighty" | "full", device, id, percent, atMs}`.
+- Only http(s) addresses are called, with no credentials in the address, no
+  redirects and a 10 s timeout.
+
 ## Playing games
 
 - **Tray number.** The tray icon shows the lowest battery level. It is red
