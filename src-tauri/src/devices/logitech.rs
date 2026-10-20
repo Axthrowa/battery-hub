@@ -266,6 +266,13 @@ fn lookup_feature(dev: &HidDevice, device_index: u8, feature_id: u16) -> Result<
     Ok((index != 0).then_some(index))
 }
 
+/// State of charge from UnifiedBattery on a device addressed directly (a
+/// headset's own dongle answers as device index 0xFF), for `logitech_headset`.
+pub(super) fn unified_battery_direct(dev: &HidDevice, device_index: u8) -> Option<(u8, bool)> {
+    let index = get_feature_index(dev, device_index, FEAT_UNIFIED_BATTERY)?;
+    read_unified_battery(dev, device_index, index)
+}
+
 /// 0x1004 UnifiedBattery.get_battery_info (function 1).
 fn read_unified_battery(dev: &HidDevice, device_index: u8, feat_index: u8) -> Option<(u8, bool)> {
     let mut msg = [0u8; LONG_LEN];

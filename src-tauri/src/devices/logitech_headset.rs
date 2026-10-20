@@ -4,6 +4,9 @@
 //!
 //! - G533 / G535 / G633–G935 / G733 / G PRO (X): HID++ 2.0, but they report
 //!   the cell voltage, which a per-model discharge curve turns into percent.
+//! - G735: HID++ 2.0 UnifiedBattery (0x1004), which reports the state of
+//!   charge itself; G HUB's own device data marks it `unifiedBattery` and
+//!   `useRealSoc`, unlike the voltage-curve models above.
 //! - G930: one vendor feature report.
 //! - PRO X 2 LIGHTSPEED: the "Centurion" frames, with a bridge to the
 //!   headset behind the dongle, and an older fixed frame as fallback.
@@ -108,6 +111,14 @@ fn hidpp_voltage(dev: &HidDevice, info: &DeviceInfo) -> Option<Outcome> {
         }
     }
     None
+}
+
+/// The headset's dongle answers as HID++ device index 0xFF.
+const HIDPP_DIRECT: u8 = 0xFF;
+
+fn hidpp_unified(dev: &HidDevice, _: &DeviceInfo) -> Option<Outcome> {
+    let (percent, charging) = super::logitech::unified_battery_direct(dev, HIDPP_DIRECT)?;
+    Some(Outcome::Level { percent, charging })
 }
 
 // ---------------------------------------------------------------------------
@@ -377,6 +388,7 @@ pub const MODELS: &[Model] = &[
     headset(&[0x0AA7], "Logitech G PRO", None, Some(0xFF43), hidpp_voltage),
     headset(&[0x0AAA, 0x0ABA], "Logitech G PRO X", None, Some(0xFF43), hidpp_voltage),
     headset(&[0x0AFB, 0x0AFC], "Logitech G PRO X 2", None, Some(0xFF43), hidpp_voltage),
+    headset(&[0x0AD8], "Logitech G735", None, Some(0xFF43), hidpp_unified),
     headset(&[0x0A1F], "Logitech G930", None, Some(0xFF00), g930),
     headset(&[0x0AF7], "Logitech G PRO X 2 LIGHTSPEED", Some(3), Some(0xFFA0), pro_x2_lightspeed),
     headset(&[0x0B18], "Logitech G522 LIGHTSPEED", Some(3), Some(0xFFA0), g522),
