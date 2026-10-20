@@ -151,6 +151,23 @@ pub(crate) fn minutes_at(device: &DeviceReading, hz: Option<u16>) -> Option<Rate
     estimated_minutes_left(device).map(|minutes| RateEstimate { minutes, guessed: hz.is_some() })
 }
 
+/// Minutes left in this game: what the device has used in that game's own
+/// matches, once there is enough of it; else the estimate at the rate.
+pub(crate) fn minutes_in_game(device: &DeviceReading, exe: &str, hz: Option<u16>) -> Option<RateEstimate> {
+    let left = device.percent.filter(|p| *p > 0)?;
+    if !device.ok || device.charging {
+        return None;
+    }
+    let learned = device
+        .drain_by_game
+        .get(&exe.to_ascii_lowercase())
+        .and_then(|(points, ms)| drain_rate(Some(*points), Some(*ms), 3, 20 * 60_000));
+    match learned {
+        Some(rate) => Some(RateEstimate { minutes: (f64::from(left) / rate / 60_000.0).round() as u32, guessed: false }),
+        None => minutes_at(device, hz),
+    }
+}
+
 pub(crate) fn public_device(device: &DeviceReading) -> PublicDevice {
     let threshold = device.low_threshold.unwrap_or_else(|| default_low_threshold(device.kind));
     let percent = device.percent.filter(|_| device.ok);

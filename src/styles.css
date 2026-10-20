@@ -942,6 +942,8 @@ select optgroup {
 .stats-rates { display: grid; gap: 7px; margin: 9px 0 0; padding: 0; list-style: none; }
 .stats-rates li { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; gap: 10px; font-size: 12px; }
 .stats-rate-hz { color: var(--ui-text); font-weight: 700; font-variant-numeric: tabular-nums; }
+.stats-rates.is-games li { grid-template-columns: 110px minmax(0, 1fr) auto; }
+.stats-rates.is-games .stats-rate-hz { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stats-rate-value { color: var(--ui-muted); font-variant-numeric: tabular-nums; }
 @media (max-width: 420px) { .stats-tiles { grid-template-columns: minmax(0, 1fr); } }
 .device-image-button {

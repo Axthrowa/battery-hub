@@ -106,6 +106,9 @@ pub struct DeviceReading {
     /// That drain by the mouse's report rate: Hz to (points, ms).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub drain_by_rate: BTreeMap<u16, (u32, u64)>,
+    /// That drain while each game ran, by executable (lower case).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub drain_by_game: BTreeMap<String, (u32, u64)>,
     /// True once the device has begun its next charge and the runtime is final.
     pub battery_runtime_complete: bool,
     /// The key its charge history and battery history are kept under, so the
@@ -165,6 +168,7 @@ impl DeviceReading {
             drain_points: None,
             drain_ms: None,
             drain_by_rate: BTreeMap::new(),
+            drain_by_game: BTreeMap::new(),
             trust: Default::default(),
             battery_runtime_complete: false,
             history_key: None,
@@ -327,6 +331,7 @@ impl DeviceReading {
             drain_points: None,
             drain_ms: None,
             drain_by_rate: BTreeMap::new(),
+            drain_by_game: BTreeMap::new(),
             trust: Default::default(),
             battery_runtime_complete: false,
             history_key: None,

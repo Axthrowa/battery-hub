@@ -84,6 +84,8 @@ export interface DeviceReading {
   drainMs?: number | null;
   /** That drain by the mouse's report rate: Hz to [points, ms]. */
   drainByRate?: Record<string, [number, number]>;
+  /** The same drain while each game ran, by executable. */
+  drainByGame?: Record<string, [number, number]>;
   batteryRuntimeComplete?: boolean;
   /** The key the tray keeps this device's histories and warning level under. */
   historyKey?: string | null;

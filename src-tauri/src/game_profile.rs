@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_notification::NotificationExt;
 
-use crate::api::{minutes_at, RateEstimate};
+use crate::api::{minutes_in_game, RateEstimate};
 use crate::devices::{self, DeviceReading, MouseChange, MouseConfig};
 use crate::notify::{can_alert_for, is_hidden};
 use crate::{now_ms, LockExt, Shared};
@@ -344,6 +344,7 @@ pub(crate) fn estimates(
     devices: &[DeviceReading],
     raised: &HashMap<String, u16>,
     match_minutes: u16,
+    exe: &str,
     skip: impl Fn(&DeviceReading) -> bool,
 ) -> Vec<GameEstimate> {
     devices
@@ -354,7 +355,7 @@ pub(crate) fn estimates(
                 .mouse_config
                 .as_ref()
                 .and_then(|config| raised.get(&config.target).copied().or(config.polling_hz));
-            let RateEstimate { minutes, guessed } = minutes_at(device, rate)?;
+            let RateEstimate { minutes, guessed } = minutes_in_game(device, exe, rate)?;
             Some(GameEstimate {
                 name: device.display_name(),
                 history_key: device.history_key.clone(),
@@ -668,7 +669,7 @@ fn save_restore(app: &AppHandle, before: &HashMap<String, Before>) {
 
 fn active_game(shared: &Shared, game: &Running) -> ActiveGame {
     let devices = shared.last_snapshot.locked().clone().map(|s| s.devices).unwrap_or_default();
-    let found = estimates(&devices, &game.raised, game.rule.match_minutes, |device| {
+    let found = estimates(&devices, &game.raised, game.rule.match_minutes, &game.rule.exe, |device| {
         is_hidden(shared, device, &devices)
     });
     ActiveGame {
@@ -816,16 +817,21 @@ mod tests {
         mouse.drain_by_rate.insert(1000, (6, 2 * 3_600_000));
         mouse.drain_by_rate.insert(4000, (30, 3_600_000));
         let raised = HashMap::from([("logitech:c547:1".to_string(), 4000)]);
-        let found = estimates(std::slice::from_ref(&mouse), &raised, 30, |_| false);
+        let found = estimates(std::slice::from_ref(&mouse), &raised, 30, "tslgame.exe", |_| false);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].rate_hz, Some(4000));
         assert_eq!(found[0].minutes, 30, "15 points at 30 an hour");
         assert!(!found[0].guessed);
         assert!(!found[0].short, "30 minutes lasts a 30-minute match");
-        let found = estimates(std::slice::from_ref(&mouse), &raised, 35, |_| false);
+        let found = estimates(std::slice::from_ref(&mouse), &raised, 35, "tslgame.exe", |_| false);
         assert!(found[0].short);
-        let desktop = estimates(std::slice::from_ref(&mouse), &HashMap::new(), 35, |_| false);
+        let desktop = estimates(std::slice::from_ref(&mouse), &HashMap::new(), 35, "tslgame.exe", |_| false);
         assert_eq!(desktop[0].minutes, 300, "at its own 1000 Hz");
+        // What PUBG itself has cost wins over the rate's estimate: 45 points
+        // an hour there, so 15% is 20 minutes.
+        mouse.drain_by_game.insert("tslgame.exe".into(), (45, 3_600_000));
+        let in_game = estimates(std::slice::from_ref(&mouse), &raised, 30, "TslGame.exe", |_| false);
+        assert_eq!((in_game[0].minutes, in_game[0].guessed), (20, false));
     }
 
     #[test]
