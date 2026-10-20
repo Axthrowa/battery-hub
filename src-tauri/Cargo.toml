@@ -26,7 +26,9 @@ tauri-plugin-store = "2.4.4"
 tauri-plugin-autostart = "2.5.1"
 tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"
-tauri-plugin-updater = "2"
+# No "zip": updates are the NSIS installer itself, so the zip extractor (and
+# its RUSTSEC-2026-0367..0369 symlink/permission issues) never needs to ship.
+tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls", "system-proxy"] }
 tauri-plugin-global-shortcut = "2"
 # Local time for the evening charge reminder and the CSV export.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
