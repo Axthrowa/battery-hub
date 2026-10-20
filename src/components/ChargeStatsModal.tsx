@@ -237,6 +237,13 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
                 <span className="stats-bar is-health" aria-hidden>
                   <span style={{ width: `${Math.min(100, device.healthPercent)}%` }} />
                 </span>
+                <span className="stats-tile-sub">
+                  {device.healthFadeAtMs
+                    ? t("healthFadeAt", {
+                        date: new Date(device.healthFadeAtMs).toLocaleDateString(intlLocale(locale), { month: "long", year: "numeric" }),
+                      })
+                    : t("healthNoFade")}
+                </span>
               </>
             ) : (
               <span className="stats-tile-sub">{t("healthNotYet")}</span>

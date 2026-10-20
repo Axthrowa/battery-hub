@@ -92,6 +92,8 @@ export interface DeviceReading {
   /** Hours of use per full charge lately, and the capacity that implies. Estimates. */
   hoursPerFull?: number | null;
   healthPercent?: number | null;
+  /** When capacity should fall below 80%, from the cycle trend (an estimate). */
+  healthFadeAtMs?: number | null;
   /** Firmware version, where the vendor protocol reports one. */
   firmware?: string | null;
   /** Sensor settings, for mice that let them be read back. */

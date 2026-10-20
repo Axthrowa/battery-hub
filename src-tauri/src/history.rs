@@ -99,6 +99,43 @@ const MIN_HEALTH_CYCLES: usize = 4;
 pub(crate) struct Health {
     pub(crate) hours_per_full: f32,
     pub(crate) capacity_percent: Option<u8>,
+    /// When the trend reaches 80% of the first cycles' runtime, the usual
+    /// end-of-life mark for a lithium cell; `None` without a falling trend.
+    pub(crate) fade_at_ms: Option<u64>,
+}
+
+/// Further out than this the line says nothing worth showing.
+const MAX_FORECAST_MS: u64 = 5 * 365 * 24 * 3_600_000;
+
+/// A least-squares line through hours per full charge over time, and the
+/// moment it crosses 80% of the earliest cycles' figure.
+pub(crate) fn fade_forecast(cycles: &[CycleRecord]) -> Option<u64> {
+    let first = cycles.first()?.ended_ms;
+    let last = cycles.last()?.ended_ms;
+    if cycles.len() < MIN_HEALTH_CYCLES || last.saturating_sub(first) < MIN_HEALTH_SPAN_MS {
+        return None;
+    }
+    let points: Vec<(f64, f64)> = cycles
+        .iter()
+        .map(|c| ((c.ended_ms - first) as f64, f64::from(c.hours_per_full())))
+        .collect();
+    let n = points.len() as f64;
+    let mean_x = points.iter().map(|p| p.0).sum::<f64>() / n;
+    let mean_y = points.iter().map(|p| p.1).sum::<f64>() / n;
+    let spread: f64 = points.iter().map(|p| (p.0 - mean_x).powi(2)).sum();
+    if spread <= 0.0 {
+        return None;
+    }
+    let slope = points.iter().map(|p| (p.0 - mean_x) * (p.1 - mean_y)).sum::<f64>() / spread;
+    if slope >= 0.0 {
+        return None;
+    }
+    let k = (cycles.len() / 2).clamp(1, 3);
+    let baseline = f64::from(median(cycles[..k].iter().map(|c| c.hours_per_full()).collect()));
+    let intercept = mean_y - slope * mean_x;
+    let crossing = (0.8 * baseline - intercept) / slope;
+    let at = first as f64 + crossing.max((last - first) as f64);
+    (at - last as f64 <= MAX_FORECAST_MS as f64).then_some(at as u64)
 }
 
 fn median(mut values: Vec<f32>) -> f32 {
@@ -129,6 +166,7 @@ pub(crate) fn health(cycles: &[CycleRecord]) -> Option<Health> {
     Some(Health {
         hours_per_full,
         capacity_percent,
+        fade_at_ms: fade_forecast(cycles),
     })
 }
 
@@ -498,6 +536,7 @@ pub(crate) fn apply_charge_history(
             if let Some(found) = health(&entry.cycles) {
                 device.hours_per_full = Some(found.hours_per_full);
                 device.health_percent = found.capacity_percent;
+                device.health_fade_at_ms = found.fade_at_ms;
             }
         }
     }
@@ -689,6 +728,20 @@ mod tests {
         // A battery that lasts longer than it used to is not over 100%.
         let better = [cycle(0, 50.0), cycle(20, 50.0), cycle(40, 70.0), cycle(60, 70.0)];
         assert_eq!(health(&better).unwrap().capacity_percent, Some(100));
+    }
+
+    #[test]
+    fn a_falling_trend_is_projected_to_the_eighty_percent_mark() {
+        let day = 24 * 3_600_000u64;
+        // About 0.2 h less per charge each day, from 70 h: 56 h (80%) is
+        // reached a little after the last cycle at day 60.
+        let aged = [cycle(0, 70.0), cycle(10, 70.0), cycle(30, 66.0), cycle(45, 60.0), cycle(60, 60.0)];
+        let at = fade_forecast(&aged).expect("a falling trend");
+        assert!(at > 60 * day && at < 120 * day, "{} days", at / day);
+        // Not falling, or too short a record: nothing to say.
+        let better = [cycle(0, 50.0), cycle(20, 50.0), cycle(40, 70.0), cycle(60, 70.0)];
+        assert_eq!(fade_forecast(&better), None);
+        assert_eq!(fade_forecast(&[cycle(0, 70.0), cycle(4, 60.0), cycle(8, 50.0), cycle(12, 40.0)]), None);
     }
 
     #[test]
