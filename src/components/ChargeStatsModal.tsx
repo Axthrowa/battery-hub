@@ -11,6 +11,7 @@ import { levelRange } from "../lib/history";
 import { levelColor } from "./BatteryRing";
 import { BatteryChart } from "./BatteryTrend";
 import { TrustBadge } from "./TrustBadge";
+import { chargeProgress } from "../lib/chargePhase";
 import { intlLocale } from "../i18n/locales";
 
 interface ChargeStatsModalProps {
@@ -118,6 +119,7 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
     .filter((rate) => rate.ms >= 20 * 60_000 && rate.perHour > 0)
     .sort((a, b) => a.hz - b.hz);
   const fastest = rates.reduce((max, rate) => Math.max(max, rate.perHour), 0);
+  const progress = device.ok && device.charging && !device.full ? chargeProgress(samples, level) : null;
 
   return (
     <div
@@ -158,6 +160,14 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
             <p className="stats-state">
               <span className="stats-dot" />
               {stateLabel}
+              {progress ? (
+                <span className="stats-left">
+                  {progress.minutesToFull != null
+                    ? t("statsFullIn", { time: duration(progress.minutesToFull * 60_000) })
+                    : null}
+                  <em>{progress.phase === "trickle" ? t("statsTrickle") : t("statsFast")}</em>
+                </span>
+              ) : null}
               {remaining != null && !device.charging ? (
                 <span className="stats-left">
                   {t("statsLeft", { time: duration(remaining) })}
