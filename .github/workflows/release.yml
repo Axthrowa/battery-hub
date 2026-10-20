@@ -20,6 +20,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The whole history and tags, for the release notes below.
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -52,6 +55,22 @@ jobs:
       - name: cargo test
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
+      # The subject of every commit since the previous tag, merges left out.
+      - name: Release notes
+        id: notes
+        shell: bash
+        run: |
+          previous=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          range=${previous:+$previous..}$GITHUB_REF_NAME
+          {
+            echo "body<<NOTES_END"
+            echo "Setup installs and updates itself; portable runs from any folder without installing."
+            echo
+            echo "Changes${previous:+ since $previous}:"
+            git log --no-merges --pretty='- %s' "$range" | grep -v '^- Merge ' | head -60
+            echo NOTES_END
+          } >> "$GITHUB_OUTPUT"
+
       - uses: tauri-apps/tauri-action@v0
         env:
           # A fine-grained token with Contents read/write on the releases
@@ -69,7 +88,7 @@ jobs:
           releaseCommitish: main
           tagName: ${{ github.ref_name }}
           releaseName: Battery Hub ${{ github.ref_name }}
-          releaseBody: "Setup installs and updates itself; portable runs from any folder without installing. Installed copies offer this update from Settings → General once the release is published."
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
           includeUpdaterJson: true
           args: --config src-tauri/tauri.release.conf.json
