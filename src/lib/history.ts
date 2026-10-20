@@ -8,7 +8,7 @@ export type HistorySample = [number, number, number];
  * so a longer silence is a gap in the record — asleep, switched off, or the
  * app not running — and the line breaks there rather than inventing a slope.
  */
-export const GAP_MS = 45 * 60_000;
+const GAP_MS = 45 * 60_000;
 /** The same for readings thinned to one an hour (see `hourly`). */
 export const HOURLY_GAP_MS = 2 * 60 * 60_000;
 

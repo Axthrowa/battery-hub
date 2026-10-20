@@ -7,7 +7,7 @@ const FOCUSABLE =
 /** Open dialogs, innermost last: only that one answers Tab and Escape. */
 const stack: HTMLElement[] = [];
 
-export function focusableIn(root: HTMLElement): HTMLElement[] {
+function focusableIn(root: HTMLElement): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
     (element) => !element.closest("[hidden],[inert]") && element.getClientRects().length > 0,
   );

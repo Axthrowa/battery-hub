@@ -3,7 +3,7 @@
 type Link = "radio" | "bluetooth" | "usb" | "wifi";
 
 /** Which link a reading's transport names, if any we draw. */
-export function transportLink(transport: string): Link | null {
+function transportLink(transport: string): Link | null {
   const t = transport.toLowerCase();
   if (/2[.,]4|wireless usb|dongle|receiver|lightspeed|hyperspeed/.test(t)) return "radio";
   if (/bluetooth|\bble\b/.test(t)) return "bluetooth";
