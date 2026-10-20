@@ -1340,6 +1340,29 @@ export function SettingsModal({ open, onClose, requestImage }: SettingsModalProp
                 onChange={(value) => void update({ translucent: value })}
               />
             </div>
+            <div className="mt-3">
+              <Toggle
+                label={t("hudEnabled")}
+                hint={t("hudEnabledHint")}
+                checked={settings.hudEnabled}
+                onChange={(value) => void update({ hudEnabled: value })}
+              />
+              {settings.hudEnabled ? (
+                <label className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-white/5 bg-ink-800/60 px-3 py-2 text-xs text-neutral-300">
+                  <span>{t("hudOpacity")}</span>
+                  <input
+                    type="range"
+                    min={30}
+                    max={100}
+                    step={5}
+                    value={settings.hudOpacity}
+                    onChange={(event) => void update({ hudOpacity: Number(event.target.value) })}
+                    className="w-40 accent-[var(--color-accent)]"
+                  />
+                  <span className="w-9 text-right tabular-nums">%{settings.hudOpacity}</span>
+                </label>
+              ) : null}
+            </div>
           </Section>
 
           <Section title={t("accentColor")}>

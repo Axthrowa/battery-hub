@@ -26,6 +26,7 @@ import {
   setAudioSettings,
   setAutoUpdateCheck,
   setGameProfiles,
+  setHud,
   setNotificationSound,
   setPollSeconds,
 } from "../lib/bridge";
@@ -49,6 +50,9 @@ export interface Settings {
   interfaceTheme: InterfaceTheme;
   /** Panels see-through like the glass style, in whichever style is chosen. */
   translucent: boolean;
+  /** The always-on-top mini HUD window and its opacity (30–100). */
+  hudEnabled: boolean;
+  hudOpacity: number;
   deviceColumns: 1 | 2;
   /** Hex from `ACCENTS`, or any colour previously stored. */
   accent: string;
@@ -113,6 +117,8 @@ const DEFAULTS: Settings = {
   theme: "dark",
   interfaceTheme: "classic",
   translucent: false,
+  hudEnabled: false,
+  hudOpacity: 85,
   deviceColumns: 2,
   accent: DEFAULT_ACCENT,
   background: DEFAULT_BACKGROUND,
@@ -250,6 +256,11 @@ function sanitize(raw: unknown): Settings {
         ? value.interfaceTheme
         : DEFAULTS.interfaceTheme,
     translucent: value.translucent === true,
+    hudEnabled: value.hudEnabled === true,
+    hudOpacity:
+      typeof value.hudOpacity === "number" && Number.isFinite(value.hudOpacity)
+        ? Math.min(100, Math.max(30, Math.round(value.hudOpacity)))
+        : 85,
     deviceColumns: value.deviceColumns === 1 ? 1 : 2,
     accent:
       typeof value.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(value.accent)
@@ -432,6 +443,13 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     if (!ready) return;
     void setGameProfiles(settings.gameProfiles);
   }, [ready, settings.gameProfiles]);
+
+  // Only the dashboard drives the HUD; the HUD and tray card windows share
+  // this provider but must not open or close windows themselves.
+  useEffect(() => {
+    if (!ready || window.location.hash) return;
+    void setHud({ enabled: settings.hudEnabled, opacity: settings.hudOpacity });
+  }, [ready, settings.hudEnabled, settings.hudOpacity]);
 
   // Painted before `ready` too, so the first frame is not the wrong theme.
   useEffect(() => {

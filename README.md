@@ -292,6 +292,10 @@ charger off; Battery Hub cannot stop a charge by itself.
     The overview shows the running game and those devices.
   - **Estimates.** The estimate uses the drain learned at that polling rate.
     A rate not learned yet borrows the nearest learned one and says so.
+- **Mini HUD.** **Settings → Appearance → Always-on-top mini HUD** opens a
+  small window with one line per device. It stays on top, also over
+  borderless full-screen games, and can be dragged anywhere; the spot is
+  remembered. Its opacity is adjustable from 30% to 100%.
 - **Shortcut.** Ctrl+Alt+B opens and closes the battery card from anywhere.
   **Settings → General → Shortcut** sets another combination or turns it
   off. A combination Windows will not give (another app holds it) is refused
