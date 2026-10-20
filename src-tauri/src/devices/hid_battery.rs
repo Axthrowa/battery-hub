@@ -269,10 +269,13 @@ fn keep_best_reading(
 
 /// Probe every HID interface for a standard state-of-charge field.
 pub fn read_all() -> Vec<DeviceReading> {
-    let result = hid::with_api(|api| {
+    // The list is copied out; each interface is opened and read without
+    // holding the shared HID lock, so other readers are not kept waiting.
+    let interfaces = hid::infos(|_| true);
+    {
         let mut seen: HashMap<String, (usize, u8)> = HashMap::new();
         let mut out = Vec::new();
-        for info in api.device_list() {
+        for info in &interfaces {
             let product = info
                 .product_string()
                 .filter(|s| !s.is_empty())
@@ -305,7 +308,7 @@ pub fn read_all() -> Vec<DeviceReading> {
                 continue;
             }
 
-            let Ok(dev) = api.open_path(info.path()) else {
+            let Ok(dev) = hid::open(info.path()) else {
                 continue;
             };
 
@@ -366,8 +369,7 @@ pub fn read_all() -> Vec<DeviceReading> {
             }
         }
         out
-    });
-    result.unwrap_or_default()
+    }
 }
 
 #[cfg(test)]

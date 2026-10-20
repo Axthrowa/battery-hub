@@ -267,7 +267,9 @@ pub fn read_all() -> Vec<DeviceReading> {
         return Vec::new();
     }
 
-    let result = hid::with_api(|api| {
+    // Opened and read outside the shared HID lock; see `hid::infos`.
+    let interfaces = hid::infos(|info| devices.iter().any(|device| device.matches(info)));
+    let result: Vec<DeviceReading> = {
         let mut out = Vec::with_capacity(devices.len());
         for device in &devices {
             // Hardware a dedicated reader speaks for is not merely better read
@@ -283,15 +285,15 @@ pub fn read_all() -> Vec<DeviceReading> {
             // usage page, and only one of them carries the report the scan read.
             // Picking whichever the enumeration happened to list first lands on
             // a static vendor report: a percentage that never moves again.
-            let mut collections: Vec<&DeviceInfo> = api
-                .device_list()
+            let mut collections: Vec<&DeviceInfo> = interfaces
+                .iter()
                 .filter(|info| device.matches(info))
                 .collect();
             collections.sort_by_key(|info| !device.is_exact(info));
 
             let mut reading = None;
             for info in collections {
-                let Ok(handle) = api.open_path(info.path()) else {
+                let Ok(handle) = hid::open(info.path()) else {
                     continue;
                 };
                 let mut buf = [0u8; REPORT_MAX];
@@ -342,9 +344,9 @@ pub fn read_all() -> Vec<DeviceReading> {
             }));
         }
         out
-    });
+    };
 
-    result.unwrap_or_default()
+    result
 }
 
 #[cfg(test)]

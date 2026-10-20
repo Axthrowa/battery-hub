@@ -847,7 +847,9 @@ pub fn read_all() -> Vec<DeviceReading> {
     );
 
     let mut out = Vec::new();
-    let _ = hid::with_api(|api| {
+    // Each receiver is opened and probed outside the shared HID lock; its
+    // HID++ timeouts must not hold up the other readers.
+    {
         for (_, path, product, vid, pid) in &ranked {
             let key = path.to_bytes().to_vec();
             let now = Instant::now();
@@ -858,7 +860,7 @@ pub fn read_all() -> Vec<DeviceReading> {
             if indices.is_empty() {
                 continue;
             }
-            if let Ok(dev) = api.open_path(path) {
+            if let Ok(dev) = hid::open(path) {
                 let (found, answered) = probe_devices(&dev, product, *vid, *pid, &indices);
                 if full {
                     let mut cache = probe_memory().lock().unwrap_or_else(|e| e.into_inner());
@@ -880,7 +882,7 @@ pub fn read_all() -> Vec<DeviceReading> {
                 }
             }
         }
-    });
+    }
 
     if out.is_empty() {
         let (_, _, product, vendor_id, product_id) = &ranked[0];
