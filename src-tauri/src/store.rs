@@ -241,6 +241,8 @@ pub(crate) fn flush_state(app: &AppHandle, reason: &str) -> bool {
     // A quit mid-match must not leave the mouse at the game's rate.
     crate::game_profile::restore_now(app);
     crate::samples::save(app, &shared, now_ms(), true);
+    crate::history::flush_charge_history(app, &shared);
+    crate::hud::save_position(app);
     true
 }
 

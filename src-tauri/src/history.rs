@@ -3,6 +3,7 @@
 //! model in `charge-history.json` by the tray process.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use tauri::AppHandle;
 use tauri_plugin_store::StoreExt;
@@ -138,7 +139,11 @@ pub(crate) fn fade_forecast(cycles: &[CycleRecord]) -> Option<u64> {
     let baseline = f64::from(median(cycles[..k].iter().map(|c| c.hours_per_full()).collect()));
     let intercept = mean_y - slope * mean_x;
     let crossing = (0.8 * baseline - intercept) / slope;
-    let at = first as f64 + crossing.max((last - first) as f64);
+    // Already past the mark: there is no date ahead to warn about.
+    if crossing < (last - first) as f64 {
+        return None;
+    }
+    let at = first as f64 + crossing;
     (at - last as f64 <= MAX_FORECAST_MS as f64).then_some(at as u64)
 }
 
@@ -569,15 +574,39 @@ pub(crate) fn apply_charge_history(
         }
     }
 
-    if changed {
+    // Every poll teaches the drain and time in use; without a periodic save a
+    // restart (an update) lost everything learned since the last charge event.
+    if changed || save_due(LAST_SAVE_MS.load(Ordering::Relaxed), now) {
         save_charge_history(app, &history);
+        LAST_SAVE_MS.store(now, Ordering::Relaxed);
     }
+}
+
+/// How often what the polls taught is written down between charge events.
+const SAVE_EVERY_MS: u64 = 15 * 60 * 1000;
+static LAST_SAVE_MS: AtomicU64 = AtomicU64::new(0);
+
+fn save_due(last_save_ms: u64, now: u64) -> bool {
+    now.saturating_sub(last_save_ms) >= SAVE_EVERY_MS
+}
+
+/// Write the charge history now, at a clean quit.
+pub(crate) fn flush_charge_history(app: &AppHandle, shared: &Shared) {
+    save_charge_history(app, &shared.charge_history.locked());
+    LAST_SAVE_MS.store(crate::now_ms(), Ordering::Relaxed);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::devices;
+
+    #[test]
+    fn the_history_is_saved_every_quarter_hour_between_charge_events() {
+        assert!(save_due(0, SAVE_EVERY_MS), "never saved yet");
+        assert!(!save_due(1_000, 1_000 + SAVE_EVERY_MS - 1));
+        assert!(save_due(1_000, 1_000 + SAVE_EVERY_MS));
+    }
 
     #[test]
     fn one_model_keeps_one_history_across_cable_and_dongle() {
@@ -769,6 +798,9 @@ mod tests {
         // Not falling, or too short a record: nothing to say.
         let better = [cycle(0, 50.0), cycle(20, 50.0), cycle(40, 70.0), cycle(60, 70.0)];
         assert_eq!(fade_forecast(&better), None);
+        // Already below 80% of the first cycles: no date in the past.
+        let faded = [cycle(0, 70.0), cycle(10, 68.0), cycle(30, 55.0), cycle(45, 50.0), cycle(60, 48.0)];
+        assert_eq!(fade_forecast(&faded), None);
         assert_eq!(fade_forecast(&[cycle(0, 70.0), cycle(4, 60.0), cycle(8, 50.0), cycle(12, 40.0)]), None);
     }
 

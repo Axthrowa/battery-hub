@@ -341,8 +341,13 @@ pub(crate) fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mu
         .filter(|key| !shared.alerts.locked().hides(key))
         .collect();
     notify_full_charge(app, shared, snapshot, &finished);
-    for device in snapshot.devices.iter().filter(|d| d.history_key.as_ref().is_some_and(|key| finished.contains(key))) {
-        crate::webhook::fire(shared, crate::webhook::ChargeEvent::Full, device);
+    for device in &snapshot.devices {
+        let Some(key) = device.history_key.as_ref() else { continue };
+        let completed = finished.contains(key);
+        let rearm = full_can_rearm(device.percent, device.charging, completed);
+        if crate::webhook::first_finish(key, completed, rearm) {
+            crate::webhook::fire(shared, crate::webhook::ChargeEvent::Full, device);
+        }
     }
     let shown: Vec<&DeviceReading> =
         eighty.iter().filter(|d| !crate::notify::is_hidden(shared, d, &snapshot.devices)).collect();

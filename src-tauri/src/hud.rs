@@ -4,6 +4,7 @@
 //! dragged anywhere and remembers where; its opacity is a setting.
 
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Mutex;
 
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 
@@ -16,6 +17,9 @@ const MARGIN: f64 = 24.0;
 
 /// Opacity in percent, 30–100.
 static OPACITY: AtomicU8 = AtomicU8::new(85);
+/// Where the HUD was last dragged, not yet written down. A drag fires dozens
+/// of moves a second; the spot is saved once, when the HUD or the app closes.
+static MOVED_TO: Mutex<Option<PhysicalPosition<i32>>> = Mutex::new(None);
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,6 +81,7 @@ pub(crate) fn apply(app: &AppHandle, config: HudConfig) {
             }
         }
         (false, Some(window)) => {
+            save_position(app);
             let _ = window.close();
         }
         (false, None) => {}
@@ -87,8 +92,14 @@ pub(crate) fn current() -> HudConfig {
     HudConfig { enabled: true, opacity: OPACITY.load(Ordering::Relaxed) }
 }
 
-/// Remember where the HUD was dragged to.
-pub(crate) fn moved(app: &AppHandle, position: PhysicalPosition<i32>) {
+/// Remember where the HUD was dragged to; `save_position` writes it.
+pub(crate) fn moved(position: PhysicalPosition<i32>) {
+    *MOVED_TO.lock().unwrap_or_else(|e| e.into_inner()) = Some(position);
+}
+
+/// Write down a spot the HUD was dragged to since the last write.
+pub(crate) fn save_position(app: &AppHandle) {
+    let Some(position) = MOVED_TO.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
     crate::store::session_set(app, POSITION_KEY, serde_json::json!({ "x": position.x, "y": position.y }));
 }
 
