@@ -144,6 +144,11 @@ pub(crate) fn image_path(pid: u32) -> Option<String> {
 /// Tell the worker when `pid` ends: one thread asleep on the process handle,
 /// or, if that is refused, a slow check for that game's life only.
 pub(crate) fn watch_exit(pid: u32, sink: Sender<Signal>) {
+    // A game that hands over and back, or restarts, is entered again; one
+    // waiting thread per process is enough.
+    if !watched().lock().unwrap_or_else(|e| e.into_inner()).insert(pid) {
+        return;
+    }
     let waitable = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }.ok();
     // A HANDLE is not Send; the raw value crosses to the thread instead.
     let raw = waitable.map(|handle| handle.0 as isize);
@@ -166,8 +171,15 @@ pub(crate) fn watch_exit(pid: u32, sink: Sender<Signal>) {
                 }
             }
         }
+        watched().lock().unwrap_or_else(|e| e.into_inner()).remove(&pid);
         let _ = sink.send(Signal::Exited { pid });
     });
+}
+
+/// Processes a thread is already waiting on.
+fn watched() -> &'static std::sync::Mutex<std::collections::HashSet<u32>> {
+    static WATCHED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<u32>>> = std::sync::OnceLock::new();
+    WATCHED.get_or_init(Default::default)
 }
 
 #[cfg(test)]

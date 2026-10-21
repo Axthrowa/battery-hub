@@ -329,7 +329,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             if window.label() == hud::HUD_LABEL {
                 if let WindowEvent::Moved(position) = event {
-                    hud::moved(window.app_handle(), *position);
+                    hud::moved(*position);
                 }
                 return;
             }

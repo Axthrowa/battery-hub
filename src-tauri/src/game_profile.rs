@@ -450,10 +450,17 @@ fn run(app: AppHandle, shared: Arc<Shared>, rx: Receiver<Signal>, exits: Sender<
         if let Some(Signal::Foreground { exe, path, .. }) = &signal {
             shared.game_status.locked().last_foreground = Some(exe.clone());
             let known = rule_for(&settings.rules, exe).is_some() || detected.iter().any(|d| d.eq_ignore_ascii_case(exe));
-            if settings.enabled && settings.auto_detect && !known && !settings.is_ignored(exe) && looks_like_game(path) {
+            // A full list takes no more: adding then trimming dropped the new
+            // game at once, so it was "detected" again on every switch to it.
+            if settings.enabled
+                && settings.auto_detect
+                && !known
+                && detected.len() < MAX_DETECTED
+                && !settings.is_ignored(exe)
+                && looks_like_game(path)
+            {
                 devices::diagnostics::emit_line(&format!("[game] detected {exe}"));
                 detected.push(exe.clone());
-                detected.truncate(MAX_DETECTED);
                 crate::store::session_set(&app, DETECTED_KEY, serde_json::to_value(&detected).unwrap_or_default());
                 shared.game_status.locked().detected = detected.clone();
                 publish_status(&app, &shared);

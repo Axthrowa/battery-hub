@@ -7,6 +7,8 @@
 //! Only the user's own URL is called, only over http(s), and on its own
 //! thread with a short timeout, so a dead endpoint never holds up the poll.
 
+use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -74,6 +76,26 @@ pub(crate) fn payload(event: ChargeEvent, device: &DeviceReading, at_ms: u64) ->
     }
 }
 
+/// One charge can be reported finished several times (at 100%, again when
+/// the cable comes out, on a 99↔100 flicker); the plug hears of it once,
+/// until the device has run down off the cable (`full_can_rearm`).
+fn full_sent() -> &'static Mutex<HashSet<String>> {
+    static SENT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    SENT.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+pub(crate) fn first_finish(key: &str, completed: bool, rearm: bool) -> bool {
+    let mut sent = full_sent().lock().unwrap_or_else(|e| e.into_inner());
+    note_finish(&mut sent, key, completed, rearm)
+}
+
+fn note_finish(sent: &mut HashSet<String>, key: &str, completed: bool, rearm: bool) -> bool {
+    if rearm {
+        sent.remove(key);
+    }
+    completed && sent.insert(key.to_string())
+}
+
 fn post(url: &str, body: &Payload) -> Result<(), String> {
     let client = reqwest::blocking::Client::builder()
         .timeout(TIMEOUT)
@@ -135,6 +157,16 @@ mod tests {
         assert!(!valid_url("http://"));
         assert!(!valid_url("http://user:pass@example.com/x"), "no credentials in the address");
         assert!(!valid_url(&format!("https://example.com/{}", "a".repeat(600))));
+    }
+
+    #[test]
+    fn a_charge_is_reported_full_once_until_it_runs_down() {
+        let mut sent = HashSet::new();
+        assert!(note_finish(&mut sent, "k", true, false), "reached 100%");
+        assert!(!note_finish(&mut sent, "k", true, false), "the cable came out: same charge");
+        assert!(!note_finish(&mut sent, "k", false, false));
+        assert!(!note_finish(&mut sent, "k", false, true), "ran down: re-armed, nothing sent");
+        assert!(note_finish(&mut sent, "k", true, false), "the next charge");
     }
 
     #[test]
