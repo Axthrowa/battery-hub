@@ -168,7 +168,14 @@ pub(crate) fn local_day_hour(secs: u64) -> (i64, u32) {
     }
 }
 
+/// Session-store key for the day each device was last reminded on, so a
+/// restart (an update) the same evening does not remind it twice.
+const REMINDED_KEY: &str = "reminded";
+
 pub(crate) fn load(app: &AppHandle, shared: &Shared, now_ms: u64) {
+    if let Some(reminded) = crate::store::session_value(app, REMINDED_KEY).and_then(|v| serde_json::from_value(v).ok()) {
+        *shared.reminded.locked() = reminded;
+    }
     let Ok(store) = app.store(STORE_FILE) else {
         return;
     };
@@ -229,7 +236,8 @@ pub(crate) fn apply(app: &AppHandle, shared: &Shared, snapshot: &DeviceSnapshot,
             };
             let key = charge_history_key(device, &snapshot.devices);
             log.record(&key, percent, device.charging, now_ms);
-            if !reminder_on || device.charging || reminded.get(&key) == Some(&today) {
+            // Before the evening `reminder_due` says no anyway; skip the profile.
+            if !reminder_on || device.charging || hour < REMINDER_HOUR || reminded.get(&key) == Some(&today) {
                 continue;
             }
             let profile = usage_profile(log.devices.get(&key).map_or(&[][..], Vec::as_slice), now_ms, local_day_hour);
@@ -237,6 +245,9 @@ pub(crate) fn apply(app: &AppHandle, shared: &Shared, snapshot: &DeviceSnapshot,
                 reminded.insert(key, today);
                 reminders.push((device.clone(), expected));
             }
+        }
+        if !reminders.is_empty() {
+            crate::store::session_set(app, REMINDED_KEY, serde_json::to_value(&*reminded).unwrap_or_default());
         }
     }
     for (device, expected) in reminders {
