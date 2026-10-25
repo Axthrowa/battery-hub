@@ -207,16 +207,33 @@ pub(crate) fn save(app: &AppHandle, shared: &Shared, now_ms: u64, force: bool) {
         return;
     };
     log.dirty = false;
-    log.saved_ms = now_ms;
     drop(log);
-    match app.store(STORE_FILE) {
+    let ok = match app.store(STORE_FILE) {
         Ok(store) => {
             store.set(STORE_KEY, value);
-            if let Err(err) = store.save() {
-                crate::devices::diagnostics::emit_line(&format!("[history] save failed: {err}"));
+            match store.save() {
+                Ok(()) => true,
+                Err(err) => {
+                    crate::devices::diagnostics::emit_line(&format!("[history] save failed: {err}"));
+                    false
+                }
             }
         }
-        Err(err) => crate::devices::diagnostics::emit_line(&format!("[history] store unavailable: {err}")),
+        Err(err) => {
+            crate::devices::diagnostics::emit_line(&format!("[history] store unavailable: {err}"));
+            false
+        }
+    };
+    commit_save(&mut shared.samples.locked(), now_ms, ok);
+}
+
+/// A failed write stays dirty so quit tries again. A point recorded while the
+/// write ran stays dirty too. The clock moves either way, so a full disk is
+/// not retried on every poll.
+fn commit_save(log: &mut SampleLog, now_ms: u64, ok: bool) {
+    log.saved_ms = now_ms;
+    if !ok {
+        log.dirty = true;
     }
 }
 
@@ -348,6 +365,18 @@ mod tests {
         let profile = usage_profile(&office_week(4), 4 * DAY, utc);
         assert_eq!(profile.days, 4);
         assert_eq!(reminder_due(5, 20, 21, &profile), None);
+    }
+
+    #[test]
+    fn a_failed_save_stays_dirty_and_a_point_taken_during_the_write_is_kept() {
+        let mut log = SampleLog::default();
+        commit_save(&mut log, 10, false);
+        assert!(log.dirty);
+        assert_eq!(log.saved_ms, 10);
+        log.dirty = true;
+        commit_save(&mut log, 20, true);
+        assert!(log.dirty);
+        assert_eq!(log.saved_ms, 20);
     }
 
     #[test]

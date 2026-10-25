@@ -42,23 +42,22 @@ export function remainingEstimate(sample: ChargeSample): number | null {
   return rate != null && rate > 0 ? left / rate : null;
 }
 
-/** "2 gün 4 saat": two units at most, the largest first. */
-export function formatDuration(ms: number, units: { day: string; hour: string; minute: string }): string {
+/** "2 gün 4 saat" with a gap, "2g 4s" without. Two units at most, the largest first. */
+function formatParts(ms: number, units: { day: string; hour: string; minute: string }, gap: string): string {
   const totalMinutes = Math.max(0, Math.round(ms / 60_000));
   const days = Math.floor(totalMinutes / 1_440);
   const hours = Math.floor((totalMinutes % 1_440) / 60);
   const minutes = totalMinutes % 60;
-  if (days > 0) return hours > 0 ? `${days} ${units.day} ${hours} ${units.hour}` : `${days} ${units.day}`;
-  if (hours > 0) return minutes > 0 ? `${hours} ${units.hour} ${minutes} ${units.minute}` : `${hours} ${units.hour}`;
-  return `${minutes} ${units.minute}`;
+  const piece = (n: number, unit: string) => `${n}${gap}${unit}`;
+  if (days > 0) return hours > 0 ? `${piece(days, units.day)} ${piece(hours, units.hour)}` : piece(days, units.day);
+  if (hours > 0) return minutes > 0 ? `${piece(hours, units.hour)} ${piece(minutes, units.minute)}` : piece(hours, units.hour);
+  return piece(minutes, units.minute);
+}
+
+export function formatDuration(ms: number, units: { day: string; hour: string; minute: string }): string {
+  return formatParts(ms, units, " ");
 }
 
 export function formatRuntime(ms: number, day: string, hour: string, minute: string): string {
-  const totalMinutes = Math.max(0, Math.round(ms / 60_000));
-  const days = Math.floor(totalMinutes / 1_440);
-  const hours = Math.floor((totalMinutes % 1_440) / 60);
-  const minutes = totalMinutes % 60;
-  if (days > 0) return hours > 0 ? `${days}${day} ${hours}${hour}` : `${days}${day}`;
-  if (hours > 0) return minutes > 0 ? `${hours}${hour} ${minutes}${minute}` : `${hours}${hour}`;
-  return `${minutes}${minute}`;
+  return formatParts(ms, { day, hour, minute }, "");
 }

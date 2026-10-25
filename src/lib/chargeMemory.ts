@@ -17,22 +17,57 @@ export type ChargeMemory = Pick<
   | "consumedPercent"
   | "previousConsumedPercent"
   | "batteryRuntimeComplete"
+  | "drainPoints"
+  | "drainMs"
+  | "drainByRate"
+  | "drainByGame"
+  | "hoursPerFull"
+  | "healthPercent"
+  | "healthFadeAtMs"
 >;
+
+function kept<T>(next: T | null | undefined, prev: T | null | undefined): T | null | undefined {
+  return next != null ? next : prev;
+}
 
 /** A poll that has not attached history yet must not blank the numbers already shown. */
 export function rememberCharge(device: DeviceReading, memory: Map<string, ChargeMemory>): DeviceReading {
   const id = deviceIdentity(device);
-  if (device.fullChargedAtMs != null) {
-    memory.set(id, {
-      fullChargedAtMs: device.fullChargedAtMs,
-      batteryRuntimeMs: device.batteryRuntimeMs,
-      previousBatteryRuntimeMs: device.previousBatteryRuntimeMs,
-      consumedPercent: device.consumedPercent,
-      previousConsumedPercent: device.previousConsumedPercent,
-      batteryRuntimeComplete: device.batteryRuntimeComplete,
-    });
-    return device;
-  }
   const saved = memory.get(id);
-  return saved ? { ...device, ...saved } : device;
+  const merged: DeviceReading = saved
+    ? {
+        ...device,
+        fullChargedAtMs: kept(device.fullChargedAtMs, saved.fullChargedAtMs),
+        batteryRuntimeMs: kept(device.batteryRuntimeMs, saved.batteryRuntimeMs),
+        previousBatteryRuntimeMs: kept(device.previousBatteryRuntimeMs, saved.previousBatteryRuntimeMs),
+        consumedPercent: kept(device.consumedPercent, saved.consumedPercent),
+        previousConsumedPercent: kept(device.previousConsumedPercent, saved.previousConsumedPercent),
+        batteryRuntimeComplete: device.batteryRuntimeComplete ?? saved.batteryRuntimeComplete,
+        drainPoints: kept(device.drainPoints, saved.drainPoints),
+        drainMs: kept(device.drainMs, saved.drainMs),
+        drainByRate: device.drainByRate ?? saved.drainByRate,
+        drainByGame: device.drainByGame ?? saved.drainByGame,
+        hoursPerFull: kept(device.hoursPerFull, saved.hoursPerFull),
+        healthPercent: kept(device.healthPercent, saved.healthPercent),
+        healthFadeAtMs: kept(device.healthFadeAtMs, saved.healthFadeAtMs),
+      }
+    : device;
+  if (merged.fullChargedAtMs != null) {
+    memory.set(id, {
+      fullChargedAtMs: merged.fullChargedAtMs,
+      batteryRuntimeMs: merged.batteryRuntimeMs,
+      previousBatteryRuntimeMs: merged.previousBatteryRuntimeMs,
+      consumedPercent: merged.consumedPercent,
+      previousConsumedPercent: merged.previousConsumedPercent,
+      batteryRuntimeComplete: merged.batteryRuntimeComplete,
+      drainPoints: merged.drainPoints,
+      drainMs: merged.drainMs,
+      drainByRate: merged.drainByRate,
+      drainByGame: merged.drainByGame,
+      hoursPerFull: merged.hoursPerFull,
+      healthPercent: merged.healthPercent,
+      healthFadeAtMs: merged.healthFadeAtMs,
+    });
+  }
+  return merged;
 }
