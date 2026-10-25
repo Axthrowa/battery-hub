@@ -8,6 +8,12 @@ function isGenericModel(model: string): boolean {
     value === "device" ||
     value === "bluetooth device" ||
     value === "wireless device" ||
+    value === "wireless mouse" ||
+    value === "wireless keyboard" ||
+    value === "bluetooth mouse" ||
+    value === "bluetooth keyboard" ||
+    value === "hid battery device" ||
+    value === "usb gaming mouse" ||
     value.includes("receiver") ||
     value.includes("dongle")
   );

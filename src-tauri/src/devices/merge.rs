@@ -102,7 +102,7 @@ fn same_device(existing: &DeviceReading, incoming: &DeviceReading) -> bool {
         .any(|name| incoming_names.contains(name))
 }
 
-pub(super) fn generic_model(model: &str) -> bool {
+pub(crate) fn generic_model(model: &str) -> bool {
     let model = model.trim().to_ascii_lowercase();
     model.is_empty()
         || model == "device"

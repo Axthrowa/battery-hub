@@ -28,7 +28,10 @@ $lnk.Save()
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Battery Hub'
 New-Item -Path $key -Force | Out-Null
 Set-ItemProperty $key DisplayName     $app
-Set-ItemProperty $key DisplayVersion  '0.1.0'
+$version = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
+if ($version) { $version = $version.Trim([char]0).Trim() }
+if (-not $version) { $version = '0.0.0' }
+Set-ItemProperty $key DisplayVersion $version
 Set-ItemProperty $key Publisher       'Axthrowa'
 Set-ItemProperty $key DisplayIcon     $exe
 Set-ItemProperty $key InstallLocation $target

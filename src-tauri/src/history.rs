@@ -184,6 +184,8 @@ pub(crate) fn health(cycles: &[CycleRecord]) -> Option<Health> {
 const ACTIVE_GAP_MS: u64 = 5 * 60 * 1000;
 /// How much use the learned drain rate remembers before older use fades.
 const DRAIN_WINDOW_MS: u64 = 48 * 3_600_000;
+/// A drop faster than this in one gap is an unplug sag or a reconnect, not use.
+const MAX_POINTS_PER_HOUR: u64 = 60;
 
 /// Follow a physical endpoint when Windows exposes one. Legacy vendor readers
 /// without one fall back to their hardware and product identity.
@@ -207,11 +209,9 @@ pub(crate) fn device_state_key(device: &DeviceReading) -> String {
 fn generic_product_name(name: &str) -> bool {
     let name = name.trim().to_ascii_lowercase();
     name.is_empty()
-        || name == "device"
-        || name == "bluetooth device"
-        || name == "wireless device"
         || name.contains("receiver")
         || name.contains("dongle")
+        || crate::devices::generic_model(&name)
 }
 
 fn model_history_key(device: &DeviceReading) -> Option<String> {
@@ -235,19 +235,21 @@ fn model_history_key(device: &DeviceReading) -> Option<String> {
     Some(format!("model:{brand}:{name}"))
 }
 
-/// Model name shared by the cable and the dongle. Two live devices with that
-/// same name keep separate endpoint keys so a pair of identical mice does not
-/// collapse into one history.
+/// Model name shared by the cable and the dongle, including while both are
+/// visible. Two wireless devices with that same name keep separate endpoint
+/// keys so a pair of identical mice does not collapse into one history.
 pub(crate) fn charge_history_key(device: &DeviceReading, snapshot: &[DeviceReading]) -> String {
     let Some(model_key) = model_history_key(device) else {
         return device_state_key(device);
     };
-    let twins = snapshot
+    let mates: Vec<&DeviceReading> = snapshot
         .iter()
         .filter(|other| other.ok && !other.receiver_only)
         .filter(|other| model_history_key(other).as_deref() == Some(model_key.as_str()))
-        .count();
-    if twins <= 1 {
+        .collect();
+    let usb = |reading: &&DeviceReading| reading.transport.eq_ignore_ascii_case("usb");
+    // shortcut: a second identical mouse on the cable still shares this key with the dongle one; split when a device id can tell the two bodies apart.
+    if mates.len() <= 1 || (mates.len() == 2 && mates.iter().any(usb) && mates.iter().any(|reading| !usb(reading))) {
         model_key
     } else {
         device_state_key(device)
@@ -298,6 +300,13 @@ fn merge_history(keep: &mut ChargeHistoryEntry, old: ChargeHistoryEntry) {
     }
     if keep.last_percent.is_none() {
         keep.last_percent = old.last_percent;
+    }
+    // Merge drain statistics: keep the entry with more accumulated data.
+    if old.drain_ms.unwrap_or(0) > keep.drain_ms.unwrap_or(0) {
+        keep.drain_points = old.drain_points;
+        keep.drain_ms = old.drain_ms;
+        keep.drain_by_rate = old.drain_by_rate;
+        keep.drain_by_game = old.drain_by_game;
     }
 }
 
@@ -420,7 +429,10 @@ fn update_charge_history_entry_at(
             }
             if !charging {
                 // Any drop in use teaches the rate, full charge or not.
-                let used = prior.map_or(0, |before| before.saturating_sub(level));
+                let mut used = prior.map_or(0, |before| before.saturating_sub(level));
+                if u64::from(used) * 3_600_000 > MAX_POINTS_PER_HOUR * gap {
+                    used = 0;
+                }
                 let mut points = entry.drain_points.unwrap_or(0) + u32::from(used);
                 let mut time = entry.drain_ms.unwrap_or(0) + gap;
                 if time > DRAIN_WINDOW_MS {
@@ -619,10 +631,12 @@ mod tests {
             charge_history_key(&wireless, std::slice::from_ref(&wireless)),
             charge_history_key(&wired, std::slice::from_ref(&wired))
         );
-        assert_ne!(
-            charge_history_key(&wireless, &[wireless.clone(), wired.clone()]),
-            charge_history_key(&wired, &[wireless.clone(), wired.clone()])
-        );
+        let both = [wireless.clone(), wired.clone()];
+        assert_eq!(charge_history_key(&wireless, &both), charge_history_key(&wired, &both));
+        let second = DeviceReading::ok(brand.clone(), "Viper V3", "2.4 GHz", 10, false)
+            .identified_as("receiver:other", "Razer", "Viper V3");
+        let pair = [wireless.clone(), second.clone()];
+        assert_ne!(charge_history_key(&wireless, &pair), charge_history_key(&second, &pair));
         let mut kept = ChargeHistoryEntry {
             full_at_ms: Some(5_000),
             full_percent: Some(100),
@@ -671,6 +685,27 @@ mod tests {
         ));
         assert_eq!(history.full_at_ms, Some(90_000));
         assert_eq!(history.consumed_percent, Some(0));
+    }
+
+    #[test]
+    fn a_generic_windows_name_keeps_the_endpoint_key() {
+        let brand = devices::Brand::new("Logitech");
+        let mouse = DeviceReading::ok(brand, "Wireless Mouse", "Bluetooth", 40, false)
+            .identified_as("endpoint-a", "Logitech", "Wireless Mouse");
+        assert_eq!(
+            charge_history_key(&mouse, std::slice::from_ref(&mouse)),
+            device_state_key(&mouse)
+        );
+    }
+
+    #[test]
+    fn an_unplug_sag_is_not_learned_as_use() {
+        let mut history = ChargeHistoryEntry::default();
+        update_charge_history_entry(&mut history, true, true, Some(100), true, false, 0);
+        update_charge_history_entry(&mut history, false, false, Some(88), true, true, 5_000);
+        assert_eq!(history.drain_points.unwrap_or(0), 0);
+        update_charge_history_entry(&mut history, false, false, Some(87), false, false, 65_000);
+        assert_eq!(history.drain_points, Some(1));
     }
 
     #[test]

@@ -35,6 +35,7 @@ mod poll;
 mod reading;
 mod wireless_inventory;
 
+pub(crate) use merge::generic_model;
 pub use brand::Brand;
 pub use kind::DeviceKind;
 pub use mouse::{MouseChange, MouseConfig};

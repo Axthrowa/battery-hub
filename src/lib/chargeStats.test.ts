@@ -1,6 +1,6 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import { describe, expect, it } from "vitest";
-import { formatDuration, remainingEstimate } from "./chargeStats";
+import { formatDuration, formatRuntime, remainingEstimate } from "./chargeStats";
 
 const HOUR = 3_600_000;
 
@@ -35,5 +35,6 @@ describe("formatDuration", () => {
     expect(formatDuration(3 * HOUR, units)).toBe("3 saat");
     expect(formatDuration(90 * 60_000, units)).toBe("1 saat 30 dk");
     expect(formatDuration(5 * 60_000, units)).toBe("5 dk");
+    expect(formatRuntime((2 * 24 + 4) * HOUR, "g", "s", "dk")).toBe("2g 4s");
   });
 });
