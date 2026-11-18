@@ -114,13 +114,20 @@ jobs:
           Expand-Archive edgedriver.zip -DestinationPath edgedriver
           "$PWD\edgedriver" >> $env:GITHUB_PATH
 
+      # The runner's user is an administrator, and an elevated WebView2 host
+      # ignores the WEBVIEW2_* environment overrides msedgedriver uses to open
+      # its debug port. A basic-user token (runas /trustlevel) runs the driver,
+      # and so the app it starts, without elevation.
       - name: Smoke test
         shell: pwsh
         run: |
-          $driver = Start-Process tauri-driver -PassThru -NoNewWindow
-          Start-Sleep -Seconds 3
+          $driver = "$env:USERPROFILE\.cargo\bin\tauri-driver.exe"
+          $native = "$PWD\edgedriver\msedgedriver.exe"
+          runas /trustlevel:0x20000 "$driver --native-driver $native"
+          Start-Sleep -Seconds 5
+          Get-Process tauri-driver | Format-Table Id, ProcessName
           try { node e2e/smoke.mjs "$PWD\src-tauri\target\debug\battery-hub.exe" }
-          finally { Stop-Process -Id $driver.Id -ErrorAction SilentlyContinue }
+          finally { Stop-Process -Name tauri-driver, msedgedriver, battery-hub -ErrorAction SilentlyContinue }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       # Evidence for a failed smoke test: is the app still running, what did
