@@ -120,6 +120,24 @@ jobs:
           finally { Stop-Process -Id $driver.Id -ErrorAction SilentlyContinue }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
+      # Evidence for a failed smoke test: is the app still running, what did
+      # it log, and does its WebView answer on a debug port when started by hand?
+      - name: Smoke test diagnostics
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-Process battery-hub, msedgewebview2 -ErrorAction SilentlyContinue | Format-Table Id, ProcessName, StartTime
+          $log = "$env:LOCALAPPDATA\Battery Hub\diagnostics.log"
+          if (Test-Path $log) { Get-Content $log -Tail 40 } else { "no diagnostics.log" }
+          Get-Process battery-hub -ErrorAction SilentlyContinue | Stop-Process
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"
+          $app = Start-Process "$PWD\src-tauri\target\debug\battery-hub.exe" -PassThru
+          Start-Sleep -Seconds 15
+          $app.Refresh()
+          "app exited: $($app.HasExited) $(if ($app.HasExited) { $app.ExitCode })"
+          try { (Invoke-WebRequest http://127.0.0.1:9222/json/version -UseBasicParsing -TimeoutSec 5).Content } catch { "no debug port: $_" }
+          if (-not $app.HasExited) { Stop-Process -Id $app.Id }
+
       # The README promises a tray that costs next to nothing with the window
       # closed. Release build, no devices on the runner; the ceilings are far
       # above a desktop's ~26 MB and ~5 s so only a real regression fails.
