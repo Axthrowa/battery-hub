@@ -12,7 +12,9 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { BACKGROUNDS, DEFAULT_ACCENT, DEFAULT_BACKGROUND } from "../i18n/resources";
 import type { Background, Locale } from "../i18n/resources";
-import type { PushChannel, WebhookTrigger } from "../lib/bridge";
+import { WEBHOOK_EVENTS } from "../lib/bridge";
+import type { PushChannel, TrayIcons, WebhookEvent, WebhookTrigger } from "../lib/bridge";
+import { loadLanguage } from "../i18n";
 import { isLocale } from "../i18n/locales";
 import { sanitizePinned } from "../lib/deviceOrder";
 import { DEFAULT_GAME_PROFILES, sanitizeGameProfiles } from "../lib/gameProfile";
@@ -80,7 +82,6 @@ export interface Settings {
   /** The local API on 127.0.0.1 (off by default) and its optional token. */
   apiEnabled: boolean;
   apiPort: number;
-  apiToken: string;
   /** Phone notifications; the topic and keys are in Credential Manager, not here. */
   pushChannel: PushChannel;
   ntfyServer: string;
@@ -91,6 +92,8 @@ export interface Settings {
   audioSwitch: boolean;
   /** The output picked by hand for a headset, by history key. */
   audioOverrides: Record<string, string>;
+  /** Output to move to when a headset goes off, while that output is on; null = the one before. */
+  audioFallback: { id: string; name: string } | null;
   /** The mouse's report rate per game; see `lib/gameProfile.ts`. */
   gameProfiles: GameProfiles;
   /** Cards shown first, by card identity. */
@@ -98,9 +101,25 @@ export interface Settings {
   /** Cards kept out of sight, card identity to history key: the tray leaves
    *  them out of its icon and its alerts too. */
   hiddenDevices: Record<string, string>;
+  /** By history key: a Windows sound name or "silent". */
+  deviceSounds: Record<string, string>;
+  /** Quiet hours, minutes after midnight; both null when off. */
+  quietFrom: number | null;
+  quietTo: number | null;
+  /** MQTT broker for Home Assistant; "" is off. The password is in Credential Manager. */
+  mqttHost: string;
+  mqttPort: number;
+  mqttTls: boolean;
+  mqttUser: string;
+  /** Nothing leaves this PC: no update check, pictures, alerts or reports. */
+  offline: boolean;
+  /** Tray: the app icon alone, plus one per pinned device, or one per device. */
+  trayIcons: TrayIcons;
+  trayKeepOffline: boolean;
   /** Smart plug / home automation: the address and which charge event. */
-  webhookUrl: string;
   webhookTrigger: WebhookTrigger;
+  /** Since 0.4.0; an older file has only `webhookTrigger`, read as one event. */
+  webhookEvents: WebhookEvent[];
   /** Names of the chosen sound files, for showing which is which. The files
    *  themselves live beside the settings, written by Rust. */
   soundFileFull: string | null;
@@ -135,7 +154,6 @@ const DEFAULTS: Settings = {
   globalShortcut: "Ctrl+Alt+B",
   apiEnabled: false,
   apiPort: 47821,
-  apiToken: "",
   pushChannel: "off",
   ntfyServer: "https://ntfy.sh",
   pushLow: true,
@@ -143,11 +161,22 @@ const DEFAULTS: Settings = {
   pushReminder: true,
   audioSwitch: false,
   audioOverrides: {},
+  audioFallback: null,
   gameProfiles: DEFAULT_GAME_PROFILES,
   pinnedDevices: [],
   hiddenDevices: {},
-  webhookUrl: "",
+  deviceSounds: {},
+  quietFrom: null,
+  quietTo: null,
+  mqttHost: "",
+  mqttPort: 0,
+  mqttTls: false,
+  mqttUser: "",
+  offline: false,
+  trayIcons: "single",
+  trayKeepOffline: false,
   webhookTrigger: "off",
+  webhookEvents: [],
   soundFileFull: null,
   soundFileLow: null,
   backgroundImage: null,
@@ -188,6 +217,11 @@ function paint(settings: Settings) {
 export function applyStoredTheme() {
   paint(readLocal());
 }
+
+/** The language of the last session, known before the store is read. */
+export function storedLocale(): Locale {
+  return readLocal().locale;
+}
 const STORE_FILE = "settings.json";
 const STORE_KEY = "settings";
 
@@ -227,6 +261,17 @@ function stringMap(value: unknown): Record<string, string> {
     if (typeof item === "string" && item.length <= 200 && key.length <= 200) out[key] = item;
   }
   return out;
+}
+
+function audioFallback(value: unknown): { id: string; name: string } | null {
+  const v = value as { id?: unknown; name?: unknown } | null;
+  return v && typeof v.id === "string" && v.id && v.id.length <= 300 && typeof v.name === "string"
+    ? { id: v.id, name: v.name.slice(0, 120) }
+    : null;
+}
+
+function minuteOfDay(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value < 1440 ? value : null;
 }
 
 function dataUri(value: unknown): string | null {
@@ -288,7 +333,6 @@ function sanitize(raw: unknown): Settings {
       typeof value.apiPort === "number" && Number.isInteger(value.apiPort) && value.apiPort >= 1024 && value.apiPort <= 65535
         ? value.apiPort
         : DEFAULTS.apiPort,
-    apiToken: typeof value.apiToken === "string" && /^[A-Za-z0-9_-]{0,64}$/.test(value.apiToken) ? value.apiToken : "",
     pushChannel: value.pushChannel === "ntfy" || value.pushChannel === "pushover" ? value.pushChannel : "off",
     ntfyServer:
       typeof value.ntfyServer === "string" && /^https?:\/\/\S+$/.test(value.ntfyServer) && value.ntfyServer.length <= 200
@@ -299,11 +343,26 @@ function sanitize(raw: unknown): Settings {
     pushReminder: value.pushReminder !== false,
     audioSwitch: value.audioSwitch === true,
     audioOverrides: stringMap(value.audioOverrides),
+    audioFallback: audioFallback(value.audioFallback),
     gameProfiles: sanitizeGameProfiles(value.gameProfiles),
     pinnedDevices: sanitizePinned(value.pinnedDevices),
     hiddenDevices: stringMap(value.hiddenDevices),
-    webhookUrl: typeof value.webhookUrl === "string" && value.webhookUrl.length <= 500 ? value.webhookUrl.trim() : "",
+    deviceSounds: stringMap(value.deviceSounds),
+    quietFrom: minuteOfDay(value.quietFrom),
+    quietTo: minuteOfDay(value.quietTo),
+    mqttHost: typeof value.mqttHost === "string" ? value.mqttHost.trim().slice(0, 253) : "",
+    mqttPort: typeof value.mqttPort === "number" && Number.isInteger(value.mqttPort) && value.mqttPort >= 0 && value.mqttPort <= 65535 ? value.mqttPort : 0,
+    mqttTls: value.mqttTls === true,
+    mqttUser: typeof value.mqttUser === "string" ? value.mqttUser.slice(0, 128) : "",
+    offline: value.offline === true,
+    trayIcons: value.trayIcons === "pinned" || value.trayIcons === "all" ? value.trayIcons : "single",
+    trayKeepOffline: value.trayKeepOffline === true,
     webhookTrigger: value.webhookTrigger === "eighty" || value.webhookTrigger === "full" ? value.webhookTrigger : "off",
+    webhookEvents: Array.isArray(value.webhookEvents)
+      ? WEBHOOK_EVENTS.filter((event) => (value.webhookEvents as unknown[]).includes(event))
+      : value.webhookTrigger === "eighty" || value.webhookTrigger === "full"
+        ? [value.webhookTrigger]
+        : [],
     soundFileFull: fileName(value.soundFileFull),
     soundFileLow: fileName(value.soundFileLow),
     backgroundImage: dataUri(value.backgroundImage),
@@ -314,7 +373,11 @@ function sanitize(raw: unknown): Settings {
 function readLocal(): Settings {
   try {
     const raw = localStorage.getItem(STORE_KEY);
-    return sanitize(raw ? JSON.parse(raw) : null);
+    const loaded = sanitize(raw ? JSON.parse(raw) : null);
+    // Up to 0.3.x the API token and webhook address were kept here in plain
+    // text; the tray has moved them to Credential Manager, so drop the copy.
+    if (raw && /"(apiToken|webhookUrl)"/.test(raw)) localStorage.setItem(STORE_KEY, JSON.stringify(loaded));
+    return loaded;
   } catch {
     return DEFAULTS;
   }
@@ -328,8 +391,16 @@ function writeLocal(settings: Settings) {
   }
 }
 
+/**
+ * Only the dashboard reads and writes the settings store and tells the tray
+ * process about them. The tray card and the HUD read the same settings from
+ * localStorage (one origin, one copy) and are not allowed to call anything
+ * else (capabilities/tray-card.json, hud.json).
+ */
+const OWNER = typeof window === "undefined" || (window.location.hash !== "#tray" && window.location.hash !== "#hud");
+
 export function SettingsProvider({ children }: { children: ReactNode }) {
-  const { i18n, t } = useTranslation();
+  const { t } = useTranslation();
   const [settings, setSettings] = useState<Settings>(readLocal);
   const [ready, setReady] = useState(false);
   const storeRef = useRef<StoreHandle | null>(null);
@@ -340,7 +411,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     (async () => {
       let loaded = readLocal();
 
-      if (isTauri) {
+      if (isTauri && OWNER) {
         try {
           const store: StoreHandle = openAppStore(STORE_FILE);
           storeRef.current = store;
@@ -371,33 +442,33 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   // Keep i18next, the Rust poll loop and the tray menu in sync with settings.
   useEffect(() => {
     if (!ready) return;
-    void i18n.changeLanguage(settings.locale);
+    void loadLanguage(settings.locale);
     // Screen readers pick their voice from this.
     document.documentElement.lang = settings.locale;
     void setPollSeconds(settings.pollSeconds);
-  }, [ready, settings.locale, settings.pollSeconds, i18n]);
+  }, [ready, settings.locale, settings.pollSeconds]);
 
   // The toasts come from Rust, so the switch has to reach it: the store is only
   // read at launch, and a setting that needs a restart is not a setting.
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !OWNER) return;
     void setNotificationSound(settings.notificationSound);
   }, [ready, settings.notificationSound]);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !OWNER) return;
     void setExperimentalDevices(settings.experimentalDevices);
   }, [ready, settings.experimentalDevices]);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !OWNER) return;
     void setAutoUpdateCheck(settings.autoUpdateCheck);
   }, [ready, settings.autoUpdateCheck]);
 
   // The tray raises these toasts with the window closed, so every change is
   // handed to it at once (it also reads them from the store at launch).
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !OWNER) return;
     void setAlertSettings({
       notifyFull: settings.notifyFull,
       notifyEighty: settings.notifyEighty,
@@ -412,8 +483,18 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       pushFull: settings.pushFull,
       pushReminder: settings.pushReminder,
       hiddenDevices: settings.hiddenDevices,
-      webhookUrl: settings.webhookUrl,
+      deviceSounds: settings.deviceSounds,
+      quietFrom: settings.quietFrom,
+      quietTo: settings.quietTo,
+      mqttHost: settings.mqttHost,
+      mqttPort: settings.mqttPort,
+      mqttTls: settings.mqttTls,
+      mqttUser: settings.mqttUser,
+      offline: settings.offline,
+      trayIcons: settings.trayIcons,
+      trayKeepOffline: settings.trayKeepOffline,
       webhookTrigger: settings.webhookTrigger,
+      webhookEvents: settings.webhookEvents,
     });
   }, [
     ready,
@@ -430,17 +511,31 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     settings.pushFull,
     settings.pushReminder,
     settings.hiddenDevices,
-    settings.webhookUrl,
+    settings.deviceSounds,
+    settings.quietFrom,
+    settings.quietTo,
+    settings.mqttHost,
+    settings.mqttPort,
+    settings.mqttTls,
+    settings.mqttUser,
+    settings.offline,
+    settings.trayIcons,
+    settings.trayKeepOffline,
     settings.webhookTrigger,
+    settings.webhookEvents,
   ]);
 
   useEffect(() => {
-    if (!ready) return;
-    void setAudioSettings({ enabled: settings.audioSwitch, overrides: settings.audioOverrides });
-  }, [ready, settings.audioSwitch, settings.audioOverrides]);
+    if (!ready || !OWNER) return;
+    void setAudioSettings({
+      enabled: settings.audioSwitch,
+      overrides: settings.audioOverrides,
+      fallback: settings.audioFallback?.id ?? null,
+    });
+  }, [ready, settings.audioSwitch, settings.audioOverrides, settings.audioFallback]);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !OWNER) return;
     void setGameProfiles(settings.gameProfiles);
   }, [ready, settings.gameProfiles]);
 
@@ -466,7 +561,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, [settings]);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !OWNER) return;
     void applyLocalization(settings.locale, {
       show: t("trayShow"),
       settings: t("traySettings"),

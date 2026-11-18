@@ -130,6 +130,7 @@ mod win {
     impl Drop for DeviceSet {
         fn drop(&mut self) {
             if !self.0.is_null() && self.0 as isize != INVALID_HANDLE_VALUE {
+                // SAFETY: `self.0` is the set this guard owns, destroyed once in Drop.
                 unsafe {
                     SetupDiDestroyDeviceInfoList(self.0);
                 }
@@ -138,6 +139,7 @@ mod win {
     }
 
     fn read_reg_string(set: DevInfo, data: &SpDevinfoData, prop: u32) -> Option<String> {
+        // SAFETY: `set`/`data` are valid; the size is asked first and the buffer allocated with it.
         unsafe {
             let mut needed = 0u32;
             let mut reg_type = 0u32;
@@ -183,6 +185,7 @@ mod win {
     }
 
     fn read_instance_id(set: DevInfo, data: &SpDevinfoData) -> Option<String> {
+        // SAFETY: `set`/`data` are valid; `wide` has the `needed` units the first call reported.
         unsafe {
             let mut needed = 0u32;
             SetupDiGetDeviceInstanceIdW(set, data, ptr::null_mut(), 0, &mut needed);
@@ -195,7 +198,7 @@ mod win {
             }
             let end = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
             Some(
-                OsString::from_wide(&wide[..end])
+                OsString::from_wide(wide.get(..end).unwrap_or(wide.as_slice()))
                     .to_string_lossy()
                     .into_owned(),
             )
@@ -222,6 +225,7 @@ mod win {
     }
 
     fn read_battery_prop(set: DevInfo, data: &SpDevinfoData, key: &Devpropkey) -> Option<u8> {
+        // SAFETY: `set`/`data` are valid; the size is asked first and the buffer allocated with it.
         unsafe {
             let mut prop_type = 0u32;
             let mut needed = 0u32;
@@ -256,7 +260,7 @@ mod win {
             let value = if kind == DEVPROP_TYPE_BYTE {
                 buf.first().copied().map(u32::from)
             } else if kind == DEVPROP_TYPE_UINT32 && buf.len() >= 4 {
-                Some(u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]))
+                buf.first_chunk::<4>().map(|bytes| u32::from_le_bytes(*bytes))
             } else {
                 buf.first().copied().map(u32::from)
             }?;
@@ -284,6 +288,7 @@ mod win {
     /// Every Bluetooth-class device that exposes a Windows battery percentage.
     pub fn read_all() -> Vec<DeviceReading> {
         let mut out = Vec::new();
+        // SAFETY: each set is checked before use and owned by a guard that destroys it; every buffer is passed with its real length.
         unsafe {
             // The battery property is often attached to an AEP/System child
             // rather than to the Bluetooth-class node itself.  Restricting
@@ -363,9 +368,61 @@ mod win {
     }
 }
 
+/// The card id of this PC's own battery; see `crate::poll::name_system_battery`.
+pub const SYSTEM_BATTERY_ID: &str = "windows-system-battery";
+
+/// What `GetSystemPowerStatus` says, as a card: a laptop's battery, or a UPS
+/// Windows counts as one. A desktop with neither (flag 128) or an unknown
+/// level (255) gets none. The level is the one the taskbar shows.
+fn system_reading(battery_flag: u8, percent: u8) -> Option<DeviceReading> {
+    const NO_BATTERY: u8 = 128;
+    const UNKNOWN: u8 = 255;
+    const CHARGING: u8 = 8;
+    if battery_flag == UNKNOWN || battery_flag & NO_BATTERY != 0 || percent > 100 {
+        return None;
+    }
+    // The name is set in the user's language before the card is shown.
+    Some(
+        DeviceReading::ok(Brand::new("windows"), "", "System", percent, battery_flag & CHARGING != 0)
+            .identified_as(SYSTEM_BATTERY_ID, "Windows", ""),
+    )
+}
+
+#[cfg(windows)]
+fn system_battery() -> Option<DeviceReading> {
+    #[repr(C)]
+    struct SystemPowerStatus {
+        ac_line_status: u8,
+        battery_flag: u8,
+        battery_life_percent: u8,
+        system_status_flag: u8,
+        battery_life_time: u32,
+        battery_full_life_time: u32,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetSystemPowerStatus(status: *mut SystemPowerStatus) -> i32;
+    }
+    let mut status = SystemPowerStatus {
+        ac_line_status: 0,
+        battery_flag: 255,
+        battery_life_percent: 255,
+        system_status_flag: 0,
+        battery_life_time: 0,
+        battery_full_life_time: 0,
+    };
+    // SAFETY: `status` is a live, correctly laid-out SYSTEM_POWER_STATUS.
+    if unsafe { GetSystemPowerStatus(&mut status) } == 0 {
+        return None;
+    }
+    system_reading(status.battery_flag, status.battery_life_percent)
+}
+
 #[cfg(windows)]
 pub fn read_all() -> Vec<DeviceReading> {
-    win::read_all()
+    let mut out = win::read_all();
+    out.extend(system_battery());
+    out
 }
 
 #[cfg(not(windows))]
@@ -375,6 +432,17 @@ pub fn read_all() -> Vec<DeviceReading> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_real_system_battery_becomes_a_card() {
+        assert!(super::system_reading(128, 255).is_none(), "desktop without a battery");
+        assert!(super::system_reading(255, 50).is_none(), "unknown status");
+        assert!(super::system_reading(1, 101).is_none());
+        let laptop = super::system_reading(8 | 1, 64).unwrap();
+        assert_eq!((laptop.percent, laptop.charging), (Some(64), true));
+        assert_eq!(laptop.device_id, super::SYSTEM_BATTERY_ID);
+        assert!(!super::system_reading(0, 90).unwrap().charging);
+    }
+
     #[cfg(windows)]
     #[test]
     fn usb_hardware_ids_are_extracted_from_windows_instance_ids() {

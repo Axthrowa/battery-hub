@@ -25,6 +25,8 @@ const KINGSTON_HEADER: [u8; 15] = [0x06, 0x00, 0x02, 0x00, 0x9A, 0x00, 0x00, 0x6
 const KINGSTON_LEVEL: [u8; 16] = concat_command(0x02);
 const KINGSTON_CHARGING: [u8; 16] = concat_command(0x03);
 
+// Evaluated at compile time: an index out of range fails the build, not the tray.
+#[allow(clippy::indexing_slicing)]
 const fn concat_command(cmd: u8) -> [u8; 16] {
     let mut out = [0u8; 16];
     let mut i = 0;
@@ -67,7 +69,10 @@ fn decode_flight(_: u16, r: &[Vec<u8>]) -> Option<Outcome> {
     if reply.len() != 15 && reply.len() != 20 {
         return None;
     }
-    let mv = u16::from_be_bytes([reply[3], reply[4]]);
+    let &[_, _, _, hi, lo, ..] = reply.as_slice() else {
+        return None;
+    };
+    let mv = u16::from_be_bytes([hi, lo]);
     if mv > FLIGHT_CHARGING_MV {
         return Some(Outcome::Charging);
     }

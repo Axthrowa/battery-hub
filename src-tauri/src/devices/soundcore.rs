@@ -140,13 +140,14 @@ mod winbt {
 
     fn wide_to_string(buf: &[u16]) -> String {
         let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        OsString::from_wide(&buf[..len])
+        OsString::from_wide(buf.get(..len).unwrap_or(buf))
             .to_string_lossy()
             .into_owned()
     }
 
     fn registry_string(set: DevInfo, data: &SpDevinfoData, prop: u32) -> Option<String> {
         let mut needed = 0u32;
+        // SAFETY: `set` and `data` come from SetupDiGetClassDevsW / SetupDiEnumDeviceInfo; this first call only asks for the size.
         unsafe {
             SetupDiGetDeviceRegistryPropertyW(
                 set,
@@ -174,11 +175,7 @@ mod winbt {
             {
                 return None;
             }
-            let words = buf.len() / 2;
-            let mut wide = vec![0u16; words];
-            for i in 0..words {
-                wide[i] = u16::from_le_bytes([buf[i * 2], buf[i * 2 + 1]]);
-            }
+            let wide: Vec<u16> = buf.as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
             Some(wide_to_string(&wide))
         }
     }
@@ -186,6 +183,7 @@ mod winbt {
     fn read_connected(set: DevInfo, data: &SpDevinfoData) -> Option<bool> {
         let mut prop_type = 0u32;
         let mut value = 0u8;
+        // SAFETY: `set`/`data` are valid; `value` is a 1-byte buffer passed with size 1.
         let ok = unsafe {
             SetupDiGetDevicePropertyW(
                 set,
@@ -204,6 +202,7 @@ mod winbt {
     fn read_battery_prop(set: DevInfo, data: &SpDevinfoData, key: &Devpropkey) -> Option<u8> {
         let mut prop_type = 0u32;
         let mut needed = 0u32;
+        // SAFETY: `set`/`data` are valid; this first call only asks for the size.
         unsafe {
             SetupDiGetDevicePropertyW(
                 set,
@@ -236,7 +235,7 @@ mod winbt {
             let value = if kind == DEVPROP_TYPE_BYTE {
                 buf.first().copied()
             } else if kind == DEVPROP_TYPE_UINT32 && buf.len() >= 4 {
-                Some(u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]) as u8)
+                buf.first_chunk::<4>().map(|bytes| u32::from_le_bytes(*bytes) as u8)
             } else {
                 buf.first().copied()
             }?;
@@ -258,6 +257,7 @@ mod winbt {
     impl Drop for DeviceSet {
         fn drop(&mut self) {
             if !invalid(self.0) {
+                // SAFETY: `self.0` is the set this guard owns, destroyed once in Drop.
                 unsafe {
                     SetupDiDestroyDeviceInfoList(self.0);
                 }
@@ -285,6 +285,7 @@ mod winbt {
     }
 
     fn read_via_setupapi() -> Option<DeviceReading> {
+        // SAFETY: each set is checked with `invalid` before use and owned by a guard that destroys it; every buffer is passed with its real length.
         unsafe {
             let set = SetupDiGetClassDevsW(
                 &GUID_DEVCLASS_BLUETOOTH,
@@ -316,10 +317,13 @@ mod winbt {
         let mut last_name = String::from("Soundcore");
 
         loop {
+            // SAFETY: SP_DEVINFO_DATA is plain data, all zeroes is a valid value; cbSize is set before use.
             let mut data: SpDevinfoData = unsafe { zeroed() };
             data.cb_size = size_of::<SpDevinfoData>() as u32;
+            // SAFETY: `set` is valid and `data.cbSize` is set as the API requires.
             let ok = unsafe { SetupDiEnumDeviceInfo(set.0, index, &mut data) };
             if ok == 0 {
+                // SAFETY: no preconditions.
                 let err = unsafe { GetLastError() };
                 if err == ERROR_NO_MORE_ITEMS {
                     break;
@@ -381,6 +385,7 @@ mod winbt {
 
     pub fn diagnose_all() -> Vec<String> {
         let mut lines = Vec::new();
+        // SAFETY: each set is checked with `invalid` before use and owned by a guard that destroys it; every buffer is passed with its real length.
         unsafe {
             let set = SetupDiGetClassDevsW(
                 &GUID_DEVCLASS_BLUETOOTH,

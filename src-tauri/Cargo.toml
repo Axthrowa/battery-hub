@@ -1,6 +1,6 @@
 [package]
 name = "battery-hub"
-version = "0.3.51"
+version = "0.4.0"
 description = "Battery Hub — multi-brand wireless battery monitor (Razer, Logitech, Ajazz, Soundcore)"
 authors = ["AxthrowA"]
 publish = false
@@ -20,6 +20,13 @@ tauri = { version = "2", features = ["image-png", "tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
+# HMAC-SHA256 for the webhook signature (webhook.rs); already in the lock file.
+sha2 = "0.10"
+# Checks the signed device-location catalog (remote_catalog.rs) with the
+# updater key; the updater already brings this crate.
+minisign-verify = "0.2"
+# TLS for the MQTT broker (mqtt.rs), the same schannel backend reqwest uses.
+native-tls = "0.2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 hidapi = { version = "2.6.6", features = ["windows-native"] }
 tauri-plugin-store = "2.4.4"
@@ -28,11 +35,11 @@ tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"
 # No "zip": updates are the NSIS installer itself, so the zip extractor (and
 # its RUSTSEC-2026-0367..0369 symlink/permission issues) never needs to ship.
-tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls", "system-proxy"] }
+tauri-plugin-updater = { version = "2.12", default-features = false, features = ["native-tls", "system-proxy"] }
 tauri-plugin-global-shortcut = "2"
 # Local time for the evening charge reminder and the CSV export.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls", "json", "charset", "multipart"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "native-tls", "json", "charset", "multipart", "form"] }
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 
 [target.'cfg(windows)'.dependencies]

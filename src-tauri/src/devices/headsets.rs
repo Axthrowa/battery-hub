@@ -32,7 +32,7 @@ static SONY_TRANSACTION: AtomicU16 = AtomicU16::new(2);
 fn sony_get(event: u8, tid: u16) -> Vec<u8> {
     let [tid_lo, tid_hi] = tid.to_le_bytes();
     let mut frame = vec![SONY_REPORT, 12, 0x01, 0x00, 0xFC, 8, SONY_KEY[0], SONY_KEY[1], SONY_PC_TO_HEADSET, event, SONY_GET, tid_lo, tid_hi];
-    let sum = frame[6..].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+    let sum = frame.iter().skip(6).fold(0u8, |a, &b| a.wrapping_add(b));
     frame.push(sum);
     frame
 }
@@ -40,19 +40,19 @@ fn sony_get(event: u8, tid: u16) -> Vec<u8> {
 /// The payload of a Sony vendor event answering `event` / `tid`, checksum
 /// verified.
 fn sony_reply(frame: &[u8], event: u8, tid: u16) -> Option<&[u8]> {
-    let length = usize::from(*frame.get(1)?);
-    if frame[0] != SONY_REPORT || !(12..=62).contains(&length) || frame.len() < length + 2 {
+    let [SONY_REPORT, length, 0x04, 0xFF, _, 0x00, key_hi, key_lo, kind, at, op, tid_lo, tid_hi, ..] = *frame else {
+        return None;
+    };
+    let length = usize::from(length);
+    if !(12..=62).contains(&length) || [key_hi, key_lo] != SONY_KEY || kind >> 4 != 0x1 {
         return None;
     }
-    let header_ok = frame[2] == 0x04 && frame[3] == 0xFF && frame[5] == 0x00 && frame[6..8] == SONY_KEY && frame[8] >> 4 == 0x1;
-    let sum = frame[5..=length].iter().fold(0u8, |a, &b| a.wrapping_add(b));
-    if !header_ok || sum != frame[length + 1] {
+    let sum = frame.get(5..=length)?.iter().fold(0u8, |a, &b| a.wrapping_add(b));
+    if frame.get(length + 1) != Some(&sum) {
         return None;
     }
-    let answers = frame[9] == event
-        && u16::from_le_bytes([frame[11], frame[12]]) == tid
-        && matches!(frame[10], SONY_RETURN | SONY_NOTIFY_ACTIVE);
-    answers.then(|| &frame[13..=length])
+    let answers = at == event && u16::from_le_bytes([tid_lo, tid_hi]) == tid && matches!(op, SONY_RETURN | SONY_NOTIFY_ACTIVE);
+    if answers { frame.get(13..=length) } else { None }
 }
 
 /// Battery payload: charger flag, percent (FF = headset off).
@@ -81,10 +81,10 @@ fn inzone_h5(dev: &HidDevice, _: &DeviceInfo) -> Option<Outcome> {
 /// INZONE Buds are not asked: the dongle pushes a battery report (type 12,
 /// subtype 04) on its own, with the buds' levels at 14 (right) and 16 (left).
 fn decode_inzone_buds(frame: &[u8]) -> Option<Outcome> {
-    if frame.len() < 17 || frame[1] != 0x12 || frame[2] != 0x04 {
+    let ([_, 0x12, 0x04, ..], Some(&right), Some(&left)) = (frame, frame.get(14), frame.get(16)) else {
         return None;
-    }
-    let level = frame[14].min(frame[16]);
+    };
+    let level = right.min(left);
     (level <= 100).then_some(Outcome::Level { percent: level, charging: false })
 }
 
@@ -195,7 +195,9 @@ mod input_report {
         /// Input report `id`, `len` bytes including the ID.
         pub fn get(&self, id: u8, len: usize) -> Option<Vec<u8>> {
             let mut buf = vec![0u8; len];
-            buf[0] = id;
+            if let Some(first) = buf.first_mut() {
+                *first = id;
+            }
             // SAFETY: the buffer is `len` bytes and lives across the call.
             let ok = unsafe { HidD_GetInputReport(self.0, buf.as_mut_ptr().cast::<c_void>(), len as u32) };
             ok.then_some(buf)
@@ -234,13 +236,13 @@ const LENOVO_LEN: usize = 61;
 /// Feature report `24 01` (status); the input report `27 01 <error>`
 /// answers, with the level at 7. A non-zero error: the headset is off.
 fn decode_lenovo(reply: &[u8]) -> Option<Outcome> {
-    if reply.len() < 8 || reply[0] != 0x27 || reply[1] != 0x01 {
+    let [0x27, 0x01, error, _, _, _, _, percent, ..] = *reply else {
         return None;
-    }
-    if reply[2] != 0 {
+    };
+    if error != 0 {
         return Some(Outcome::Offline);
     }
-    (reply[7] <= 100).then_some(Outcome::Level { percent: reply[7], charging: false })
+    (percent <= 100).then_some(Outcome::Level { percent, charging: false })
 }
 
 fn lenovo_voip(dev: &HidDevice, _: &DeviceInfo) -> Option<Outcome> {
@@ -262,8 +264,10 @@ fn lenovo_voip(dev: &HidDevice, _: &DeviceInfo) -> Option<Outcome> {
 
 /// `55 65 01` asks; `55 65 <level> 02` answers (heartbeats come between).
 fn decode_mchose(reply: &[u8]) -> Option<Outcome> {
-    (reply.len() >= 4 && reply[0] == 0x55 && reply[1] == 0x65 && reply[3] == 0x02 && reply[2] <= 100)
-        .then(|| Outcome::Level { percent: reply[2], charging: false })
+    let [0x55, 0x65, percent, 0x02, ..] = *reply else {
+        return None;
+    };
+    (percent <= 100).then_some(Outcome::Level { percent, charging: false })
 }
 
 fn mchose_x9(dev: &HidDevice, _: &DeviceInfo) -> Option<Outcome> {
@@ -299,7 +303,7 @@ fn poly_frame(op: u8, (group, item): (u8, u8), addr: u8) -> [u8; 11] {
 }
 
 fn poly_is_reply(frame: &[u8], op: u8, (group, item): (u8, u8), addr: u8) -> bool {
-    frame.len() >= 11 && frame[1..4] == [0x01, 0x01, 0x10] && frame[5] == addr && frame[8] == op && frame[9] == group && frame[10] == item
+    matches!(*frame, [_, 0x01, 0x01, 0x10, _, at, _, _, kind, g, i, ..] if at == addr && kind == op && g == group && i == item)
 }
 
 /// Reports until the awaited one; `None` when the line goes quiet.
@@ -382,6 +386,20 @@ pub fn read_all() -> Vec<DeviceReading> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn no_panic_on_any_reply() {
+        for input in crate::devices::fuzz_inputs(&[]) {
+            let _ = sony_reply(&input, input.first().copied().unwrap_or(0), 0x1234);
+            let _ = decode_sony_battery(&input);
+            let _ = decode_inzone_buds(&input);
+            let _ = decode_audeze(&input);
+            let _ = decode_lenovo(&input);
+            let _ = decode_mchose(&input);
+            let _ = poly_is_reply(&input, 1, (2, 3), 4);
+            let _ = decode_poly_battery(&input);
+        }
+    }
+
     use super::*;
 
     /// A Sony event as the dongle would frame it.

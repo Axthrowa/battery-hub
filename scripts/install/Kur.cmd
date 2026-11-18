@@ -1,3 +1,6 @@
 @echo off
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1"
+rem A signed script runs under AllSigned; an unsigned one (a local build) under Bypass.
+powershell -NoProfile -Command "exit [int]((Get-AuthenticodeSignature -LiteralPath '%~dp0install.ps1').Status -ne 'Valid')"
+if %errorlevel%==0 (set "POLICY=AllSigned") else (set "POLICY=Bypass")
+powershell -NoProfile -ExecutionPolicy %POLICY% -File "%~dp0install.ps1"
 pause

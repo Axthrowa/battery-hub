@@ -1,5 +1,9 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
+// Every unsafe block says why it is sound (`// SAFETY:`); CI's clippy runs
+// with -D warnings, so a new one without the note fails the build.
+#![warn(clippy::undocumented_unsafe_blocks)]
 mod api;
+mod backup;
 mod audio;
 mod charge;
 mod cli;
@@ -16,9 +20,12 @@ mod hud;
 mod i18n;
 mod image_db;
 mod images;
+mod mqtt;
+mod net;
 mod notify;
 mod poll;
 mod push;
+mod remote_catalog;
 mod report;
 mod samples;
 mod shortcut;
@@ -34,7 +41,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use devices::{BatteryReading, DeviceSnapshot};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::tray::TrayIconBuilder;
 use tauri::{Manager, RunEvent, WindowEvent};
 use tauri_plugin_notification::{NotificationExt, PermissionState};
 
@@ -46,7 +53,7 @@ use crate::notify::{
 use crate::poll::{effective_poll_seconds, poll_loop, DEFAULT_POLL_SECONDS, MIN_POLL_SECONDS};
 use crate::store::{flush_state, load_settings_from_store, reconcile_autostart};
 use crate::tray::{
-    close_window_to_tray, hide_tray_card, show_main_window, show_tray_card, TRAY_CARD_ARMED,
+    close_window_to_tray, hide_tray_card, show_main_window, TRAY_CARD_ARMED,
     TRAY_CARD_LABEL, TRAY_ID, WINDOW_READY,
 };
 
@@ -83,6 +90,8 @@ struct Shared {
     /// Whether toasts are allowed to make a sound. Off leaves them visible but
     /// silent — Windows plays nothing at all when a toast names no sound.
     notify_sound: AtomicBool,
+    /// Alerts are snoozed until then, ms since the epoch; see `notify::snoozed`.
+    snooze_until: AtomicU64,
     /// Per-endpoint low-battery confirmation and toast state.
     low_battery_alerts: Mutex<HashMap<String, LowBatteryAlert>>,
     /// When each device last gave a reading, by model; decides whether its
@@ -142,6 +151,7 @@ impl Shared {
             exit_with_radio: AtomicBool::new(launched_for_dongle()),
             shutting_down: AtomicBool::new(false),
             notify_sound: AtomicBool::new(true),
+            snooze_until: AtomicU64::new(0),
             low_battery_alerts: Mutex::new(HashMap::new()),
             last_seen_ms: Mutex::new(HashMap::new()),
             full_charge_notified: Mutex::new(HashSet::new()),
@@ -289,6 +299,12 @@ pub fn run() {
             report::device_report_can_send,
             commands::set_notification_sound_file,
             commands::test_notification_sound,
+            notify::snooze_alerts,
+            notify::snoozed_until,
+            backup::export_backup,
+            backup::import_backup,
+            mqtt::test_mqtt,
+            samples::long_history,
             notify::notification_status,
             store::app_store_get,
             store::app_store_set,
@@ -324,7 +340,8 @@ pub fn run() {
             commands::game_profile_status,
             commands::forget_detected_game,
             hud::set_hud,
-            hud::hud_config
+            hud::hud_config,
+            tray::set_tray_devices
         ])
         .on_window_event(|window, event| {
             if window.label() == hud::HUD_LABEL {
@@ -411,6 +428,7 @@ pub fn run() {
             }
 
             let state = app.state::<Arc<Shared>>().inner().clone();
+            store::migrate_secrets(app.handle());
             load_settings_from_store(app.handle(), &state);
             load_charge_history(app.handle(), &state);
             samples::load(app.handle(), &state, now_ms());
@@ -423,30 +441,7 @@ pub fn run() {
             let mut tray = TrayIconBuilder::with_id(TRAY_ID)
                 .show_menu_on_left_click(false)
                 .tooltip("Battery Hub")
-                .on_tray_icon_event(|tray, event| {
-                    match event {
-                    TrayIconEvent::Click {
-                        button: MouseButton::Right,
-                        button_state: MouseButtonState::Up,
-                        position,
-                        ..
-                    } => {
-                        show_tray_card(tray.app_handle(), position);
-                    }
-                    TrayIconEvent::DoubleClick {
-                        button: MouseButton::Left,
-                        ..
-                    }
-                    | TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } => {
-                        hide_tray_card(tray.app_handle());
-                        show_main_window(tray.app_handle());
-                    }
-                    _ => {}
-                }});
+                .on_tray_icon_event(tray::on_tray_event);
 
             // The battery artwork is tall, and the tray renders it at 16 px:
             // use the square-cropped variant so it does not shrink to a sliver.
@@ -505,6 +500,7 @@ pub fn run() {
                 announce_update,
                 devices::diagnostics::emit_line,
             );
+            remote_catalog::spawn();
 
             Ok(())
         })
@@ -538,5 +534,37 @@ mod tests {
         .join();
         assert!(lock.is_poisoned());
         assert_eq!(*lock.locked(), 7);
+    }
+
+    /// build.rs lists the commands for the permission system by hand; one
+    /// missing there is refused at run time, so the two lists must agree, and
+    /// every capability may only name commands that exist.
+    #[test]
+    fn every_command_is_in_the_permission_manifest() {
+        let lib = include_str!("lib.rs");
+        let start = lib.find("generate_handler![").unwrap();
+        let end = start + lib[start..].find("])").unwrap();
+        let mut handled: Vec<&str> = lib[start + "generate_handler![".len()..end]
+            .split(',')
+            .filter_map(|item| item.trim().rsplit("::").next())
+            .filter(|name| !name.is_empty())
+            .collect();
+        let build = include_str!("../build.rs");
+        let list = &build[build.find("APP_COMMANDS: &[&str] = &[").unwrap()..];
+        let list = &list[..list.find("];").unwrap()];
+        let mut manifest: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+        handled.sort_unstable();
+        manifest.sort_unstable();
+        assert_eq!(handled, manifest);
+        for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/capabilities")).unwrap() {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            let capability: serde_json::Value = serde_json::from_str(&text).unwrap();
+            for permission in capability["permissions"].as_array().unwrap() {
+                let Some(command) = permission.as_str().and_then(|p| p.strip_prefix("allow-")) else {
+                    continue;
+                };
+                assert!(manifest.contains(&command.replace('-', "_").as_str()), "unknown command {command}");
+            }
+        }
     }
 }

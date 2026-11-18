@@ -1,0 +1,358 @@
+//! The worker: blocks on its channel, writes the rate on entry and exit,
+//! and keeps what the mouse had so a crash never strands it.
+
+use super::*;
+
+pub(crate) enum Signal {
+    /// `path` is the executable's full path, for telling a game by where it
+    /// is installed.
+    Foreground { pid: u32, exe: String, path: String },
+    Exited { pid: u32 },
+    /// Settings changed; a game turned off mid-match is left at once.
+    Settings,
+}
+
+/// What a mouse had before a game, to put back after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Before {
+    pub(crate) rate_hz: Option<u16>,
+    pub(crate) dpi: Option<u16>,
+    /// Ajazz writes DPI into the active stage; the stage goes back too, so a
+    /// stage changed mid-match by the mouse's button is not overwritten.
+    pub(crate) stage: Option<u8>,
+}
+
+struct Running {
+    rule: GameRule,
+    /// Mouse target to what it had before the game.
+    before: HashMap<String, Before>,
+    /// Mouse target to the rate it runs at in this game.
+    raised: HashMap<String, u16>,
+}
+
+pub(crate) fn spawn(app: AppHandle, shared: Arc<Shared>) -> Sender<Signal> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    #[cfg(windows)]
+    crate::game_watch::spawn(tx.clone());
+    let exits = tx.clone();
+    std::thread::Builder::new()
+        .name("game-profile".into())
+        .spawn(move || run(app, shared, rx, exits))
+        .expect("game-profile thread");
+    tx
+}
+
+/// The listed rules, then every game found on its own that the user has not
+/// listed or ignored, with the automatic profile.
+pub(crate) fn effective_rules(settings: &GameProfileSettings, detected: &[String]) -> Vec<GameRule> {
+    let mut rules = settings.rules.clone();
+    if settings.auto_detect {
+        for exe in detected {
+            if rule_for(&rules, exe).is_none() && !settings.is_ignored(exe) {
+                rules.push(settings.auto_rule(exe));
+            }
+        }
+    }
+    rules
+}
+
+fn run(app: AppHandle, shared: Arc<Shared>, rx: Receiver<Signal>, exits: Sender<Signal>) {
+    restore_saved(&app);
+    // Kept in the shared status only, so the window can forget one.
+    shared.game_status.locked().detected = crate::store::session_value(&app, DETECTED_KEY)
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default();
+    let mut phase = Phase::Desktop;
+    let mut running: Option<Running> = None;
+    loop {
+        let signal = if needs_tick(phase) {
+            match rx.recv_timeout(TICK) {
+                Ok(signal) => Some(signal),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        } else {
+            match rx.recv() {
+                Ok(signal) => Some(signal),
+                Err(_) => return,
+            }
+        };
+        let settings = shared.game_profiles.locked().clone();
+        let mut detected = shared.game_status.locked().detected.clone();
+        if let Some(Signal::Foreground { exe, path, .. }) = &signal {
+            shared.game_status.locked().last_foreground = Some(exe.clone());
+            let known = rule_for(&settings.rules, exe).is_some() || detected.iter().any(|d| d.eq_ignore_ascii_case(exe));
+            // A full list takes no more: adding then trimming dropped the new
+            // game at once, so it was "detected" again on every switch to it.
+            if settings.enabled
+                && settings.auto_detect
+                && !known
+                && detected.len() < MAX_DETECTED
+                && !settings.is_ignored(exe)
+                && looks_like_game(path)
+            {
+                devices::diagnostics::emit_line(&format!("[game] detected {exe}"));
+                detected.push(exe.clone());
+                crate::store::session_set(&app, DETECTED_KEY, serde_json::to_value(&detected).unwrap_or_default());
+                shared.game_status.locked().detected = detected.clone();
+                publish_status(&app, &shared);
+            }
+        }
+        if !settings.enabled {
+            phase = Phase::Desktop;
+            if let Some(game) = running.take() {
+                leave(&app, &shared, game, &settings);
+            }
+            continue;
+        }
+        let rules = effective_rules(&settings, &detected);
+        let input = match &signal {
+            Some(Signal::Foreground { pid, exe, .. }) => Input::Foreground { pid: *pid, exe },
+            Some(Signal::Exited { pid }) => Input::Exited { pid: *pid },
+            Some(Signal::Settings) | None => Input::Tick,
+        };
+        match step(&mut phase, input, &rules, now_ms()) {
+            Action::Enter { pid, rule } => {
+                watch_exit(pid, exits.clone());
+                let rule = rules[rule].clone();
+                let carried = running.take().map(|game| game.before);
+                running = Some(enter(&app, &shared, rule, carried));
+            }
+            Action::Leave => {
+                if let Some(game) = running.take() {
+                    leave(&app, &shared, game, &settings);
+                }
+            }
+            Action::Nothing => {}
+        }
+    }
+}
+
+fn watch_exit(pid: u32, exits: Sender<Signal>) {
+    #[cfg(windows)]
+    crate::game_watch::watch_exit(pid, exits);
+    #[cfg(not(windows))]
+    let _ = (pid, exits);
+}
+
+/// Every mouse in the last snapshot that can change its rate or DPI, once each.
+fn mice(shared: &Shared) -> Vec<MouseConfig> {
+    let snapshot = shared.last_snapshot.locked().clone();
+    let mut seen = std::collections::HashSet::new();
+    snapshot
+        .map(|snapshot| snapshot.devices)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|device| device.mouse_config)
+        .filter(|config| {
+            (config.polling_hz.is_some() && !config.polling_choices.is_empty())
+                || (config.dpi.is_some() && !config.dpi_ranges.is_empty())
+        })
+        .filter(|config| seen.insert(config.target.clone()))
+        .collect()
+}
+
+fn apply(app: &AppHandle, shared: &Shared, target: &str, change: &MouseChange) -> bool {
+    match devices::apply_mouse_change(target, change) {
+        Ok(config) => {
+            devices::diagnostics::emit_line(&format!(
+                "[game] {target} -> {:?} Hz {:?} DPI (now {:?} Hz {:?} DPI)",
+                change.polling_hz, change.dpi, config.polling_hz, config.dpi
+            ));
+            crate::commands::publish_mouse_config(app, shared, config);
+            true
+        }
+        Err(err) => {
+            devices::diagnostics::emit_line(&format!("[game] {target} change {change:?} refused: {err}"));
+            false
+        }
+    }
+}
+
+/// The change that gives `mouse` this game's rate and DPI, as near as it
+/// allows; `None` when it already has them.
+pub(crate) fn game_change(mouse: &MouseConfig, rule: &GameRule) -> Option<MouseChange> {
+    let rate = mouse
+        .polling_hz
+        .and_then(|_| best_rate(&mouse.polling_choices, rule.rate_hz))
+        .filter(|hz| Some(*hz) != mouse.polling_hz);
+    let dpi = rule
+        .dpi
+        .and_then(|wanted| nearest_dpi(&mouse.dpi_ranges, wanted))
+        .filter(|dpi| mouse.dpi.is_some() && Some(*dpi) != mouse.dpi);
+    (rate.is_some() || dpi.is_some()).then(|| MouseChange { polling_hz: rate, dpi, ..Default::default() })
+}
+
+/// The change that puts a mouse back: the desktop settings when chosen,
+/// otherwise what it had before the game.
+pub(crate) fn desktop_change(before: &Before, settings: &GameProfileSettings, mouse: Option<&MouseConfig>) -> MouseChange {
+    let rate = settings.desktop_rate_hz.or(before.rate_hz);
+    let rate = match mouse {
+        Some(mouse) if !mouse.polling_choices.is_empty() => rate.and_then(|hz| best_rate(&mouse.polling_choices, hz)),
+        _ => rate,
+    };
+    let dpi = settings.desktop_dpi.or(before.dpi);
+    let dpi = match mouse {
+        Some(mouse) if !mouse.dpi_ranges.is_empty() => dpi.and_then(|value| nearest_dpi(&mouse.dpi_ranges, value)),
+        _ => dpi,
+    };
+    MouseChange {
+        polling_hz: rate,
+        dpi,
+        stage: before.stage.filter(|_| dpi.is_some()),
+        ..Default::default()
+    }
+}
+
+/// `carried`: what the mice had before a game that restarted itself, which
+/// is still what to go back to.
+fn enter(app: &AppHandle, shared: &Shared, rule: GameRule, carried: Option<HashMap<String, Before>>) -> Running {
+    devices::diagnostics::emit_line(&format!("[game] {} started", rule.exe));
+    let mut before = carried.unwrap_or_default();
+    let mut plan = Vec::new();
+    for mouse in mice(shared) {
+        before.entry(mouse.target.clone()).or_insert(Before {
+            rate_hz: mouse.polling_hz,
+            dpi: mouse.dpi,
+            stage: mouse.stage,
+        });
+        if let Some(change) = game_change(&mouse, &rule) {
+            plan.push((mouse.target.clone(), change));
+        }
+    }
+    // Written down before the mouse is touched; see the module note.
+    save_restore(app, &before);
+    let mut raised = HashMap::new();
+    for (target, change) in plan {
+        if apply(app, shared, &target, &change) {
+            if let Some(hz) = change.polling_hz {
+                raised.insert(target, hz);
+            }
+        }
+    }
+    let game = Running { rule, before, raised };
+    let active = active_game(shared, &game);
+    warn_before_match(app, shared, &active);
+    shared.game_status.locked().active = Some(active);
+    publish_status(app, shared);
+    game
+}
+
+fn leave(app: &AppHandle, shared: &Shared, game: Running, settings: &GameProfileSettings) {
+    devices::diagnostics::emit_line(&format!("[game] {} ended", game.rule.exe));
+    let configs: HashMap<String, MouseConfig> = mice(shared).into_iter().map(|c| (c.target.clone(), c)).collect();
+    let mut failed = HashMap::new();
+    for (target, had) in &game.before {
+        let change = desktop_change(had, settings, configs.get(target));
+        if change.is_empty() {
+            continue;
+        }
+        if !apply(app, shared, target, &change) {
+            failed.insert(target.clone(), *had);
+        }
+    }
+    // A mouse that was asleep or out of range keeps its entry for next launch.
+    save_restore(app, &failed);
+    shared.game_status.locked().active = None;
+    publish_status(app, shared);
+}
+
+/// Called on a clean quit mid-match, so the mouse is not left at the game's
+/// settings.
+pub(crate) fn restore_now(app: &AppHandle) {
+    restore_saved(app);
+}
+
+fn restore_saved(app: &AppHandle) {
+    let Some(value) = crate::store::session_value(app, RESTORE_KEY) else { return };
+    // Before 0.3.46 only the rate was kept, as a bare number.
+    let saved: HashMap<String, Before> = serde_json::from_value(value.clone())
+        .or_else(|_| {
+            serde_json::from_value::<HashMap<String, u16>>(value).map(|rates| {
+                rates
+                    .into_iter()
+                    .map(|(target, hz)| (target, Before { rate_hz: Some(hz), dpi: None, stage: None }))
+                    .collect()
+            })
+        })
+        .unwrap_or_default();
+    if saved.is_empty() {
+        return;
+    }
+    let mut left = HashMap::new();
+    for (target, had) in saved {
+        let change = MouseChange {
+            polling_hz: had.rate_hz,
+            dpi: had.dpi,
+            stage: had.stage.filter(|_| had.dpi.is_some()),
+            ..Default::default()
+        };
+        if change.is_empty() {
+            continue;
+        }
+        match devices::apply_mouse_change(&target, &change) {
+            Ok(_) => devices::diagnostics::emit_line(&format!("[game] restored {target} to {change:?}")),
+            Err(err) => {
+                devices::diagnostics::emit_line(&format!("[game] restore {target} failed: {err}"));
+                left.insert(target, had);
+            }
+        }
+    }
+    save_restore(app, &left);
+}
+
+fn save_restore(app: &AppHandle, before: &HashMap<String, Before>) {
+    let value = serde_json::to_value(before).unwrap_or_default();
+    crate::store::session_set(app, RESTORE_KEY, value);
+}
+
+fn active_game(shared: &Shared, game: &Running) -> ActiveGame {
+    let devices = shared.last_snapshot.locked().clone().map(|s| s.devices).unwrap_or_default();
+    let found = estimates(&devices, &game.raised, game.rule.match_minutes, &game.rule.exe, |device| {
+        is_hidden(shared, device, &devices)
+    });
+    ActiveGame {
+        label: game.rule.label.clone(),
+        exe: game.rule.exe.clone(),
+        rate_hz: game.raised.values().copied().max().unwrap_or(game.rule.rate_hz),
+        dpi: game.rule.dpi,
+        match_minutes: game.rule.match_minutes,
+        estimates: found,
+    }
+}
+
+/// Said as the game starts — the launcher or loading screen, before it goes
+/// full screen and the usual toasts are held back.
+fn warn_before_match(app: &AppHandle, shared: &Shared, game: &ActiveGame) {
+    let lang = crate::i18n::Lang::of(&shared.locale.locked());
+    for estimate in game.estimates.iter().filter(|estimate| estimate.short) {
+        let (title, body) = lang.before_match(
+            &game.label,
+            &estimate.name,
+            estimate.rate_hz,
+            estimate.minutes,
+            estimate.guessed,
+            game.match_minutes,
+        );
+        match app.notification().builder().title(&title).body(&body).show() {
+            Ok(()) => devices::diagnostics::emit_line(&format!("[game] warned: {body}")),
+            Err(err) => devices::diagnostics::emit_line(&format!("[game] warning FAILED: {body} — {err}")),
+        }
+    }
+}
+
+fn publish_status(app: &AppHandle, shared: &Shared) {
+    let status = shared.game_status.locked().clone();
+    let _ = app.emit(EVENT_GAME_PROFILE, &status);
+}
+
+/// Forget a detected game (the window's "remove" on it).
+pub(crate) fn forget_detected(app: &AppHandle, shared: &Shared, exe: &str) {
+    let mut status = shared.game_status.locked();
+    status.detected.retain(|d| !d.eq_ignore_ascii_case(exe));
+    let value = serde_json::to_value(&status.detected).unwrap_or_default();
+    drop(status);
+    crate::store::session_set(app, DETECTED_KEY, value);
+    publish_status(app, shared);
+}

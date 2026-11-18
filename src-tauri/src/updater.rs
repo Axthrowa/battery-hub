@@ -215,6 +215,7 @@ async fn fetch(app: &AppHandle) -> Result<Option<Update>, String> {
 
 /// Ask GitHub now, and remember the answer for every window.
 pub async fn check(app: &AppHandle, state: &UpdateState, now: u64) -> Result<Option<UpdateInfo>, String> {
+    crate::net::allowed()?;
     if state.installing.load(Ordering::Acquire) {
         return Ok(state.available.locked().clone());
     }
@@ -240,6 +241,7 @@ pub async fn check(app: &AppHandle, state: &UpdateState, now: u64) -> Result<Opt
 /// Windows the updater starts the installer and ends this process itself, so
 /// `before_exit` is the last chance to save state.
 pub async fn install(app: &AppHandle, state: &UpdateState, before_exit: impl FnOnce()) -> Result<(), String> {
+    crate::net::allowed()?;
     if !installable() {
         return Err("This copy was not installed by the setup program; download the new version instead.".into());
     }
@@ -326,7 +328,8 @@ pub fn spawn_loop(
         loop {
             let now = now_ms();
             let last = state.last_check_ms.load(Ordering::Relaxed);
-            if check_due(state.auto_check.load(Ordering::Relaxed), last, now) {
+            // Offline mode: not a failed check, just none until it is off.
+            if !crate::net::offline() && check_due(state.auto_check.load(Ordering::Relaxed), last, now) {
                 match tauri::async_runtime::block_on(check(&app, &state, now)) {
                     Ok(Some(found)) => {
                         let mut notified = state.notified_version.locked();
@@ -365,6 +368,21 @@ mod tests {
         assert!(check_due(true, 1_000, 1_000 + CHECK_EVERY_MS));
         // A clock set backwards does not make a check due forever.
         assert!(!check_due(true, 5_000, 1_000));
+    }
+
+    /// CVE-2026-95625: without this the unsigned manifest can pair a high
+    /// version with an older, genuinely signed installer. The plugin's own
+    /// tests cover the check; this keeps the switch from being turned off.
+    #[test]
+    fn the_signed_version_is_required_and_the_webview_cannot_install() {
+        let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(config["plugins"]["updater"]["requireSignedVersion"], true);
+        assert_eq!(config["plugins"]["updater"].get("allowDowngrades"), None);
+        assert_eq!(config["app"]["security"]["freezePrototype"], true);
+        for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/capabilities")).unwrap() {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            assert!(!text.contains("updater:"), "updates are checked and installed from Rust only");
+        }
     }
 
     #[test]

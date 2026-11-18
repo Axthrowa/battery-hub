@@ -304,21 +304,38 @@ export interface AlertSettings {
   pushReminder: boolean;
   /** Card identity to history key; these devices stay out of the tray and its alerts. */
   hiddenDevices: Record<string, string>;
+  deviceSounds: Record<string, string>;
+  quietFrom: number | null;
+  quietTo: number | null;
+  mqttHost: string;
+  mqttPort: number;
+  mqttTls: boolean;
+  mqttUser: string;
+  offline: boolean;
+  trayIcons: TrayIcons;
+  trayKeepOffline: boolean;
   /** A smart-plug address told about charge events; see `webhook.rs`. */
-  webhookUrl: string;
   webhookTrigger: WebhookTrigger;
+  webhookEvents: WebhookEvent[];
 }
 
 export type WebhookTrigger = "off" | "eighty" | "full";
+export const WEBHOOK_EVENTS = ["eighty", "full", "low", "connected", "disconnected"] as const;
+export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
 /** Sends a test event to the address. Rejects with the reason. */
-export const testWebhook = (url: string) => invoke<void>("test_webhook", { url });
+/** Tests the address typed, or the stored one when `url` is empty. */
+export const testWebhook = (url: string) => invoke<void>("test_webhook", { url: url || null });
 
 export type PushChannel = "off" | "ntfy" | "pushover";
-export type PushSecretName = "ntfyTopic" | "pushoverToken" | "pushoverUser";
+export type PushSecretName = "ntfyTopic" | "pushoverToken" | "pushoverUser" | "apiToken" | "webhookUrl" | "webhookSecret" | "mqttPassword";
 export interface PushSecretStatus {
   ntfyTopic: boolean;
   pushoverToken: boolean;
   pushoverUser: boolean;
+  apiToken: boolean;
+  webhookUrl: boolean;
+  webhookSecret: boolean;
+  mqttPassword: boolean;
 }
 /** Which secrets Credential Manager holds, never their values. */
 export const pushSecretStatus = () => safeInvoke<PushSecretStatus>("push_secret_status");
@@ -332,7 +349,6 @@ export const testPush = () => invoke<void>("test_push");
 export interface ApiConfig {
   enabled: boolean;
   port: number;
-  token: string | null;
 }
 export interface AudioOutput {
   id: string;
@@ -351,7 +367,7 @@ export const EVENT_GAME_PROFILE = "game://profile";
 /** Drop a game found on its own from the detected list. */
 export const forgetDetectedGame = (exe: string) => safeInvoke<void>("forget_detected_game", { exe });
 
-export const setAudioSettings = (settings: { enabled: boolean; overrides: Record<string, string> }) =>
+export const setAudioSettings = (settings: { enabled: boolean; overrides: Record<string, string>; fallback: string | null }) =>
   safeInvoke<void>("set_audio_settings", { settings });
 
 /** Exactly what sharing a learned device sends, for the consent step. Rejects with the reason. */
@@ -361,6 +377,9 @@ export const shareLearnedDevice = (id: string) => invoke<void>("share_learned_de
 
 /** Starts, moves or stops the server. Rejects with the reason (a port in use). */
 export const setApiConfig = (config: ApiConfig) => invoke<void>("set_api_config", { config });
+export type TrayIcons = "single" | "pinned" | "all";
+/** The history keys of the pinned devices, for their own tray icons. */
+export const setTrayDevices = (keys: string[]) => safeInvoke<void>("set_tray_devices", { keys });
 export const setAlertSettings = (settings: AlertSettings) =>
   safeInvoke<void>("set_alert_settings", { settings });
 
@@ -369,10 +388,28 @@ export const batteryHistory = (key: string, days: number) =>
   safeInvoke<[number, number, number][]>("battery_history", { key, days });
 
 /** The Windows sounds an alert can use on this machine. */
+/** Connects to the broker and publishes now; resolves to the number of devices sent. */
+export const testMqtt = () => invoke<number>("test_mqtt");
 export const systemSounds = () => safeInvoke<string[]>("system_sounds");
+/** Hold alert toasts for `minutes` (0 ends it); resolves to the end, ms since the epoch. */
+export const snoozeAlerts = (minutes: number) => safeInvoke<number>("snooze_alerts", { minutes });
+export const snoozedUntil = () => safeInvoke<number>("snoozed_until");
 
 /** Saves the history and charge CSVs to the desktop; resolves to their paths. Rejects with the reason. */
+/** One month of a device's long-term record (src-tauri/src/samples.rs → Month). */
+export interface HistoryMonth {
+  month: string;
+  lowest: number;
+  highest: number;
+  health: number | null;
+  days: number;
+}
+export const longHistory = (key: string) => safeInvoke<HistoryMonth[]>("long_history", { key });
 export const exportCsv = (key?: string) => invoke<string[]>("export_csv", { key: key ?? null });
+/** Settings, card pictures and taught devices in one file on the desktop; no secrets. */
+export const exportBackup = () => invoke<string>("export_backup");
+/** Replaces settings and pictures from a backup and adds its taught devices. */
+export const importBackup = (content: string) => invoke<void>("import_backup", { content });
 
 /** Registers the global shortcut ("" turns it off). Rejects with the reason; the old one then stays. */
 export const setGlobalShortcut = (shortcut: string) => invoke<void>("set_global_shortcut", { shortcut });

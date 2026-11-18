@@ -67,9 +67,30 @@ pub(crate) struct AlertSettings {
     /// Devices hidden in the panel: card identity to history key. A hidden
     /// device is left out of the tray icon, the tooltip and every alert.
     pub(crate) hidden_devices: HashMap<String, String>,
+    /// Nothing leaves this PC (see `net`).
+    pub(crate) offline: bool,
+    /// Webhook events: "eighty", "full", "low", "connected", "disconnected".
+    /// Empty in an older settings file, which has only `webhook_trigger`.
+    pub(crate) webhook_events: Vec<String>,
+    /// "single", "pinned" or "all" (see `tray::device_icons`).
+    pub(crate) tray_icons: String,
+    /// Keep a device's icon while it is disconnected.
+    pub(crate) tray_keep_offline: bool,
+    /// A sound per device, by history key: a Windows sound name (see
+    /// `SYSTEM_SOUNDS`) or "silent". Wins over the per-event choice.
+    pub(crate) device_sounds: HashMap<String, String>,
+    /// Quiet hours, as minutes after local midnight; toasts still show but
+    /// make no sound. `from > to` runs over midnight.
+    pub(crate) quiet_from: Option<u16>,
+    pub(crate) quiet_to: Option<u16>,
+    /// MQTT broker for Home Assistant discovery (`mqtt`); "" is off.
+    pub(crate) mqtt_host: String,
+    /// 0 means 1883, or 8883 with TLS.
+    pub(crate) mqtt_port: u16,
+    pub(crate) mqtt_tls: bool,
+    pub(crate) mqtt_user: String,
     /// A smart-plug or home-automation address told about charge events,
     /// and which event: "off", "eighty" or "full". See `webhook`.
-    pub(crate) webhook_url: String,
     pub(crate) webhook_trigger: String,
 }
 
@@ -116,8 +137,18 @@ impl Default for AlertSettings {
             push_full: false,
             push_reminder: true,
             hidden_devices: HashMap::new(),
-            webhook_url: String::new(),
+            offline: false,
+            webhook_events: Vec::new(),
+            tray_icons: "single".into(),
+            tray_keep_offline: false,
             webhook_trigger: "off".into(),
+            device_sounds: HashMap::new(),
+            mqtt_host: String::new(),
+            mqtt_port: 0,
+            mqtt_tls: false,
+            mqtt_user: String::new(),
+            quiet_from: None,
+            quiet_to: None,
         }
     }
 }
@@ -182,6 +213,7 @@ fn full_screen_busy() -> bool {
     const QUNS_RUNNING_D3D_FULL_SCREEN: i32 = 3;
     const QUNS_PRESENTATION_MODE: i32 = 4;
     let mut state = 0;
+    // SAFETY: `state` is a valid out-pointer.
     let answered = unsafe { SHQueryUserNotificationState(&mut state) } == 0;
     answered && matches!(state, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
 }
@@ -288,6 +320,7 @@ pub(crate) fn register_toast_identity(app: &AppHandle) {
         }
         let name = wide(name);
         let data = wide(value);
+        // SAFETY: `sub_key` and `name` are NUL-terminated wide strings; `data` is passed with its length in bytes.
         let status = unsafe {
             RegSetKeyValueW(
                 HKEY_CURRENT_USER,
@@ -380,6 +413,7 @@ fn play_wav(path: &std::path::Path) -> bool {
         .chain(std::iter::once(0))
         .collect();
     // Asynchronous on purpose: a poll thread must not wait on a speaker.
+    // SAFETY: `wide` is a NUL-terminated path that outlives the call.
     unsafe { PlaySoundW(wide.as_ptr(), 0, SND_FILENAME | SND_ASYNC | SND_NODEFAULT) != 0 }
 }
 
@@ -405,6 +439,53 @@ fn play_sound_file(shared: &Shared, kind: SoundKind) -> bool {
         .is_some_and(|path| play_wav(&path))
 }
 
+/// Whether `now` (minutes after local midnight) is inside quiet hours.
+fn in_quiet_hours(from: Option<u16>, to: Option<u16>, now: u16) -> bool {
+    match (from, to) {
+        (Some(from), Some(to)) if from != to => {
+            if from < to {
+                (from..to).contains(&now)
+            } else {
+                now >= from || now < to
+            }
+        }
+        _ => false,
+    }
+}
+
+fn quiet_now(shared: &Shared) -> bool {
+    use chrono::Timelike;
+    let now = chrono::Local::now();
+    let minutes = (now.hour() * 60 + now.minute()) as u16;
+    let alerts = shared.alerts.locked();
+    in_quiet_hours(alerts.quiet_from, alerts.quiet_to, minutes)
+}
+
+/// Snooze: alert toasts wait until this time (ms since the epoch); a device
+/// about to stop still gets the small silent warning games get.
+pub(crate) fn snoozed(shared: &Shared) -> bool {
+    shared.snooze_until.load(Ordering::Relaxed) > now_ms()
+}
+
+/// Alerts wait: a full-screen game, or a snooze.
+pub(crate) fn held(shared: &Shared) -> bool {
+    snoozed(shared) || gaming(shared)
+}
+
+/// `minutes` from now, at most a day; 0 ends the snooze. Returns the end.
+#[tauri::command]
+pub(crate) fn snooze_alerts(state: tauri::State<'_, std::sync::Arc<Shared>>, minutes: u32) -> u64 {
+    let until = if minutes == 0 { 0 } else { now_ms() + u64::from(minutes.min(24 * 60)) * 60_000 };
+    state.snooze_until.store(until, Ordering::Relaxed);
+    until
+}
+
+#[tauri::command]
+pub(crate) fn snoozed_until(state: tauri::State<'_, std::sync::Arc<Shared>>) -> u64 {
+    let until = state.snooze_until.load(Ordering::Relaxed);
+    if until > now_ms() { until } else { 0 }
+}
+
 /// Give a toast its sound, whichever kind is in force.
 ///
 /// A chosen file or Windows sound is played here and the toast is left
@@ -414,9 +495,16 @@ pub(crate) fn with_sound<R: tauri::Runtime>(
     shared: &Shared,
     builder: tauri_plugin_notification::NotificationBuilder<R>,
     kind: SoundKind,
+    device: Option<&str>,
 ) -> tauri_plugin_notification::NotificationBuilder<R> {
-    if !shared.notify_sound.load(Ordering::Relaxed) {
+    if !shared.notify_sound.load(Ordering::Relaxed) || quiet_now(shared) {
         return builder;
+    }
+    let own = device.and_then(|key| shared.alerts.locked().device_sounds.get(key).cloned());
+    match own.as_deref() {
+        Some("silent") => return builder,
+        Some(name) if system_sound_path(name).is_some_and(|path| play_wav(&path)) => return builder,
+        _ => {}
     }
     if play_sound_file(shared, kind) {
         return builder;
@@ -453,7 +541,7 @@ pub(crate) fn newly_connected<'a>(
 }
 
 pub(crate) fn notify_connected(app: &AppHandle, shared: &Shared, devices: &[&DeviceReading]) {
-    if gaming(shared) {
+    if held(shared) {
         return;
     }
     let lang = crate::i18n::Lang::of(&shared.locale.locked());
@@ -477,7 +565,7 @@ pub(crate) fn notify_low_battery(app: &AppHandle, shared: &Shared, snapshot: &De
         .iter()
         .map(|device| low_threshold(shared, device, &charge_history_key(device, &snapshot.devices)))
         .collect();
-    let in_game = gaming(shared);
+    let in_game = held(shared);
     let mut alerts = shared.low_battery_alerts.locked();
     let mut seen = HashSet::new();
     for (device, threshold) in snapshot.devices.iter().zip(thresholds) {
@@ -511,6 +599,7 @@ pub(crate) fn notify_low_battery(app: &AppHandle, shared: &Shared, snapshot: &De
         if !alert.pushed {
             alert.pushed = true;
             crate::push::send(shared, crate::push::PushEvent::Low, title, &body);
+            crate::webhook::fire(shared, crate::webhook::ChargeEvent::Low, device);
         }
         if notification_status(app.clone()) == "disabled" {
             // Windows accepted-but-hidden toasts must not consume the one
@@ -520,10 +609,12 @@ pub(crate) fn notify_low_battery(app: &AppHandle, shared: &Shared, snapshot: &De
             }
             continue;
         }
+        let history_key = charge_history_key(device, &snapshot.devices);
         let toast = with_sound(
             shared,
             app.notification().builder().title(title).body(&body),
             SoundKind::Low,
+            Some(&history_key),
         );
         match toast.show() {
             Ok(()) => devices::diagnostics::emit_line(&format!("[notify] sent: {body}")),
@@ -611,7 +702,7 @@ pub(crate) fn notify_full_charge(
         return;
     }
     // A game holds the toast back; the pending entry keeps it for a while.
-    if pending.is_empty() || gaming(shared) || notification_status(app.clone()) == "disabled" {
+    if pending.is_empty() || held(shared) || notification_status(app.clone()) == "disabled" {
         return;
     }
 
@@ -633,6 +724,7 @@ pub(crate) fn notify_full_charge(
             shared,
             app.notification().builder().title(title).body(&body),
             SoundKind::Full,
+            Some(&key),
         );
         match toast.show() {
             Ok(()) => {
@@ -649,11 +741,16 @@ pub(crate) fn notify_full_charge(
 }
 
 /// Show one alert toast, with its sound, and log what happened to it.
-fn show_alert(app: &AppHandle, shared: &Shared, title: &str, body: &str, kind: SoundKind) -> bool {
-    if gaming(shared) || notification_status(app.clone()) == "disabled" {
+fn show_alert(app: &AppHandle, shared: &Shared, device: &DeviceReading, title: &str, body: &str, kind: SoundKind) -> bool {
+    if held(shared) || notification_status(app.clone()) == "disabled" {
         return false;
     }
-    let toast = with_sound(shared, app.notification().builder().title(title).body(body), kind);
+    let toast = with_sound(
+        shared,
+        app.notification().builder().title(title).body(body),
+        kind,
+        device.history_key.as_deref(),
+    );
     match toast.show() {
         Ok(()) => {
             devices::diagnostics::emit_line(&format!("[notify] sent: {body}"));
@@ -683,7 +780,7 @@ fn show_critical(app: &AppHandle, shared: &Shared, device: &DeviceReading, level
 pub(crate) fn notify_eighty(app: &AppHandle, shared: &Shared, device: &DeviceReading) {
     let product = device.display_name();
     let (title, body) = crate::i18n::Lang::of(&shared.locale.locked()).eighty(&product);
-    show_alert(app, shared, &title, &body, SoundKind::Full);
+    show_alert(app, shared, device, &title, &body, SoundKind::Full);
 }
 
 /// The evening reminder: at this level the device will not get through
@@ -695,7 +792,7 @@ pub(crate) fn notify_charge_reminder(app: &AppHandle, shared: &Shared, device: &
     let expected = expected.round() as u32;
     let (title, body) = crate::i18n::Lang::of(&shared.locale.locked()).reminder(&product, level, expected);
     crate::push::send(shared, crate::push::PushEvent::Reminder, title, &body);
-    show_alert(app, shared, title, &body, SoundKind::Low);
+    show_alert(app, shared, device, title, &body, SoundKind::Low);
 }
 
 /// Says whether the toast went out; a game holds it back for the next check.
@@ -719,6 +816,17 @@ pub(crate) fn announce_update(app: &AppHandle, update: &updater::UpdateInfo) -> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn quiet_hours_run_over_midnight() {
+        use super::in_quiet_hours as q;
+        assert!(!q(None, Some(60), 30));
+        assert!(!q(Some(60), Some(60), 60));
+        assert!(q(Some(60), Some(120), 60) && !q(Some(60), Some(120), 120));
+        assert!(q(Some(22 * 60), Some(7 * 60), 23 * 60));
+        assert!(q(Some(22 * 60), Some(7 * 60), 0));
+        assert!(!q(Some(22 * 60), Some(7 * 60), 12 * 60));
+    }
+
     use super::*;
 
     #[test]

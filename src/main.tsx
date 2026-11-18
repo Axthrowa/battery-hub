@@ -1,8 +1,8 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import React, { Suspense, lazy } from "react";
 import ReactDOM from "react-dom/client";
-import { SettingsProvider, applyStoredTheme } from "./context/SettingsContext";
-import "./i18n";
+import { SettingsProvider, applyStoredTheme, storedLocale } from "./context/SettingsContext";
+import { loadLanguage } from "./i18n";
 import "./styles.css";
 
 applyStoredTheme();
@@ -22,12 +22,15 @@ const View = lazy(() =>
       : import("./App"),
 );
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>
-    <SettingsProvider>
-      <Suspense fallback={null}>
-        <View />
-      </Suspense>
-    </SettingsProvider>
-  </React.StrictMode>,
+// The first frame is already in the right language; a failed fetch still renders.
+void loadLanguage(storedLocale()).finally(() =>
+  ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+    <React.StrictMode>
+      <SettingsProvider>
+        <Suspense fallback={null}>
+          <View />
+        </Suspense>
+      </SettingsProvider>
+    </React.StrictMode>,
+  ),
 );

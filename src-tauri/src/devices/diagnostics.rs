@@ -23,6 +23,10 @@ fn timestamp() -> String {
 }
 
 fn log_path() -> Option<PathBuf> {
+    // Tests must not write into the user's real log.
+    if cfg!(test) {
+        return None;
+    }
     let base = std::env::var_os("LOCALAPPDATA")
         .or_else(|| std::env::var_os("APPDATA"))
         .map(PathBuf::from)?;
@@ -47,7 +51,9 @@ fn emit(line: &str) {
             .map(|meta| meta.len() > LOG_MAX_BYTES)
             .unwrap_or(false);
         if oversized {
-            let _ = std::fs::write(&path, b"[log] truncated (1 MiB cap)\n");
+            // Keep the previous file as diagnostics.log.1, so the lines from
+            // just before a failure survive the cap.
+            let _ = std::fs::rename(&path, path.with_extension("log.1"));
         }
         if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
             let _ = writeln!(f, "{line}");
@@ -78,6 +84,7 @@ pub fn ensure_debug_console() {
             fn AllocConsole() -> Bool;
         }
         const ATTACH_PARENT_PROCESS: u32 = 0xFFFF_FFFF;
+        // SAFETY: no pointer arguments.
         unsafe {
             if AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
                 let _ = AllocConsole();
@@ -90,6 +97,17 @@ pub fn ensure_debug_console() {
     ));
     if let Some(path) = log_path() {
         emit(&format!("[Battery Hub] also writing to {}", path.display()));
+    }
+}
+
+/// The part of a HID path that helps debugging (VID, PID, interface,
+/// collection), without the instance id after it, which can carry a serial
+/// number or a Bluetooth address. Device reports leave paths out entirely.
+fn masked_path(path: &str) -> String {
+    let mut parts = path.splitn(3, '#');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(prefix), Some(hardware), Some(_)) => format!("{prefix}#{hardware}#…"),
+        _ => "…".into(),
     }
 }
 
@@ -107,7 +125,7 @@ pub fn dump_all_hid_devices() {
                 n += 1;
                 let manufacturer = d.manufacturer_string().unwrap_or("?");
                 let product = d.product_string().unwrap_or("?");
-                let path = d.path().to_string_lossy();
+                let path = masked_path(&d.path().to_string_lossy());
                 emit(&format!(
                     "  [{n:03}] VID=0x{:04X} PID=0x{:04X} usage_page=0x{:04X} usage=0x{:04X} | {manufacturer} | {product} | {path}",
                     d.vendor_id(),
@@ -161,5 +179,17 @@ pub fn run_poll_diagnostics() {
         emit(&format!(
             "[diag] poll #{n} (full HID/BT dump every 10 polls — see diagnostics.log)"
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn paths_lose_their_instance_id() {
+        assert_eq!(
+            super::masked_path(r"\?\HID#VID_1532&PID_0527&MI_03&Col04#8&2a3b4c5d&0&0003#{4d1e55b2-f16f-11cf-88cb-001111000030}"),
+            r"\?\HID#VID_1532&PID_0527&MI_03&Col04#…"
+        );
+        assert_eq!(super::masked_path("no-hash"), "…");
     }
 }

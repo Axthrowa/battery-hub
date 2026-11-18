@@ -16,18 +16,30 @@
   boot-time burst of 410 events from triggering it.
 
 .PARAMETER ExePath
-  Full path to battery-hub.exe. Defaults to the standard install dir.
+  Full path to battery-hub.exe. Defaults to the installed copy (InstallLocation
+  in the uninstall registry key), else the copy that is running.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\Install-DeviceTrigger.ps1
 #>
 [CmdletBinding()]
 param(
-    [string] $ExePath = "$env:ProgramFiles\Battery Hub\battery-hub.exe",
+    [string] $ExePath,
     [string] $TaskName = 'Battery Hub - Device Arrival'
 )
 
 $ErrorActionPreference = 'Stop'
+
+# Neither install path uses Program Files: take the installed copy (the setup
+# program and Kur.cmd both register InstallLocation), else the running one.
+if (-not $ExePath) {
+    $location = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Battery Hub' -ErrorAction SilentlyContinue).InstallLocation
+    if ($location) { $ExePath = Join-Path $location 'battery-hub.exe' }
+}
+if (-not $ExePath -or -not (Test-Path -LiteralPath $ExePath)) {
+    $running = Get-Process battery-hub -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($running) { $ExePath = $running.Path }
+}
 
 if (-not (Test-Path -LiteralPath $ExePath)) {
     throw "battery-hub.exe not found at '$ExePath'. Pass -ExePath if you installed elsewhere."

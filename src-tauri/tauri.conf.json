@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Battery Hub",
-  "version": "0.3.51",
+  "version": "0.4.0",
   "identifier": "com.axthrowa.battery-hub",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -32,13 +32,15 @@
         "script-src": "'self'",
         "connect-src": "'self' ipc: http://ipc.localhost",
         "img-src": "'self' data: blob:",
-        "style-src": "'self' 'unsafe-inline'",
+        "style-src": "'self'",
+        "style-src-attr": "'unsafe-inline'",
         "font-src": "'self'",
         "object-src": "'none'",
         "frame-src": "'none'",
         "base-uri": "'none'",
         "form-action": "'none'"
-      }
+      },
+      "freezePrototype": true
     }
   },
   "bundle": {
@@ -73,6 +75,7 @@
       "endpoints": [
         "https://github.com/Axthrowa/battery-hub-releases/releases/latest/download/latest.json"
       ],
+      "requireSignedVersion": true,
       "windows": {
         "installMode": "passive"
       }

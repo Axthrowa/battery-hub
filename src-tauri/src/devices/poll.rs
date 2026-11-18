@@ -86,7 +86,9 @@ pub fn read_all_with_partial<F: FnMut(DeviceSnapshot)>(
         // measurement. Do not let that old cache alone complete a manual
         // refresh before any live reader has answered.
         let useful = !readings.is_empty() && index != BLUETOOTH_INVENTORY;
-        batches[index] = Some(readings);
+        if let Some(slot) = batches.get_mut(index) {
+            *slot = Some(readings);
+        }
         if emit_partials && useful {
             let snapshot = snapshot_from_readings(merge_batches(&batches));
             if snapshot.devices.is_empty() {

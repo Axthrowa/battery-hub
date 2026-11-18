@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-add-learned-device"
+description = "Enables the add_learned_device command without any pre-configured scope."
+commands.allow = ["add_learned_device"]
+
+[[permission]]
+identifier = "deny-add-learned-device"
+description = "Denies the add_learned_device command without any pre-configured scope."
+commands.deny = ["add_learned_device"]

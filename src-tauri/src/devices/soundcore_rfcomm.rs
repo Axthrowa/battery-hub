@@ -45,17 +45,19 @@ pub fn frame(category: u8, command: u8) -> [u8; 10] {
 pub fn reply_payload(bytes: &[u8], category: u8, command: u8) -> Option<&[u8]> {
     let mut rest = bytes;
     while let Some(start) = rest.windows(2).position(|w| w == [0x09, 0xFF]) {
-        let frame = &rest[start..];
-        if frame.len() >= 10 {
-            let len = usize::from(u16::from_le_bytes([frame[7], frame[8]]));
-            if len >= 10 && frame.len() >= len && frame[5] == category && frame[6] == command {
-                let sum = frame[..len - 1].iter().fold(0u8, |s, b| s.wrapping_add(*b));
-                if sum == frame[len - 1] {
-                    return Some(&frame[9..len - 1]);
+        let frame = rest.get(start..).unwrap_or_default();
+        if let [_, _, _, _, _, at_category, at_command, len_lo, len_hi, ..] = *frame {
+            let len = usize::from(u16::from_le_bytes([len_lo, len_hi]));
+            // `body` is the frame up to its checksum byte.
+            let whole = frame.get(..len).and_then(<[u8]>::split_last);
+            if let (true, Some((&sum, body))) = (len >= 10 && at_category == category && at_command == command, whole) {
+                if sum == body.iter().fold(0u8, |s, b| s.wrapping_add(*b)) {
+                    return body.get(9..);
                 }
             }
         }
-        rest = &frame[2..];
+        // The frame starts with the two marker bytes, so this always advances.
+        rest = frame.get(2..).unwrap_or_default();
     }
     None
 }
@@ -214,6 +216,7 @@ fn is_soundcore(name: &str) -> bool {
 /// service. Empty when none is connected or none answers.
 pub fn read_all() -> Vec<DeviceReading> {
     // The poll thread may not have joined the WinRT apartment yet.
+    // SAFETY: no pointer arguments; a second call on this thread is harmless.
     let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
     let connected = (|| -> windows::core::Result<Vec<(String, String)>> {
         let selector = BluetoothDevice::GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus::Connected)?;
@@ -266,6 +269,14 @@ pub fn read_all() -> Vec<DeviceReading> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn no_panic_on_any_reply() {
+        for input in crate::devices::fuzz_inputs(&[]) {
+            let _ = reply_payload(&input, 1, 3);
+            let _ = lowest_level(&input);
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -322,6 +333,7 @@ mod tests {
     #[test]
     #[ignore]
     fn soundcore_state_live() {
+        // SAFETY: no pointer arguments; a second call on this thread is harmless.
         let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
         let selector =
             BluetoothDevice::GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus::Connected).unwrap();

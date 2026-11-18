@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-api-config"
+description = "Enables the set_api_config command without any pre-configured scope."
+commands.allow = ["set_api_config"]
+
+[[permission]]
+identifier = "deny-set-api-config"
+description = "Denies the set_api_config command without any pre-configured scope."
+commands.deny = ["set_api_config"]

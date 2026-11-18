@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-system-sounds"
+description = "Enables the system_sounds command without any pre-configured scope."
+commands.allow = ["system_sounds"]
+
+[[permission]]
+identifier = "deny-system-sounds"
+description = "Denies the system_sounds command without any pre-configured scope."
+commands.deny = ["system_sounds"]

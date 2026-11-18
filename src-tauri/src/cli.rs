@@ -23,16 +23,20 @@ fn attach_parent_console() {
     use windows::Win32::System::Console::{
         AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_OUTPUT_HANDLE,
     };
+    // SAFETY: no pointer arguments.
     let has_stdout = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) }.is_ok_and(|handle| !handle.is_invalid() && !handle.0.is_null());
     if has_stdout {
         return;
     }
+    // SAFETY: no pointer arguments.
     if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.is_err() {
         return;
     }
+    // SAFETY: the file name is a static NUL-terminated wide string; no other pointers.
     if let Ok(console) = unsafe {
         CreateFileW(w!("CONOUT$"), GENERIC_WRITE.0, FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, None)
     } {
+        // SAFETY: `console` is the handle CreateFileW just opened.
         let _ = unsafe { SetStdHandle(STD_OUTPUT_HANDLE, console) };
     }
 }
@@ -45,6 +49,8 @@ pub(crate) fn print_json() -> i32 {
     attach_parent_console();
     let mut snapshot = devices::read_all_with_partial(false, |_| {});
     devices::keep_known_names(&mut snapshot);
+    // No settings are loaded here, so the card is named in English.
+    crate::poll::name_system_battery_in(crate::i18n::Lang::En, &mut snapshot);
     let state = public_state(&snapshot);
     let text = match serde_json::to_string_pretty(&state) {
         Ok(text) => text,

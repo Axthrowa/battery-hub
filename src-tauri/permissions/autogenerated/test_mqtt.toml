@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-test-mqtt"
+description = "Enables the test_mqtt command without any pre-configured scope."
+commands.allow = ["test_mqtt"]
+
+[[permission]]
+identifier = "deny-test-mqtt"
+description = "Denies the test_mqtt command without any pre-configured scope."
+commands.deny = ["test_mqtt"]

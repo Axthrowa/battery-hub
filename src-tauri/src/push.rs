@@ -1,7 +1,8 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 //! Phone notifications through ntfy or Pushover, sent by the tray process.
 //!
-//! The parts that work like passwords (the ntfy topic, the Pushover keys)
+//! The parts that work like passwords (the ntfy topic, the Pushover keys,
+//! and since 0.4.0 the local API token and the smart-plug webhook address)
 //! are kept in the Windows Credential Manager under "Battery Hub/…", never in
 //! settings.json: that file is mirrored into the WebView's localStorage and
 //! is plain text on disk. The WebView can store or clear them and ask
@@ -23,6 +24,15 @@ pub(crate) enum Secret {
     NtfyTopic,
     PushoverToken,
     PushoverUser,
+    /// The local API's token (`api`).
+    ApiToken,
+    /// The smart-plug addresses (`webhook`), one per line: whoever has one
+    /// can trigger it.
+    WebhookUrl,
+    /// The key the webhook body is signed with (HMAC-SHA256).
+    WebhookSigning,
+    /// The MQTT broker's password (`mqtt`).
+    MqttPassword,
 }
 
 impl Secret {
@@ -31,6 +41,10 @@ impl Secret {
             "ntfyTopic" => Some(Self::NtfyTopic),
             "pushoverToken" => Some(Self::PushoverToken),
             "pushoverUser" => Some(Self::PushoverUser),
+            "apiToken" => Some(Self::ApiToken),
+            "webhookUrl" => Some(Self::WebhookUrl),
+            "webhookSecret" => Some(Self::WebhookSigning),
+            "mqttPassword" => Some(Self::MqttPassword),
             _ => None,
         }
     }
@@ -40,6 +54,10 @@ impl Secret {
             Self::NtfyTopic => "Battery Hub/ntfy-topic",
             Self::PushoverToken => "Battery Hub/pushover-token",
             Self::PushoverUser => "Battery Hub/pushover-user",
+            Self::ApiToken => "Battery Hub/api-token",
+            Self::WebhookUrl => "Battery Hub/webhook-url",
+            Self::WebhookSigning => "Battery Hub/webhook-secret",
+            Self::MqttPassword => "Battery Hub/mqtt-password",
         }
     }
 
@@ -51,6 +69,11 @@ impl Secret {
             Self::NtfyTopic => (1..=64).contains(&value.len()) && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
             // Pushover keys are 30 letters and digits.
             Self::PushoverToken | Self::PushoverUser => value.len() == 30 && value.chars().all(|c| c.is_ascii_alphanumeric()),
+            // What Settings generates: 32 URL-safe base64 characters.
+            Self::ApiToken => (16..=64).contains(&value.len()) && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+            Self::WebhookUrl => crate::webhook::valid_targets(value),
+            Self::WebhookSigning => (16..=128).contains(&value.len()) && value.chars().all(|c| c.is_ascii_graphic()),
+            Self::MqttPassword => (1..=256).contains(&value.len()) && !value.chars().any(char::is_control),
         }
     }
 }
@@ -61,7 +84,7 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 #[cfg(windows)]
-fn write_secret(secret: Secret, value: Option<&str>) -> Result<(), String> {
+pub(crate) fn write_secret(secret: Secret, value: Option<&str>) -> Result<(), String> {
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Security::Credentials::{
         CredDeleteW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
@@ -70,6 +93,7 @@ fn write_secret(secret: Secret, value: Option<&str>) -> Result<(), String> {
     match value {
         None => {
             // Deleting what is not there is not an error.
+            // SAFETY: `target` is NUL-terminated and outlives the call.
             let _ = unsafe { CredDeleteW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None) };
             Ok(())
         }
@@ -85,21 +109,24 @@ fn write_secret(secret: Secret, value: Option<&str>) -> Result<(), String> {
                 UserName: PWSTR(user.as_mut_ptr()),
                 ..Default::default()
             };
+            // SAFETY: `credential` points at `target` and `blob`, which both outlive the call.
             unsafe { CredWriteW(&credential, 0) }.map_err(|err| err.to_string())
         }
     }
 }
 
 #[cfg(windows)]
-fn read_secret(secret: Secret) -> Option<String> {
+pub(crate) fn read_secret(secret: Secret) -> Option<String> {
     use windows::core::PCWSTR;
     use windows::Win32::Security::Credentials::{CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC};
     let target = wide(secret.target());
     let mut found: *mut CREDENTIALW = std::ptr::null_mut();
+    // SAFETY: `target` is NUL-terminated; `found` is a valid out-pointer.
     unsafe { CredReadW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None, &mut found) }.ok()?;
     if found.is_null() {
         return None;
     }
+    // SAFETY: CredReadW succeeded, so `found` points to a CREDENTIALW whose blob holds CredentialBlobSize bytes; it is copied, then freed once and not used again.
     let value = unsafe {
         let credential = &*found;
         let bytes = std::slice::from_raw_parts(credential.CredentialBlob, credential.CredentialBlobSize as usize);
@@ -111,12 +138,12 @@ fn read_secret(secret: Secret) -> Option<String> {
 }
 
 #[cfg(not(windows))]
-fn write_secret(_secret: Secret, _value: Option<&str>) -> Result<(), String> {
+pub(crate) fn write_secret(_secret: Secret, _value: Option<&str>) -> Result<(), String> {
     Err("Phone notifications need Windows.".into())
 }
 
 #[cfg(not(windows))]
-fn read_secret(_secret: Secret) -> Option<String> {
+pub(crate) fn read_secret(_secret: Secret) -> Option<String> {
     None
 }
 
@@ -137,11 +164,9 @@ pub(crate) enum Request {
 }
 
 /// Where a self-hosted ntfy lives; only http(s) addresses are accepted.
+/// The same rules as a webhook address: http(s), a host, no `user:pass@`.
 pub(crate) fn valid_server(server: &str) -> bool {
-    let server = server.trim();
-    (server.starts_with("https://") || server.starts_with("http://"))
-        && server.len() > "https://".len()
-        && !server.chars().any(char::is_whitespace)
+    crate::webhook::valid_url(server)
 }
 
 /// Build the request for `channel`, or say what is missing.
@@ -191,9 +216,12 @@ pub(crate) fn request(
 }
 
 fn post(request: Request) -> Result<(), String> {
+    crate::net::allowed()?;
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(15))
         .user_agent(format!("BatteryHub/{}", env!("CARGO_PKG_VERSION")))
+        // A 307/308 would resend the topic or the Pushover keys elsewhere.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())?;
     let response = match request {
@@ -240,6 +268,10 @@ pub(crate) struct SecretStatus {
     ntfy_topic: bool,
     pushover_token: bool,
     pushover_user: bool,
+    api_token: bool,
+    webhook_url: bool,
+    webhook_secret: bool,
+    mqtt_password: bool,
 }
 
 /// Which secrets are stored, without their values.
@@ -249,6 +281,10 @@ pub(crate) fn push_secret_status() -> SecretStatus {
         ntfy_topic: read_secret(Secret::NtfyTopic).is_some(),
         pushover_token: read_secret(Secret::PushoverToken).is_some(),
         pushover_user: read_secret(Secret::PushoverUser).is_some(),
+        api_token: read_secret(Secret::ApiToken).is_some(),
+        webhook_url: read_secret(Secret::WebhookUrl).is_some(),
+        webhook_secret: read_secret(Secret::WebhookSigning).is_some(),
+        mqtt_password: read_secret(Secret::MqttPassword).is_some(),
     }
 }
 
@@ -263,6 +299,10 @@ pub(crate) fn set_push_secret(name: String, value: String) -> Result<(), String>
     if !secret.valid(value) {
         return Err(match secret {
             Secret::NtfyTopic => "A topic is 1–64 letters, digits, '-' or '_'.".into(),
+            Secret::ApiToken => "A token is 16–64 letters, digits, '-' or '_'.".into(),
+            Secret::WebhookUrl => "Enter one to five http:// or https:// addresses, one per line.".into(),
+            Secret::WebhookSigning => "A signing secret is 16–128 characters, no spaces.".into(),
+            Secret::MqttPassword => "A password is 1–256 characters.".into(),
             _ => "Pushover keys are 30 letters and digits.".into(),
         });
     }
@@ -286,6 +326,15 @@ pub(crate) async fn test_push(state: State<'_, Arc<Shared>>) -> Result<(), Strin
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_server_follows_the_webhook_rules() {
+        assert!(super::valid_server("https://ntfy.sh"));
+        assert!(super::valid_server("http://192.168.1.5:8080"));
+        assert!(!super::valid_server("https://user:pass@ntfy.example"), "no credentials in the address");
+        assert!(!super::valid_server("ftp://ntfy.sh"));
+        assert!(!super::valid_server("https://"));
+    }
+
     use super::*;
 
     fn secrets(secret: Secret) -> Option<String> {
@@ -293,6 +342,7 @@ mod tests {
             Secret::NtfyTopic => "bh-test-topic".into(),
             Secret::PushoverToken => "a".repeat(30),
             Secret::PushoverUser => "u".repeat(30),
+            Secret::ApiToken | Secret::WebhookUrl | Secret::WebhookSigning | Secret::MqttPassword => return None,
         })
     }
 

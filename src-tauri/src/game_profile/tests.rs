@@ -1,0 +1,214 @@
+use super::*;
+
+fn rules() -> Vec<GameRule> {
+    let rule = |exe: &str, label: &str| GameRule { exe: exe.into(), label: label.into(), rate_hz: 4000, dpi: None, match_minutes: 30 };
+    vec![rule("TslGame.exe", "PUBG: BATTLEGROUNDS"), rule("cod.exe", "Call of Duty")]
+}
+
+#[test]
+fn a_listed_game_raises_the_rate_once_it_has_stayed_in_front() {
+    let rules = rules();
+    let mut phase = Phase::Desktop;
+    assert_eq!(step(&mut phase, Input::Foreground { pid: 7, exe: "tslgame.exe" }, &rules, 0), Action::Nothing);
+    assert_eq!(step(&mut phase, Input::Tick, &rules, 1_000), Action::Nothing);
+    assert_eq!(step(&mut phase, Input::Tick, &rules, ARM_MS), Action::Enter { pid: 7, rule: 0 });
+    assert!(!needs_tick(phase), "a running game needs no clock");
+}
+
+#[test]
+fn a_launcher_flash_does_not_raise_the_rate() {
+    let rules = rules();
+    let mut phase = Phase::Desktop;
+    step(&mut phase, Input::Foreground { pid: 7, exe: "TslGame.exe" }, &rules, 0);
+    step(&mut phase, Input::Foreground { pid: 9, exe: "explorer.exe" }, &rules, 500);
+    assert_eq!(phase, Phase::Desktop);
+    assert_eq!(step(&mut phase, Input::Tick, &rules, 10_000), Action::Nothing);
+}
+
+#[test]
+fn alt_tab_keeps_the_game_rate_and_the_game_ending_brings_it_back() {
+    let rules = rules();
+    let mut phase = Phase::Gaming { pid: 7, rule: 0 };
+    assert_eq!(step(&mut phase, Input::Foreground { pid: 9, exe: "discord.exe" }, &rules, 0), Action::Nothing);
+    assert_eq!(phase, Phase::Gaming { pid: 7, rule: 0 });
+    assert_eq!(step(&mut phase, Input::Exited { pid: 3 }, &rules, 0), Action::Nothing, "another process");
+    assert_eq!(step(&mut phase, Input::Exited { pid: 7 }, &rules, 1_000), Action::Nothing);
+    assert_eq!(step(&mut phase, Input::Tick, &rules, 5_000), Action::Nothing);
+    assert_eq!(step(&mut phase, Input::Tick, &rules, 1_000 + LEAVE_MS), Action::Leave);
+    assert_eq!(phase, Phase::Desktop);
+}
+
+#[test]
+fn a_game_that_restarts_itself_is_not_dropped() {
+    let rules = rules();
+    let mut phase = Phase::Leaving { rule: 0, since: 0 };
+    let back = step(&mut phase, Input::Foreground { pid: 11, exe: "TSLGAME.EXE" }, &rules, 4_000);
+    assert_eq!(back, Action::Enter { pid: 11, rule: 0 }, "the new process is watched");
+    assert_eq!(phase, Phase::Gaming { pid: 11, rule: 0 });
+}
+
+#[test]
+fn best_rate_never_asks_more_than_the_mouse_has() {
+    assert_eq!(best_rate(&[125, 500, 1000], 4000), Some(1000));
+    assert_eq!(best_rate(&[125, 250, 500, 1000, 2000, 4000, 8000], 4000), Some(4000));
+    assert_eq!(best_rate(&[1000, 2000], 500), Some(1000), "the lowest it has");
+    assert_eq!(best_rate(&[], 1000), None);
+}
+
+#[test]
+fn sent_rules_are_kept_in_bounds() {
+    let sent = GameProfileSettings {
+        enabled: true,
+        desktop_rate_hz: Some(1),
+        rules: vec![
+            GameRule { exe: "C:\\Games\\x.exe".into(), label: "x".into(), rate_hz: 4000, dpi: None, match_minutes: 30 },
+            GameRule { exe: "game.exe".into(), label: "  ".into(), rate_hz: 64_000, dpi: Some(60_000), match_minutes: 0 },
+        ],
+        ignored: vec!["ok.exe".into(), "C:\\x.exe".into()],
+        ..Default::default()
+    }
+    .sanitized();
+    assert_eq!(sent.rules[0].dpi, Some(50_000));
+    assert_eq!(sent.ignored, vec!["ok.exe".to_string()]);
+    assert_eq!(sent.desktop_rate_hz, Some(125));
+    assert_eq!(sent.rules.len(), 1, "a path is not a file name");
+    assert_eq!(sent.rules[0].label, "game");
+    assert_eq!(sent.rules[0].rate_hz, 8000);
+    assert_eq!(sent.rules[0].match_minutes, 1);
+}
+
+#[test]
+fn the_match_estimate_uses_the_raised_rate_and_flags_short_devices() {
+    let mut mouse = DeviceReading::ok(devices::Brand::new("Logitech"), "PRO X2", "2.4 GHz", 15, false);
+    mouse.mouse_config = Some(MouseConfig {
+        target: "logitech:c547:1".into(),
+        dpi: None,
+        stage: None,
+        stages: Vec::new(),
+        dpi_ranges: Vec::new(),
+        polling_hz: Some(1000),
+        polling_choices: vec![125, 1000, 4000],
+        volatile: false,
+        verified: true,
+        buttons: Vec::new(),
+    });
+    // 1000 Hz: 3 points an hour; 4000 Hz: 30 points an hour.
+    mouse.drain_by_rate.insert(1000, (6, 2 * 3_600_000));
+    mouse.drain_by_rate.insert(4000, (30, 3_600_000));
+    let raised = HashMap::from([("logitech:c547:1".to_string(), 4000)]);
+    let found = estimates(std::slice::from_ref(&mouse), &raised, 30, "tslgame.exe", |_| false);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].rate_hz, Some(4000));
+    assert_eq!(found[0].minutes, 30, "15 points at 30 an hour");
+    assert!(!found[0].guessed);
+    assert!(!found[0].short, "30 minutes lasts a 30-minute match");
+    let found = estimates(std::slice::from_ref(&mouse), &raised, 35, "tslgame.exe", |_| false);
+    assert!(found[0].short);
+    let desktop = estimates(std::slice::from_ref(&mouse), &HashMap::new(), 35, "tslgame.exe", |_| false);
+    assert_eq!(desktop[0].minutes, 300, "at its own 1000 Hz");
+    // What PUBG itself has cost wins over the rate's estimate: 45 points
+    // an hour there, so 15% is 20 minutes.
+    mouse.drain_by_game.insert("tslgame.exe".into(), (45, 3_600_000));
+    let in_game = estimates(std::slice::from_ref(&mouse), &raised, 30, "TslGame.exe", |_| false);
+    assert_eq!((in_game[0].minutes, in_game[0].guessed), (20, false));
+}
+
+#[test]
+fn a_game_is_told_by_its_library_folder_not_its_launcher() {
+    assert!(looks_like_game(r"C:\Program Files (x86)\Steam\steamapps\common\PUBG\TslGame\Binaries\Win64\TslGame.exe"));
+    assert!(looks_like_game(r"D:\SteamLibrary\steamapps\common\Counter-Strike Global Offensive\game\bin\win64\cs2.exe"));
+    assert!(looks_like_game(r"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe"));
+    assert!(!looks_like_game(r"C:\Riot Games\Riot Client\RiotClientServices.exe"), "the launcher");
+    assert!(!looks_like_game(r"C:\Program Files (x86)\Steam\steamapps\common\X\EasyAntiCheat_EOS_Setup.exe"));
+    assert!(!looks_like_game(r"C:\Program Files (x86)\Steam\steam.exe"), "not in a library");
+    assert!(!looks_like_game(r"C:\Program Files\Mozilla Firefox\firefox.exe"));
+}
+
+#[test]
+fn nearest_dpi_snaps_to_what_the_mouse_accepts() {
+    let ranges = [[50, 10_000, 50], [10_100, 42_000, 100]];
+    assert_eq!(nearest_dpi(&ranges, 1600), Some(1600));
+    assert_eq!(nearest_dpi(&ranges, 1625), Some(1650), "half way rounds up");
+    assert_eq!(nearest_dpi(&ranges, 10_040), Some(10_000));
+    assert_eq!(nearest_dpi(&ranges, 60_000), Some(42_000));
+    assert_eq!(nearest_dpi(&[], 800), None);
+}
+
+fn mouse() -> MouseConfig {
+    MouseConfig {
+        target: "ajazz:5007".into(),
+        dpi: Some(1600),
+        stage: Some(2),
+        stages: vec![800, 1200, 1600, 3200],
+        dpi_ranges: vec![[50, 26_000, 50]],
+        polling_hz: Some(1000),
+        polling_choices: vec![125, 500, 1000, 2000, 4000],
+        volatile: false,
+        verified: true,
+        buttons: Vec::new(),
+    }
+}
+
+#[test]
+fn a_game_gets_its_rate_and_dpi_and_the_desktop_gets_them_back() {
+    let mut rule = rules().remove(0);
+    rule.dpi = Some(800);
+    let change = game_change(&mouse(), &rule).unwrap();
+    assert_eq!((change.polling_hz, change.dpi, change.stage), (Some(4000), Some(800), None));
+    rule.rate_hz = 1000;
+    rule.dpi = None;
+    assert_eq!(game_change(&mouse(), &rule), None, "already right");
+
+    let before = Before { rate_hz: Some(1000), dpi: Some(1600), stage: Some(2) };
+    let settings = GameProfileSettings::default();
+    let back = desktop_change(&before, &settings, Some(&mouse()));
+    assert_eq!((back.polling_hz, back.dpi, back.stage), (Some(1000), Some(1600), Some(2)));
+    let settings = GameProfileSettings { desktop_rate_hz: Some(500), desktop_dpi: Some(1210), ..Default::default() };
+    let back = desktop_change(&before, &settings, Some(&mouse()));
+    assert_eq!((back.polling_hz, back.dpi), (Some(500), Some(1200)), "desktop settings, snapped");
+}
+
+#[test]
+fn detected_games_join_the_listed_ones_unless_ignored() {
+    let settings = GameProfileSettings {
+        rules: rules(),
+        auto_dpi: Some(800),
+        ignored: vec!["Notes.exe".into()],
+        ..Default::default()
+    };
+    let detected = vec!["eldenring.exe".to_string(), "notes.exe".to_string(), "TSLGAME.EXE".to_string()];
+    let all = effective_rules(&settings, &detected);
+    assert_eq!(all.len(), 3, "two listed, one detected");
+    assert_eq!(all[2].exe, "eldenring.exe");
+    assert_eq!((all[2].rate_hz, all[2].dpi, all[2].label.as_str()), (4000, Some(800), "eldenring"));
+    let off = GameProfileSettings { auto_detect: false, ..settings };
+    assert_eq!(effective_rules(&off, &detected).len(), 2);
+}
+
+#[test]
+fn a_rate_only_restore_from_an_older_version_is_still_read() {
+    let old = serde_json::json!({ "logitech:c547:1": 1000 });
+    let parsed: Result<HashMap<String, Before>, _> = serde_json::from_value(old.clone());
+    assert!(parsed.is_err(), "the old shape needs the fallback");
+    let rates: HashMap<String, u16> = serde_json::from_value(old).unwrap();
+    assert_eq!(rates["logitech:c547:1"], 1000);
+}
+
+#[test]
+fn the_session_follows_the_game_its_launcher_hands_over_to() {
+    let mut list = rules();
+    list.push(GameRule { exe: "ExecPubg.exe".into(), label: "boot".into(), rate_hz: 4000, dpi: None, match_minutes: 30 });
+    let mut phase = Phase::Gaming { pid: 5, rule: 2 };
+    let handed = step(&mut phase, Input::Foreground { pid: 9, exe: "TslGame.exe" }, &list, 0);
+    assert_eq!(handed, Action::Enter { pid: 9, rule: 0 }, "the game's exit is watched now");
+    assert_eq!(step(&mut phase, Input::Exited { pid: 5 }, &list, 1_000), Action::Nothing, "the launcher closing");
+    assert_eq!(phase, Phase::Gaming { pid: 9, rule: 0 });
+    assert_eq!(step(&mut phase, Input::Foreground { pid: 3, exe: "discord.exe" }, &list, 0), Action::Nothing);
+}
+
+#[test]
+fn anti_cheat_starters_are_not_games() {
+    assert!(!looks_like_game(r"D:\SteamLibrary\steamapps\common\PUBG\TslGame\Binaries\Win64\TslGame_BE.exe"));
+    assert!(!looks_like_game(r"D:\SteamLibrary\steamapps\common\PUBG\TslGame\Binaries\Win64\ExecPubg.exe"));
+    assert!(looks_like_game(r"D:\SteamLibrary\steamapps\common\PUBG\TslGame\Binaries\Win64\TslGame.exe"));
+}

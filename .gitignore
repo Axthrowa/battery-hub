@@ -29,3 +29,4 @@ dist-ssr
 *.sw?
 src-tauri/report-webhook.url
 src-tauri/report-relay.url
+src-tauri/tauri.ci-sign.conf.json

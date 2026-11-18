@@ -8,7 +8,13 @@ Private signing material must never be committed or copied into a release.
 
 ## Checks before distributing
 
-1. `npm ci` and `npm audit` must complete without known vulnerabilities.
+1. `npm ci` and `npm audit` must complete without known vulnerabilities in
+   what ships.
+   CI runs `npm audit --omit=dev --audit-level=high` (build tools are
+   reported but do not block), `cargo deny check` (with
+   `src-tauri/deny.toml`) and `cargo audit` on every pull request and on the
+   release tag, and `.github/workflows/audit.yml` repeats the audits weekly.
+   Dependabot opens update PRs for Cargo, npm and the pinned Action SHAs.
 2. `npm run build`, `cargo test --manifest-path src-tauri/Cargo.toml`, and
    `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`
    must pass.
@@ -38,11 +44,31 @@ One-time setup:
 2. Create the public `Axthrowa/battery-hub-releases` repository with a README
    (the release tags need a commit to point at), and a fine-grained personal
    access token limited to that repository with **Contents: Read and write**.
-3. Add these repository secrets: `TAURI_SIGNING_PRIVATE_KEY` (the private key
+3. Create a GitHub **environment** named `release` (Settings → Environments)
+   with yourself as a required reviewer and the deployment branch rule
+   limited to tags `v*`. Add these as *environment* secrets, not repository
+   secrets, so a workflow can only read them after you approve the run:
+   `TAURI_SIGNING_PRIVATE_KEY` (the private key
    file's contents), `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `REPORT_RELAY_URL`
    (the relay address ending in `/report`, see
    `scripts/report-relay/README.md`) and `RELEASES_TOKEN` (the token above).
    When the token expires, the release step fails until a new one is stored.
+
+### Release token
+
+`RELEASES_TOKEN` can rewrite the manifest and the files in
+`battery-hub-releases`. The updater signature stops it from shipping a new
+malicious installer, and `requireSignedVersion` stops it from re-serving an
+old signed one under a newer version number (CVE-2026-95625). Keep it short
+anyway:
+
+- Fine-grained, that one repository only, **Contents: Read and write**, no
+  other permission.
+- Expiry at most 90 days. Rotate it before it runs out and write the date
+  here: *last rotated: — (fill in) · next rotation due: —*.
+- After a suspected leak: revoke it on GitHub at once, check the latest
+  release and `latest.json` in `battery-hub-releases` against the
+  `SHA256SUMS-*.txt` of the workflow run, then create a new one.
 
 Each release:
 
@@ -54,11 +80,14 @@ Each release:
    The workflow refuses a tag that does not match all of those files.
    **A version that is only built locally is never offered as an update.**
    Installed copies only see what is published in `battery-hub-releases`.
-3. `.github/workflows/release.yml` runs the tests and builds the NSIS installer
-   with `src-tauri/tauri.release.conf.json`, which turns on
-   `createUpdaterArtifacts`. It uploads the installer, its `.sig`,
-   `latest.json` and the portable exe to a draft release in
-   `battery-hub-releases`.
+3. `.github/workflows/release.yml` first runs the whole of `ci.yml` (tests,
+   clippy, Vitest, relay and Python tests, cargo deny, cargo audit, npm audit),
+   then waits for your approval of the `release` environment. It builds the
+   NSIS installer for x64 and ARM64 with `src-tauri/tauri.release.conf.json`,
+   which turns on `createUpdaterArtifacts`. It uploads the installers, their
+   `.sig`, `latest.json`, the portable exes, `SHA256SUMS-<arch>.txt` and a
+   CycloneDX SBOM per architecture to a draft release in
+   `battery-hub-releases`, and records build provenance (below).
 4. Check the draft, then publish it. Publishing runs `manifest.yml` in
    `battery-hub-releases`, which copies the release's `latest.json` into that
    repository's `main` branch.
@@ -76,6 +105,80 @@ Authenticode signing for updater builds belongs inside the build, through
 `bundle.windows.signCommand` or a certificate thumbprint. Local
 `npm run tauri:build` does not create updater artifacts and needs no updater
 key.
+
+### Signed version (CVE-2026-95625)
+
+`plugins.updater.requireSignedVersion` is on (since 0.3.52). The updater then
+accepts an installer only when the version inside its signature matches the
+version `latest.json` announces. `tauri build` from `@tauri-apps/cli` 2.12.1
+writes that version automatically; a `.sig` made by an older CLI, or by
+`tauri signer sign` without `--app-version`, is rejected. Before the first
+release with this switch, make one test tag and check that an installed
+0.3.51 still updates to it (0.3.51 does not check yet; the build after it
+does). The unit test `the_signed_version_is_required_and_the_webview_cannot_install`
+keeps the switch on.
+
+To see the protection work: serve a `latest.json` that names version 9.9.9
+with the URL and `.sig` of an older release (for example with a local HTTPS
+proxy, or a fork of the releases repository and a build that points
+`MANIFEST_API` at it). The update must fail with *"The update was signed for version … but the
+update endpoint announced version 9.9.9"*.
+
+### Build provenance
+
+Each release file gets a signed SLSA provenance attestation from
+`actions/attest-build-provenance`. Check a download with
+`gh attestation verify <file> --repo Axthrowa/battery-hub`.
+GitHub stores attestations for *private* repositories only on Enterprise
+Cloud plans, and verifying needs read access to the source repository, so on a
+personal plan this step is allowed to fail and the `SHA256SUMS-<arch>.txt`
+files are what users can check. Try it on the first tagged release; if it
+fails, the options are making the source repository public or moving the
+release workflow into the public `battery-hub-releases` repository.
+
+### Code signing in CI
+
+Since June 2023 every publicly trusted code-signing key (OV and EV) lives on a
+hardware token or a cloud HSM, so a `.pfx` file in a secret is no longer an
+option. With a cloud HSM (DigiCert KeyLocker, SSL.com eSigner, Certum
+SimplySign, Azure Artifact Signing, …) put the provider's sign command into the
+environment secret `WINDOWS_SIGN_COMMAND`, with `%1` where the file goes; the
+workflow turns it into `bundle.windows.signCommand`, so Tauri signs the app
+exe and the installer *before* the updater signature is made. Its login goes
+into `SIGN_USER` / `SIGN_SECRET`, which the command reads from the
+environment. Example for signtool with a cloud KSP:
+`signtool sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /csp "<KSP name>" /kc "<key id>" /f cert.crt %1`.
+Without the secret, the release is built unsigned as before.
+
+### winget
+
+`packaging/winget/manifests/a/AxthrowA/BatteryHub/<version>/` holds the three
+manifests. After a release is published (not while it is a draft):
+
+1. `winget install Microsoft.WingetCreate`
+2. `wingetcreate update AxthrowA.BatteryHub --version 0.4.1 --urls <x64 setup URL> <arm64 setup URL> --submit`
+   downloads both installers, fills in the SHA-256 and opens the pull request
+   to `microsoft/winget-pkgs`. The first time, submit the folder above with
+   `wingetcreate submit packaging/winget/manifests/a/AxthrowA/BatteryHub/0.4.0`
+   after running `wingetcreate update … --out packaging/winget` to fill the hashes.
+3. Copy the updated manifests back into `packaging/winget/`.
+
+The winget validation pipeline runs the installer in a clean VM; an unsigned
+or self-signed installer passes, but SmartScreen will still warn users who
+download it by hand until the installer carries a trusted signature.
+
+Name: winget already has `DORON177.BatteryHub`, a different app with the same
+name and purpose. The identifier `AxthrowA.BatteryHub` does not clash, but
+`winget search "battery hub"` shows both. Decide whether to keep the name
+(and say "by AxthrowA" in `ShortDescription`) or rename before a wide release.
+
+### ARM64
+
+Releases build for `aarch64-pc-windows-msvc` as well. `hidapi`, WebView2 and
+the Windows APIs used are available on ARM64, but the vendor readers (Razer,
+Logitech HID++, Ajazz, Soundcore, …) have only been tested on x64 hardware.
+Mark the ARM64 files as such in the release notes until someone has run them
+on a Windows on ARM laptop with real devices.
 
 ## Code-signing certificate
 
@@ -212,7 +315,8 @@ it, installing a build SAC will not run leaves the machine with no working copy.
 `scripts/install/` does the same job in plain PowerShell, for the times a fresh
 installer is still waiting on its verdict. Copy the signed `battery-hub.exe`,
 `WebView2Loader.dll` and the four files from that directory into one folder and
-run `Kur.cmd`. It installs to `%LOCALAPPDATA%\Battery Hub`, creates the Start
+run `Kur.cmd`. It installs to `%LOCALAPPDATA%\Programs\Battery Hub` (from
+0.4.0; data stays in `%LOCALAPPDATA%\Battery Hub`), creates the Start
 Menu entry and the Add/Remove Programs entry, and drops `Kaldir.cmd` next to
 the binary for uninstalling. Neither script touches `devices.json` or the
 settings store.
@@ -270,3 +374,11 @@ implementations cannot drift apart unnoticed.
 python scripts\hid-probe.py --list   # every HID collection, with report sizes
 python scripts\hid-probe.py          # the Aula battery + uuid frame
 ```
+
+## Device-location catalog
+
+`catalog/device-locations.json` is signed with the updater key and attached to
+every release as `device-locations.json` + `.sig` (release workflow, x64 job).
+To publish new entries: add them after checking each shared report by hand,
+**raise `version` by one**, and release. The app refuses a lower version than
+the one it already has, and any field it does not know.

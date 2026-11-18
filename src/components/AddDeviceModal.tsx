@@ -55,6 +55,10 @@ function deviceTitle(device: DeviceReading) {
   return model || device.product.trim() || device.brandLabel;
 }
 
+/** Where a value sits in the device's reports; the same place across scans. */
+const valueLocation = (value: CandidateValue) =>
+  `${value.interface}:${value.usagePage}:${value.usage}:${value.reportId}:${value.byteOffset}`;
+
 export function AddDeviceModal({
   open,
   onClose,
@@ -71,6 +75,10 @@ export function AddDeviceModal({
   const [added, setAdded] = useState<LearnedDevice[]>([]);
   const [picked, setPicked] = useState<Record<string, number>>({});
   const [names, setNames] = useState<Record<string, string>>({});
+  // Guided calibration: the values before the user changes the battery's
+  // state (cable in, device off and on), then the locations that moved.
+  const [baseline, setBaseline] = useState<Record<string, Record<string, number>>>({});
+  const [moved, setMoved] = useState<Record<string, string[]>>({});
   // Sharing with the catalogue: only in builds that know the relay, and only
   // after the exact text that would be sent has been shown and accepted.
   const [canShare, setCanShare] = useState(false);
@@ -109,6 +117,36 @@ export function AddDeviceModal({
     setScanned(true);
     setScanning(false);
   }, []);
+
+  const startCalibration = (candidate: DeviceCandidate) => {
+    setMoved(({ [candidate.id]: _, ...rest }) => rest);
+    setBaseline((current) => ({
+      ...current,
+      [candidate.id]: Object.fromEntries(candidate.values.map((value) => [valueLocation(value), value.percent])),
+    }));
+  };
+
+  const finishCalibration = async (candidate: DeviceCandidate) => {
+    const before = baseline[candidate.id];
+    if (!before) return;
+    setScanning(true);
+    const found = (await scanDevices()) ?? [];
+    setCandidates(found);
+    setScanned(true);
+    setScanning(false);
+    const now = found.find((item) => item.id === candidate.id);
+    const changed = (now?.values ?? [])
+      .filter((value) => valueLocation(value) in before && before[valueLocation(value)] !== value.percent)
+      .map(valueLocation);
+    setMoved((current) => ({ ...current, [candidate.id]: changed }));
+    setBaseline(({ [candidate.id]: _, ...rest }) => rest);
+    if (now && changed.length > 0) {
+      setPicked((current) => ({
+        ...current,
+        [candidate.id]: now.values.findIndex((value) => valueLocation(value) === changed[0]),
+      }));
+    }
+  };
 
   const add = useCallback(
     async (candidate: DeviceCandidate, value: CandidateValue) => {
@@ -264,6 +302,7 @@ export function AddDeviceModal({
                 <div className="mb-3 flex flex-wrap gap-1.5">
                   {candidate.values.map((item, index) => {
                     const active = index === chosen;
+                    const changed = moved[candidate.id]?.includes(valueLocation(item));
                     return (
                       <button
                         key={`${item.reportId}-${item.byteOffset}-${index}`}
@@ -271,16 +310,52 @@ export function AddDeviceModal({
                         onClick={() =>
                           setPicked((current) => ({ ...current, [candidate.id]: index }))
                         }
+                        aria-label={changed ? t("calibrateChangedValue", { percent: item.percent }) : undefined}
                         className={`rounded-lg border px-2.5 py-1 text-xs transition ${
                           active
                             ? "border-accent/60 bg-accent/15 text-accent"
                             : "border-white/10 text-neutral-400 hover:border-white/25"
-                        }`}
+                        } ${changed ? "ring-2 ring-amber-400/70" : ""}`}
                       >
                         %{item.percent}
+                        {changed ? " ↕" : null}
                       </button>
                     );
                   })}
+                </div>
+
+                <div className="mb-3 rounded-lg border border-white/8 bg-black/20 p-2 text-[11px] text-neutral-400">
+                  {baseline[candidate.id] ? (
+                    <>
+                      <p className="mb-1.5">{t("calibrateStep")}</p>
+                      <button
+                        type="button"
+                        disabled={scanning}
+                        onClick={() => void finishCalibration(candidate)}
+                        className="rounded-lg border border-white/10 px-2.5 py-1 text-xs text-neutral-200 transition hover:border-white/25 disabled:opacity-40"
+                      >
+                        {scanning ? t("scanning") : t("calibrateCheck")}
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <p className="mb-1.5">{t("calibrateHint")}</p>
+                      <button
+                        type="button"
+                        onClick={() => startCalibration(candidate)}
+                        className="rounded-lg border border-white/10 px-2.5 py-1 text-xs text-neutral-200 transition hover:border-white/25"
+                      >
+                        {t("calibrateStart")}
+                      </button>
+                    </>
+                  )}
+                  {moved[candidate.id] ? (
+                    <p className="mt-1.5" role="status">
+                      {moved[candidate.id].length > 0
+                        ? t("calibrateFound", { count: moved[candidate.id].length })
+                        : t("calibrateNone")}
+                    </p>
+                  ) : null}
                 </div>
 
                 <button

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-device-rated-hours"
+description = "Enables the device_rated_hours command without any pre-configured scope."
+commands.allow = ["device_rated_hours"]
+
+[[permission]]
+identifier = "deny-device-rated-hours"
+description = "Denies the device_rated_hours command without any pre-configured scope."
+commands.deny = ["device_rated_hours"]

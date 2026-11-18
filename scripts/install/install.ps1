@@ -4,7 +4,11 @@
 $ErrorActionPreference = 'Stop'
 $here   = Split-Path -Parent $MyInvocation.MyCommand.Path
 $app    = 'Battery Hub'
-$target = Join-Path $env:LOCALAPPDATA $app
+# Program and data apart: the program goes where per-user programs belong,
+# the app keeps its data (devices.json, sounds, images, diagnostics.log) in
+# %LOCALAPPDATA%\Battery Hub as before, so a reinstall never touches it.
+$target = Join-Path $env:LOCALAPPDATA "Programs\$app"
+$data   = Join-Path $env:LOCALAPPDATA $app
 $exe    = Join-Path $target 'battery-hub.exe'
 
 Write-Host "Battery Hub -> $target" -ForegroundColor Cyan
@@ -13,6 +17,11 @@ Get-Process battery-hub -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 800
 
 New-Item -ItemType Directory -Path $target -Force | Out-Null
+# Up to 0.3.x this script put the program into the data folder; take the
+# program files out of it and leave the data where it is.
+foreach ($old in 'battery-hub.exe', 'onceki-battery-hub.exe', 'WebView2Loader.dll', 'Kaldir.cmd', 'uninstall.ps1') {
+    Remove-Item (Join-Path $data $old) -Force -ErrorAction SilentlyContinue
+}
 Copy-Item (Join-Path $here 'battery-hub.exe')    $exe -Force
 Copy-Item (Join-Path $here 'WebView2Loader.dll') (Join-Path $target 'WebView2Loader.dll') -Force
 Copy-Item (Join-Path $here 'Kaldir.cmd')         (Join-Path $target 'Kaldir.cmd') -Force

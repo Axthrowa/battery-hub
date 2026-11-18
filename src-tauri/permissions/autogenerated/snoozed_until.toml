@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-snoozed-until"
+description = "Enables the snoozed_until command without any pre-configured scope."
+commands.allow = ["snoozed_until"]
+
+[[permission]]
+identifier = "deny-snoozed-until"
+description = "Denies the snoozed_until command without any pre-configured scope."
+commands.deny = ["snoozed_until"]

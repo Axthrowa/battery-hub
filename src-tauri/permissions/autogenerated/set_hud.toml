@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-hud"
+description = "Enables the set_hud command without any pre-configured scope."
+commands.allow = ["set_hud"]
+
+[[permission]]
+identifier = "deny-set-hud"
+description = "Denies the set_hud command without any pre-configured scope."
+commands.deny = ["set_hud"]

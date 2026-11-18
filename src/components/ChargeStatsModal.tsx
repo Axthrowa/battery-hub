@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useDialog } from "../hooks/useDialog";
 import { useSettings } from "../context/SettingsContext";
 import { useBatteryHistory } from "../hooks/useBatteryHistory";
-import { deviceRatedHours, exportCsv, levelNumber, lowThresholdOf, type DeviceKind, type DeviceReading } from "../lib/bridge";
+import { deviceRatedHours, exportCsv, levelNumber, longHistory, lowThresholdOf, systemSounds, type DeviceKind, type DeviceReading, type HistoryMonth } from "../lib/bridge";
 import { formatRuntime, remainingEstimate } from "../lib/chargeStats";
 import { levelRange } from "../lib/history";
 import { levelColor } from "./BatteryRing";
@@ -50,6 +50,13 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
   const [exported, setExported] = useState<{ ok: boolean; text: string } | null>(null);
   const key = device?.historyKey ?? null;
   const history = useBatteryHistory(key ? [key] : [], days);
+  const [sounds, setSounds] = useState<string[]>([]);
+  const [months, setMonths] = useState<HistoryMonth[]>([]);
+  useEffect(() => {
+    if (!key) return;
+    void systemSounds().then((names) => setSounds(names ?? []));
+    void longHistory(key).then((list) => setMonths(list ?? []));
+  }, [key]);
   const brand = device?.brandLabel ?? "";
   const model = (device?.model || device?.product || "").trim();
 
@@ -80,6 +87,14 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
       ? formatRuntime(ms, t("dayShort"), t("hourShort"), t("minuteShort"))
       : "—";
   const samples = key ? history[key] ?? [] : [];
+  const sound = key ? settings.deviceSounds[key] ?? "" : "";
+  const setSound = (value: string) => {
+    if (!key) return;
+    const next = { ...settings.deviceSounds };
+    if (value) next[key] = value;
+    else delete next[key];
+    void update({ deviceSounds: next });
+  };
   const range = levelRange(samples, Date.now() - days * 86_400_000);
   const own = key ? settings.deviceThresholds[key] : undefined;
   const kindDefault = KIND_LOW_DEFAULT[device.kind] ?? 20;
@@ -220,6 +235,37 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
           {range ? <p className="stats-range">{t("trendLabel", { days, min: range[0], max: range[1] })}</p> : null}
         </section>
 
+        {months.length > 0 ? (
+          <section className="stats-card" aria-labelledby="long-history-title">
+            <h3 id="long-history-title" className="stats-card-title">
+              {t("longHistoryTitle")}
+            </h3>
+            <p className="mb-2 text-[11px] text-neutral-500">{t("longHistoryHint")}</p>
+            <table className="w-full text-left text-xs text-neutral-300">
+              <thead className="text-[11px] text-neutral-500">
+                <tr>
+                  <th scope="col" className="font-normal">{t("longHistoryMonth")}</th>
+                  <th scope="col" className="font-normal">{t("longHistoryRange")}</th>
+                  <th scope="col" className="font-normal">{t("longHistoryHealth")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {months.slice(-24).reverse().map((month) => (
+                  <tr key={month.month}>
+                    <td>
+                      {new Date(`${month.month}-01T12:00:00`).toLocaleDateString(intlLocale(locale), { month: "short", year: "numeric" })}
+                    </td>
+                    <td>
+                      %{month.lowest}–%{month.highest}
+                    </td>
+                    <td>{month.health != null ? `%${month.health}` : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        ) : null}
+
         <section className="stats-tiles" aria-label={t("statsThisCharge")}>
           <div className="stats-tile">
             <span className="stats-tile-label">{label(t("usedCharge"))}</span>
@@ -321,6 +367,26 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
               {THRESHOLD_CHOICES.map((choice) => (
                 <option key={choice} value={choice}>
                   %{choice}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="mt-3 flex items-center justify-between gap-3 text-xs text-neutral-300">
+            <span>
+              <span className="block">{t("deviceSoundLabel")}</span>
+              <span className="block text-[11px] text-neutral-500">{t("deviceSoundHint")}</span>
+            </span>
+            <select
+              className="max-w-[50%] rounded-lg border border-white/10 bg-ink-800 px-2 py-1 text-neutral-100 outline-none focus:border-accent/60"
+              value={sound}
+              disabled={!key}
+              onChange={(event) => setSound(event.target.value)}
+            >
+              <option value="">{t("deviceSoundDefault")}</option>
+              <option value="silent">{t("deviceSoundSilent")}</option>
+              {sounds.map((name) => (
+                <option key={name} value={name}>
+                  {name}
                 </option>
               ))}
             </select>

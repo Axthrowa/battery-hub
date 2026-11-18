@@ -240,14 +240,44 @@ until the device's own measured use supports it.
 
 ## Smart plug
 
-**Settings → Alerts → Smart plug** sends a JSON POST to an address you choose
-when a device reaches 80% or finishes charging. The address can be a Home
+**Settings → Alerts → Smart plug** sends a JSON POST to the addresses you
+choose (one per line, up to 5) for the events you tick: 80%, fully charged,
+low battery, device connected, device disconnected. An address can be a Home
 Assistant webhook or a Shelly or Tuya bridge, so the plug can switch the
 charger off; Battery Hub cannot stop a charge by itself.
 
-- The body is `{app, event: "eighty" | "full", device, id, percent, atMs}`.
+- The body is `{app, event: "eighty" | "full" | "low" | "connected" |
+  "disconnected", device, id, percent, atMs}`. A device counts as
+  disconnected after it is missing from two polls in a row.
+- With an optional signing secret (also in Credential Manager), every request
+  carries `X-BatteryHub-Signature: sha256=<hex>`, the HMAC-SHA256 of the raw
+  body, so the receiver can check the request came from this PC.
 - Only http(s) addresses are called, with no credentials in the address, no
   redirects and a 10 s timeout.
+- The address works like a password (whoever has it can switch the plug), so
+  it is kept in **Windows Credential Manager**, not in the settings file. Settings
+  shows only whether one is saved. A plain `http://` address outside your home
+  network gets a warning.
+
+## Home Assistant over MQTT
+
+**Settings → Alerts → Home Assistant (MQTT)** publishes to an MQTT broker,
+so Home Assistant on another machine finds every device by itself through MQTT
+discovery: a battery sensor (`%`) and a charging sensor per device, named after
+the device and keyed by the local API's persistent `id`.
+
+- Off while the broker address is empty. The password is kept in Windows
+  Credential Manager.
+- Without TLS only a broker on this network is called (a private IP, a bare
+  name, or a `.local`, `.lan`, `.home.arpa` name), with a warning; anything
+  else needs TLS (port 8883 by default).
+- Topics: `homeassistant/sensor/battery_hub_<id>/battery/config`,
+  `homeassistant/binary_sensor/battery_hub_<id>/charging/config` and the state
+  `battery-hub/<id>/state` = `{"percent": 42, "charging": false}`, all
+  retained. `percent` is `null` when the level cannot be read.
+- A state is sent when it changes and at least every 5 minutes. Each send
+  connects, publishes and disconnects; Home Assistant marks a device
+  unavailable after 15 minutes without one.
 
 ## Playing games
 
@@ -358,10 +388,14 @@ Access rules:
 - The `Host` header must be `127.0.0.1:<port>` or `localhost:<port>`. This
   stops a web page from reaching the API through DNS rebinding.
 - Requests from a web page on another origin, including `Origin: null`, are
-  refused unless they carry the token.
+  refused unless they carry the token. So are requests the browser marks
+  `Sec-Fetch-Site: cross-site` or `same-site`, such as an `<img>` or
+  `<script>` tag on another site, which send no `Origin`. Native clients
+  (Rainmeter, Stream Deck, scripts) do not send that header.
 - With a **token** set, every request needs it, as `Authorization: Bearer
   <token>` or `?token=<token>`. Only requests that carry the token receive
-  CORS headers.
+  CORS headers. The token is kept in Windows Credential Manager and shown
+  only once, when you make it; copy it then, or make a new one.
 
 A browser-based client, such as an OBS browser source or a local HTML file,
 therefore needs a token.
@@ -432,6 +466,9 @@ The page carries a strict Content-Security-Policy. It may connect only back
 to this server, and device names reach it as text, never as markup.
 
 ### Examples
+
+Ready-made packages for Rainmeter and Stream Deck are in
+[`integrations/`](integrations/README.md). The snippets below show the idea.
 
 **Rainmeter.** A meter showing the lowest level (WebParser, polled every
 60 s):
@@ -509,8 +546,31 @@ Manager** ("Battery Hub/…"), not in the settings file. The settings panel can
 store or clear them but never shows them again. **Send test** reports
 whether the message got through and, if not, why.
 
+## What leaves this PC
+
+**Settings → General → What leaves this PC** lists every connection Battery
+Hub can make: the update check (GitHub), the signed device-location catalog
+(GitHub, once a day), product pictures (the maker's site,
+only for a device without a bundled picture), phone alerts and the smart-plug
+webhook (only if you set them up), and device reports (only when you press
+Send). **Offline mode** stops all of them at once; nothing is sent over the
+network until you switch it off. The local API is not affected, because it
+only listens on this PC.
+
 An ntfy topic on the public server is readable by anyone who knows its name.
 Pick a long random one, or point **Server** at your own ntfy.
+
+## Device-location catalog
+
+Battery bytes other people taught (**Cihaz Ekle**, then **Share**) reach
+everyone without a new release: once they are checked by hand they go into
+`catalog/device-locations.json`, which each release signs with the updater
+key. The app downloads it once a day and uses it only if the signature checks
+and its version is not older than the one it already has, so an old signed
+file cannot be replayed. The file holds data only (ids, report, offset,
+maximum, a name); anything else in it is refused. An entry is used only while
+that hardware is plugged in, and never for a device you taught yourself or one
+a dedicated reader covers.
 
 ## Updates
 

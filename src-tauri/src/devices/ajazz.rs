@@ -214,14 +214,13 @@ fn parse_report05(buf: &[u8]) -> Option<(u8, bool)> {
     } else {
         buf
     };
-    if body.len() < 5 || body[0] != 0 || body[1] != 0 {
+    let [0, 0, percent, _, link, ..] = *body else {
         return None;
-    }
-    let percent = body[2];
+    };
     if !(1..=100).contains(&percent) {
         return None;
     }
-    let on_air = body[4] == 0;
+    let on_air = link == 0;
     Some((percent, on_air))
 }
 
@@ -254,7 +253,7 @@ fn read_aj_series_battery(dev: &HidDevice) -> Option<(u8, bool)> {
         let mut buf = [0u8; 65];
         buf[0] = 0x05;
         if let Ok(n) = dev.get_feature_report(&mut buf) {
-            if let Some(reading) = parse_report05(&buf[..n.max(8)]) {
+            if let Some(reading) = parse_report05(buf.get(..n.max(8)).unwrap_or(buf.as_slice())) {
                 return Some(reading);
             }
         }
@@ -399,6 +398,13 @@ mod wired_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn no_panic_on_any_report() {
+        for input in crate::devices::fuzz_inputs(&[&[0x05, 0x01, 0x50, 0x00]]) {
+            let _ = parse_report05(&input);
+        }
+    }
+
     use super::*;
 
     /// Put the rate and stage back, allowing for the mouse re-linking to its

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-learned-devices"
+description = "Enables the learned_devices command without any pre-configured scope."
+commands.allow = ["learned_devices"]
+
+[[permission]]
+identifier = "deny-learned-devices"
+description = "Denies the learned_devices command without any pre-configured scope."
+commands.deny = ["learned_devices"]

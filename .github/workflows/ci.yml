@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # release.yml runs this whole file before it builds anything.
+  workflow_call:
 
 permissions:
   contents: read
@@ -24,7 +26,18 @@ jobs:
           node-version: 22
           cache: npm
 
-      - run: npm ci --no-audit --no-fund
+      - run: npm ci --no-fund
+
+      # Blocking: only what ships in the app. Build and test tools (vite,
+      # vitest, …) never reach a user; their advisories are listed below
+      # without failing the run (picomatch GHSA-fc5q-39xc-vjpf, no fix yet,
+      # reviewed 2026-11-17).
+      - name: npm audit (shipped packages)
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: npm audit (build tools, not blocking)
+        continue-on-error: true
+        run: npm audit --audit-level=high
 
       # `npm run build` is `tsc && vite build`: the type check, and the dist/
       # folder that the Rust build embeds and refuses to compile without.
@@ -49,6 +62,97 @@ jobs:
 
       - name: cargo test
         run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      # Slice indexing is denied in src/devices (what a device sends; a panic
+      # there aborts the tray) by the clippy job. This lists what is
+      # left in the rest of the crate, so the count only goes down.
+      - name: Indexing report outside devices (not blocking)
+        continue-on-error: true
+        shell: bash
+        run: |
+          cargo clippy --manifest-path src-tauri/Cargo.toml --lib -- -A clippy::all -W clippy::indexing_slicing 2>&1             | grep -- '-->' | sed 's/.*--> //; s/:[0-9]*:[0-9]*$//' | sort | uniq -c | sort -rn
+
+  e2e:
+    name: End-to-end smoke and idle cost (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --no-fund
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          workspaces: src-tauri
+
+      - name: Build the app (debug, no installer)
+        run: npx tauri build --debug --no-bundle
+
+      - name: Install tauri-driver
+        run: cargo install tauri-driver --version 2.1.0 --locked
+
+      # The driver must match the runner's Edge exactly, so it is fetched from
+      # Microsoft for that version rather than pinned here.
+      - name: Install the matching msedgedriver
+        shell: pwsh
+        run: |
+          $edge = (Get-Item "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe").VersionInfo.ProductVersion
+          Invoke-WebRequest "https://msedgedriver.microsoft.com/$edge/edgedriver_win64.zip" -OutFile edgedriver.zip
+          Expand-Archive edgedriver.zip -DestinationPath edgedriver
+          "$PWD\edgedriver" >> $env:GITHUB_PATH
+
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $driver = Start-Process tauri-driver -PassThru -NoNewWindow
+          Start-Sleep -Seconds 3
+          try { node e2e/smoke.mjs "$PWD\src-tauri\target\debug\battery-hub.exe" }
+          finally { Stop-Process -Id $driver.Id -ErrorAction SilentlyContinue }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      # The README promises a tray that costs next to nothing with the window
+      # closed. Release build, no devices on the runner; the ceilings are far
+      # above a desktop's ~26 MB and ~5 s so only a real regression fails.
+      - name: Idle memory and full-read time
+        shell: pwsh
+        run: |
+          npx tauri build --no-bundle
+          $exe = "$PWD\src-tauri\target\release\battery-hub.exe"
+          $read = (Measure-Command { & $exe --json | Out-Null }).TotalSeconds
+          $app = Start-Process $exe -ArgumentList "--minimized" -PassThru
+          Start-Sleep -Seconds 30
+          $app.Refresh()
+          $mb = [math]::Round($app.PrivateMemorySize64 / 1MB, 1)
+          Stop-Process -Id $app.Id
+          "| measure | value | ceiling |`n|---|---|---|`n| idle private memory (tray, no window) | $mb MB | 150 MB |`n| one full read (``--json``) | $([math]::Round($read, 1)) s | 30 s |" >> $env:GITHUB_STEP_SUMMARY
+          if ($mb -gt 150) { throw "idle memory $mb MB is over 150 MB" }
+          if ($read -gt 30) { throw "a full read took $read s, over 30 s" }
+
+  supply-chain:
+    name: Dependencies (cargo deny, cargo audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # Advisories, licences, banned versions (tauri-plugin-updater < 2.12.0)
+      # and unknown sources; see src-tauri/deny.toml.
+      - uses: EmbarkStudios/cargo-deny-action@70f81531115945ba6eb6b941ec9d39d063438eb9 # v2.1.2
+        with:
+          manifest-path: src-tauri/Cargo.toml
+          command: check
+
+      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2
+        with:
+          tool: cargo-audit
+
+      - name: cargo audit
+        run: cargo audit --file src-tauri/Cargo.lock
 
   clippy:
     name: Clippy (Windows target, Docker)

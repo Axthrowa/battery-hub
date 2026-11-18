@@ -13,13 +13,38 @@ on:
     tags: ["v*"]
 
 # The release goes to the other repository through RELEASES_TOKEN; this
-# workflow's own token only needs to read the code.
+# workflow's own token only reads the code, plus (in the build job) the OIDC
+# token and attestation write that build provenance needs.
 permissions:
   contents: read
 
 jobs:
+  # Every check a pull request gets (tests, clippy, cargo deny, cargo audit,
+  # npm audit, Vitest, relay and Python tests) runs on the tag as well.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   windows:
+    needs: ci
+    # A GitHub environment with required reviewers: RELEASES_TOKEN and the
+    # signing secrets live there, so a pushed tag alone cannot reach them.
+    # See RELEASE.md → "Release token".
+    environment: release
     runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      # Both builds add their platform to the same latest.json; one at a
+      # time so neither overwrites the other's entry.
+      max-parallel: 1
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            arch: x64
+          - target: aarch64-pc-windows-msvc
+            arch: arm64
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -31,13 +56,16 @@ jobs:
           node-version: 22
           cache: npm
 
-      - run: npm ci --no-audit --no-fund
+      - run: npm ci --no-fund
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           workspaces: src-tauri
+          key: ${{ matrix.target }}
 
       - name: Tag matches the app version
         shell: bash
@@ -54,9 +82,6 @@ jobs:
             test "$found" = "$version" || { echo "version files disagree: $found != $version (run npm run version:set)"; exit 1; }
           done
 
-      - name: cargo test
-        run: cargo test --manifest-path src-tauri/Cargo.toml
-
       # The subject of every commit since the previous tag, merges left out.
       - name: Release notes
         id: notes
@@ -67,11 +92,29 @@ jobs:
           {
             echo "body<<NOTES_END"
             echo "Setup installs and updates itself; portable runs from any folder without installing."
+            echo "Each file is listed with its SHA-256 in SHA256SUMS-x64.txt / SHA256SUMS-arm64.txt."
             echo
             echo "Changes${previous:+ since $previous}:"
             git log --no-merges --pretty='- %s' "$range" | grep -v '^- Merge ' | head -60
             echo NOTES_END
           } >> "$GITHUB_OUTPUT"
+
+      # Authenticode signing, once a trusted certificate exists (RELEASE.md →
+      # "Code signing in CI"). It has to happen inside the build: the updater
+      # signature covers the installer's bytes, so signing afterwards would
+      # break it. Without the secret the build is unsigned, as before.
+      - name: Build arguments
+        id: args
+        shell: bash
+        env:
+          SIGN_COMMAND: ${{ secrets.WINDOWS_SIGN_COMMAND }}
+        run: |
+          args="--config src-tauri/tauri.release.conf.json --target ${{ matrix.target }}"
+          if [ -n "$SIGN_COMMAND" ]; then
+            node -e "require('fs').writeFileSync('src-tauri/tauri.ci-sign.conf.json', JSON.stringify({bundle:{windows:{signCommand:process.env.SIGN_COMMAND}}}))"
+            args="$args --config src-tauri/tauri.ci-sign.conf.json"
+          fi
+          echo "args=$args" >> "$GITHUB_OUTPUT"
 
       - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
@@ -79,9 +122,13 @@ jobs:
           # repository; this workflow's own token cannot reach another repo.
           GITHUB_TOKEN: ${{ secrets.RELEASES_TOKEN }}
           # The updater key signs the installer the updater downloads; its
-          # public half is in tauri.conf.json.
+          # public half is in tauri.conf.json. `tauri build` writes the app
+          # version into the signature, which requireSignedVersion checks.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Whatever the signing command needs (a cloud HSM login), by name.
+          SIGN_USER: ${{ secrets.SIGN_USER }}
+          SIGN_SECRET: ${{ secrets.SIGN_SECRET }}
           # The report relay address (not the Discord webhook).
           BATTERY_HUB_REPORT_RELAY: ${{ secrets.REPORT_RELAY_URL }}
         with:
@@ -93,15 +140,68 @@ jobs:
           releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
           includeUpdaterJson: true
-          args: --config src-tauri/tauri.release.conf.json
+          args: ${{ steps.args.outputs.args }}
 
       # The same build's executable, for people who would rather not install.
-      - name: Attach the portable exe
+      - name: Portable exe and checksums
+        id: files
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          portable="Battery.Hub_${version}_${{ matrix.arch }}-portable.exe"
+          cp "src-tauri/target/${{ matrix.target }}/release/battery-hub.exe" "$portable"
+          setup=$(ls src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe)
+          cp "$setup" .
+          sha256sum "$portable" "$(basename "$setup")" > "SHA256SUMS-${{ matrix.arch }}.txt"
+          echo "portable=$portable" >> "$GITHUB_OUTPUT"
+          echo "setup=$(basename "$setup")" >> "$GITHUB_OUTPUT"
+
+      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2
+        with:
+          tool: cargo-cyclonedx
+
+      # Every Rust crate compiled into this build, as CycloneDX JSON.
+      - name: SBOM
+        shell: bash
+        run: |
+          cargo cyclonedx --manifest-path src-tauri/Cargo.toml --format json --target ${{ matrix.target }}
+          mv src-tauri/battery-hub.cdx.json "battery-hub_${{ matrix.arch }}.cdx.json"
+
+      # Signed build provenance, checked with
+      #   gh attestation verify <file> --repo Axthrowa/battery-hub
+      # GitHub stores attestations for a private repository only on
+      # Enterprise Cloud, so a failure here must not stop the release; the
+      # checksums still go out. RELEASE.md says how to try it.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        continue-on-error: true
+        with:
+          subject-path: |
+            ${{ steps.files.outputs.portable }}
+            ${{ steps.files.outputs.setup }}
+            battery-hub_${{ matrix.arch }}.cdx.json
+
+      # The device-location catalog (catalog/device-locations.json), signed
+      # with the updater key; the app reads only a file whose signature checks
+      # (src-tauri/src/remote_catalog.rs). Once per release, with the x64 job.
+      - name: Sign the device-location catalog
+        if: matrix.arch == 'x64'
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          cp catalog/device-locations.json device-locations.json
+          npx tauri signer sign device-locations.json
+          gh release upload "$GITHUB_REF_NAME" device-locations.json device-locations.json.sig --repo Axthrowa/battery-hub-releases --clobber
+
+      - name: Attach portable exe, checksums and SBOM
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
-          version=$(node -p "require('./package.json').version")
-          portable="Battery.Hub_${version}_x64-portable.exe"
-          cp src-tauri/target/release/battery-hub.exe "$portable"
-          gh release upload "$GITHUB_REF_NAME" "$portable" --repo Axthrowa/battery-hub-releases --clobber
+          gh release upload "$GITHUB_REF_NAME" \
+            "${{ steps.files.outputs.portable }}" \
+            "SHA256SUMS-${{ matrix.arch }}.txt" \
+            "battery-hub_${{ matrix.arch }}.cdx.json" \
+            --repo Axthrowa/battery-hub-releases --clobber

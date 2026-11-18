@@ -16,7 +16,7 @@ use tauri_plugin_store::StoreExt;
 
 use crate::devices::DeviceSnapshot;
 use crate::history::charge_history_key;
-use crate::notify::{can_alert_for, gaming, low_threshold, notify_charge_reminder};
+use crate::notify::{can_alert_for, held, low_threshold, notify_charge_reminder};
 use crate::{LockExt, Shared};
 
 const HOUR_MS: u64 = 3_600_000;
@@ -30,6 +30,11 @@ const MAX_POINTS: usize = 6_000;
 const SAVE_EVERY_MS: u64 = 15 * 60 * 1000;
 const STORE_FILE: &str = "battery-samples.json";
 const STORE_KEY: &str = "devices";
+/// The long-term record: one row per device per day, for years.
+const DAYS_FILE: &str = "battery-years.json";
+const DAYS_KEY: &str = "days";
+/// Ten years of days per device, about 40 KB each.
+const MAX_DAYS: usize = 3_660;
 
 /// How many days of use the reminder learns from, and how many it needs.
 const PROFILE_DAYS: u64 = 14;
@@ -55,9 +60,75 @@ impl Sample {
     }
 }
 
+/// One local day of one device: `[day number (from CE), lowest, highest,
+/// battery health % or 0 when not known]`. Kept long after the samples are
+/// pruned, so the health trend spans years.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Day(pub i64, pub u8, pub u8, pub u8);
+
+/// Fold a reading into its day; says whether anything changed.
+fn note_day(list: &mut Vec<Day>, day: i64, percent: u8, health: Option<u8>) -> bool {
+    match list.last_mut() {
+        Some(last) if last.0 == day => {
+            let before = *last;
+            last.1 = last.1.min(percent);
+            last.2 = last.2.max(percent);
+            if let Some(health) = health {
+                last.3 = health;
+            }
+            *last != before
+        }
+        // The clock went back; the day already written stands.
+        Some(last) if last.0 > day => false,
+        _ => {
+            list.push(Day(day, percent, percent, health.unwrap_or(0)));
+            if list.len() > MAX_DAYS {
+                list.drain(..list.len() - MAX_DAYS);
+            }
+            true
+        }
+    }
+}
+
+/// A month of the long-term record, for Statistics.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Month {
+    /// `YYYY-MM`.
+    pub(crate) month: String,
+    pub(crate) lowest: u8,
+    pub(crate) highest: u8,
+    /// The last health figure of the month, if one was measured.
+    pub(crate) health: Option<u8>,
+    pub(crate) days: u16,
+}
+
+fn months(days: &[Day]) -> Vec<Month> {
+    use chrono::{Datelike, NaiveDate};
+    let mut out: Vec<Month> = Vec::new();
+    for day in days {
+        let Some(date) = i32::try_from(day.0).ok().and_then(NaiveDate::from_num_days_from_ce_opt) else {
+            continue;
+        };
+        let month = format!("{:04}-{:02}", date.year(), date.month());
+        let health = (day.3 > 0).then_some(day.3);
+        match out.last_mut() {
+            Some(last) if last.month == month => {
+                last.lowest = last.lowest.min(day.1);
+                last.highest = last.highest.max(day.2);
+                last.health = health.or(last.health);
+                last.days += 1;
+            }
+            _ => out.push(Month { month, lowest: day.1, highest: day.2, health, days: 1 }),
+        }
+    }
+    out
+}
+
 #[derive(Default)]
 pub(crate) struct SampleLog {
     devices: HashMap<String, Vec<Sample>>,
+    days: HashMap<String, Vec<Day>>,
     dirty: bool,
     saved_ms: u64,
 }
@@ -94,6 +165,16 @@ impl SampleLog {
 
     pub(crate) fn all(&self) -> &HashMap<String, Vec<Sample>> {
         &self.devices
+    }
+
+    fn note_day(&mut self, key: &str, day: i64, percent: u8, health: Option<u8>) {
+        if note_day(self.days.entry(key.to_string()).or_default(), day, percent, health) {
+            self.dirty = true;
+        }
+    }
+
+    pub(crate) fn months(&self, key: &str) -> Vec<Month> {
+        self.days.get(key).map(|days| months(days)).unwrap_or_default()
     }
 }
 
@@ -176,6 +257,21 @@ pub(crate) fn load(app: &AppHandle, shared: &Shared, now_ms: u64) {
     if let Some(reminded) = crate::store::session_value(app, REMINDED_KEY).and_then(|v| serde_json::from_value(v).ok()) {
         *shared.reminded.locked() = reminded;
     }
+    if let Some(value) = app.store(DAYS_FILE).ok().and_then(|store| store.get(DAYS_KEY)) {
+        match serde_json::from_value::<HashMap<String, Vec<Day>>>(value) {
+            Ok(mut days) => {
+                for list in days.values_mut() {
+                    list.sort_by_key(|day| day.0);
+                    list.dedup_by_key(|day| day.0);
+                    if list.len() > MAX_DAYS {
+                        list.drain(..list.len() - MAX_DAYS);
+                    }
+                }
+                shared.samples.locked().days = days;
+            }
+            Err(err) => crate::devices::diagnostics::emit_line(&format!("[history] long-term record unreadable: {err}")),
+        }
+    }
     let Ok(store) = app.store(STORE_FILE) else {
         return;
     };
@@ -206,8 +302,15 @@ pub(crate) fn save(app: &AppHandle, shared: &Shared, now_ms: u64, force: bool) {
     let Ok(value) = serde_json::to_value(&log.devices) else {
         return;
     };
+    let days = serde_json::to_value(&log.days).ok();
     log.dirty = false;
     drop(log);
+    if let (Some(days), Ok(store)) = (days, app.store(DAYS_FILE)) {
+        store.set(DAYS_KEY, days);
+        if let Err(err) = store.save() {
+            crate::devices::diagnostics::emit_line(&format!("[history] long-term save failed: {err}"));
+        }
+    }
     let ok = match app.store(STORE_FILE) {
         Ok(store) => {
             store.set(STORE_KEY, value);
@@ -244,7 +347,7 @@ pub(crate) fn apply(app: &AppHandle, shared: &Shared, snapshot: &DeviceSnapshot,
     {
         let mut log = shared.samples.locked();
         // During a game the reminder is not spent: it comes after, the same evening.
-        let reminder_on = shared.alerts.locked().charge_reminder && !gaming(shared);
+        let reminder_on = shared.alerts.locked().charge_reminder && !held(shared);
         let (today, hour) = local_day_hour(now_ms / 1000);
         let mut reminded = shared.reminded.locked();
         for device in snapshot.devices.iter().filter(|d| can_alert_for(d)) {
@@ -253,6 +356,7 @@ pub(crate) fn apply(app: &AppHandle, shared: &Shared, snapshot: &DeviceSnapshot,
             };
             let key = charge_history_key(device, &snapshot.devices);
             log.record(&key, percent, device.charging, now_ms);
+            log.note_day(&key, today, percent, device.health_percent);
             // Before the evening `reminder_due` says no anyway; skip the profile.
             if !reminder_on || device.charging || hour < REMINDER_HOUR || reminded.get(&key) == Some(&today) {
                 continue;
@@ -276,8 +380,37 @@ pub(crate) fn apply(app: &AppHandle, shared: &Shared, snapshot: &DeviceSnapshot,
     save(app, shared, now_ms, false);
 }
 
+/// The long-term record of one device, by month.
+#[tauri::command]
+pub(crate) fn long_history(state: tauri::State<'_, std::sync::Arc<Shared>>, key: String) -> Vec<Month> {
+    state.samples.locked().months(&key)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn days_fold_into_months_and_the_record_is_capped() {
+        use super::{months, note_day, Day, MAX_DAYS};
+        let mut days = Vec::new();
+        assert!(note_day(&mut days, 739_000, 80, None));
+        assert!(note_day(&mut days, 739_000, 40, Some(97)));
+        assert!(!note_day(&mut days, 739_000, 60, None), "inside the day's range");
+        assert!(!note_day(&mut days, 738_999, 10, None), "the clock went back");
+        assert_eq!(days, [Day(739_000, 40, 80, 97)]);
+        assert!(note_day(&mut days, 739_001, 30, None));
+        let by_month = months(&days);
+        assert_eq!(by_month.iter().map(|m| m.days).sum::<u16>(), 2);
+        assert!(by_month.iter().any(|m| m.health == Some(97)));
+        assert_eq!(by_month.iter().map(|m| m.lowest).min(), Some(30));
+
+        let mut long = Vec::new();
+        for day in 0..(MAX_DAYS as i64 + 10) {
+            note_day(&mut long, 700_000 + day, 50, None);
+        }
+        assert_eq!(long.len(), MAX_DAYS);
+        assert_eq!(long[0].0, 700_010);
+    }
+
     use super::*;
 
     const MINUTE: u64 = 60_000;
