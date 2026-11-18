@@ -97,13 +97,17 @@ jobs:
       - name: Install tauri-driver
         run: cargo install tauri-driver --version 2.1.0 --locked
 
-      # The driver must match the runner's Edge exactly, so it is fetched from
-      # Microsoft for that version rather than pinned here.
+      # The driver must match the WebView2 runtime the app runs on exactly (not
+      # the Edge browser, which is installed and updated separately), so it is
+      # fetched from Microsoft for that version rather than pinned here.
       - name: Install the matching msedgedriver
         shell: pwsh
         run: |
-          $edge = (Get-Item "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe").VersionInfo.ProductVersion
-          Invoke-WebRequest "https://msedgedriver.microsoft.com/$edge/edgedriver_win64.zip" -OutFile edgedriver.zip
+          $key = "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+          $webview = (Get-ItemProperty $key).pv
+          $edge = (Get-Item "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" -ErrorAction SilentlyContinue).VersionInfo.ProductVersion
+          "WebView2 runtime $webview, Edge browser $edge"
+          Invoke-WebRequest "https://msedgedriver.microsoft.com/$webview/edgedriver_win64.zip" -OutFile edgedriver.zip
           Expand-Archive edgedriver.zip -DestinationPath edgedriver
           "$PWD\edgedriver" >> $env:GITHUB_PATH
 
