@@ -103,8 +103,11 @@ jobs:
       - name: Install the matching msedgedriver
         shell: pwsh
         run: |
-          $key = "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
-          $webview = (Get-ItemProperty $key).pv
+          # The newest runtime on disk is the one that runs; the EdgeUpdate
+          # registry entry can still name the version before an update.
+          $webview = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application" -Directory |
+            Where-Object { Test-Path "$($_.FullName)\msedgewebview2.exe" } |
+            Sort-Object { [version]$_.Name } | Select-Object -Last 1 -ExpandProperty Name
           $edge = (Get-Item "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" -ErrorAction SilentlyContinue).VersionInfo.ProductVersion
           "WebView2 runtime $webview, Edge browser $edge"
           Invoke-WebRequest "https://msedgedriver.microsoft.com/$webview/edgedriver_win64.zip" -OutFile edgedriver.zip
@@ -137,7 +140,7 @@ jobs:
           "app exited: $($app.HasExited) $(if ($app.HasExited) { $app.ExitCode })"
           "--- app stderr/stdout"; Get-Content app-err.txt, app-out.txt -ErrorAction SilentlyContinue
           "--- webview processes"
-          Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Select-Object -First 3 | ForEach-Object { $_.CommandLine.Substring(0, [math]::Min(400, $_.CommandLine.Length)) }
+          Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Select-Object -First 1 | ForEach-Object { $_.CommandLine; "has debug port flag: $($_.CommandLine -match 'remote-debugging')" }
           try { (Invoke-WebRequest http://127.0.0.1:9222/json/version -UseBasicParsing -TimeoutSec 5).Content } catch { "no debug port: $_" }
           if (-not $app.HasExited) { Stop-Process -Id $app.Id }
 
