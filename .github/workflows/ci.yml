@@ -131,10 +131,13 @@ jobs:
           if (Test-Path $log) { Get-Content $log -Tail 40 } else { "no diagnostics.log" }
           Get-Process battery-hub -ErrorAction SilentlyContinue | Stop-Process
           $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"
-          $app = Start-Process "$PWD\src-tauri\target\debug\battery-hub.exe" -PassThru
+          $app = Start-Process "$PWD\src-tauri\target\debug\battery-hub.exe" -PassThru -RedirectStandardError app-err.txt -RedirectStandardOutput app-out.txt
           Start-Sleep -Seconds 15
           $app.Refresh()
           "app exited: $($app.HasExited) $(if ($app.HasExited) { $app.ExitCode })"
+          "--- app stderr/stdout"; Get-Content app-err.txt, app-out.txt -ErrorAction SilentlyContinue
+          "--- webview processes"
+          Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Select-Object -First 3 | ForEach-Object { $_.CommandLine.Substring(0, [math]::Min(400, $_.CommandLine.Length)) }
           try { (Invoke-WebRequest http://127.0.0.1:9222/json/version -UseBasicParsing -TimeoutSec 5).Content } catch { "no debug port: $_" }
           if (-not $app.HasExited) { Stop-Process -Id $app.Id }
 
