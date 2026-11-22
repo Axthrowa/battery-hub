@@ -224,6 +224,7 @@ pub(crate) fn show_tray_card(app: &AppHandle, position: PhysicalPosition<f64>) {
         TRAY_CARD_LABEL,
         WebviewUrl::App("index.html#tray".into()),
     )
+    .additional_browser_args(&crate::browser_args())
     .title("Battery Hub")
     .inner_size(TRAY_CARD_WIDTH, card_height)
     .position(x as f64 / scale, y as f64 / scale)

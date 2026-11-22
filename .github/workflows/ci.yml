@@ -114,16 +114,14 @@ jobs:
           Expand-Archive edgedriver.zip -DestinationPath edgedriver
           "$PWD\edgedriver" >> $env:GITHUB_PATH
 
-      # The runner's user is an administrator, and an elevated WebView2 host
-      # ignores the WEBVIEW2_* environment overrides msedgedriver uses to open
-      # its debug port. A basic-user token (runas /trustlevel) runs the driver,
-      # and so the app it starts, without elevation.
+      # msedgedriver opens its debug port through WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS;
+      # the debug build passes that on itself (lib.rs browser_args).
       - name: Smoke test
         shell: pwsh
         run: |
           $driver = "$env:USERPROFILE\.cargo\bin\tauri-driver.exe"
           $native = "$PWD\edgedriver\msedgedriver.exe"
-          runas /trustlevel:0x20000 "$driver --native-driver $native"
+          Start-Process $driver -ArgumentList "--native-driver", $native
           Start-Sleep -Seconds 5
           Get-Process tauri-driver | Format-Table Id, ProcessName
           try { node e2e/smoke.mjs "$PWD\src-tauri\target\debug\battery-hub.exe" }

@@ -234,6 +234,30 @@ fn launched_for_dongle() -> bool {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// wry's own WebView2 defaults (no mini menu, no SmartScreen, autoplay for
+/// alert sounds), spelled out because passing any arguments replaces them.
+const WEBVIEW_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
+
+/// Browser arguments for every window. Arguments passed through the API win
+/// over `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`, so msedgedriver could never
+/// open its debug port; debug builds append that variable themselves. Every
+/// window must get the same value: they share one WebView2 environment.
+pub(crate) fn browser_args() -> String {
+    match std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
+        Ok(extra) if cfg!(debug_assertions) && !extra.trim().is_empty() => format!("{WEBVIEW_ARGS} {extra}"),
+        _ => WEBVIEW_ARGS.to_string(),
+    }
+}
+
+fn with_browser_args(mut context: tauri::Context) -> tauri::Context {
+    let args = browser_args();
+    for window in &mut context.config_mut().app.windows {
+        window.additional_browser_args = Some(args.clone());
+    }
+    context
+}
+
 pub fn run() {
     // `--json`: print every device's state once and exit, for scripts.
     if std::env::args().any(|arg| arg == ARG_JSON) {
@@ -504,7 +528,7 @@ pub fn run() {
 
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(with_browser_args(tauri::generate_context!()))
         .expect("error while building tauri application")
         .run(|app, event| match event {
             RunEvent::ExitRequested { code, api, .. } => {
