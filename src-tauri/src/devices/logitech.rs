@@ -663,9 +663,9 @@ pub(super) fn all_device_indices(product: &str) -> &'static [u8] {
     }
 }
 
-/// Sensor features per (product ID, device slot), looked up once.
-fn feature_cache() -> &'static Mutex<HashMap<(u16, u8), Features>> {
-    static CACHE: OnceLock<Mutex<HashMap<(u16, u8), Features>>> = OnceLock::new();
+/// Sensor features per (product ID, device slot), with when they were looked up.
+fn feature_cache() -> &'static Mutex<HashMap<(u16, u8), (Features, Instant)>> {
+    static CACHE: OnceLock<Mutex<HashMap<(u16, u8), (Features, Instant)>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -687,17 +687,22 @@ fn wanted() -> &'static Mutex<Wanted> {
 
 const REAPPLY_GAP: Duration = Duration::from_secs(60);
 const CONFIG_TTL: Duration = Duration::from_secs(30);
+/// An empty lookup is usually a timed-out one (a busy link, a sleeping
+/// mouse), so it is asked again after this instead of being kept for good.
+const EMPTY_FEATURES_RETRY: Duration = Duration::from_secs(60);
 
 fn features_for(dev: &HidDevice, product_id: u16, index: u8) -> Features {
     let key = (product_id, index);
-    if let Some(found) = feature_cache().lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
-        return found.clone();
+    if let Some((found, at)) = feature_cache().lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        if !found.is_empty() || at.elapsed() < EMPTY_FEATURES_RETRY {
+            return found.clone();
+        }
     }
     let found = logitech_config::features(dev, index);
     feature_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(key, found.clone());
+        .insert(key, (found.clone(), Instant::now()));
     found
 }
 
