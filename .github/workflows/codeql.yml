@@ -34,3 +34,14 @@ jobs:
       - uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
         with:
           category: /language:${{ matrix.language }}
+          # Code scanning needs GitHub Advanced Security on a private
+          # repository; without it the upload fails, so findings are
+          # checked here instead.
+          upload: never
+          output: sarif
+
+      - name: Fail on findings
+        run: |
+          count=$(jq '[.runs[].results[]] | length' sarif/*.sarif)
+          jq -r '.runs[].results[] | "\(.ruleId): \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine) \(.message.text)"' sarif/*.sarif
+          test "$count" -eq 0
