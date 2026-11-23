@@ -228,6 +228,7 @@ fn download_image(client: &reqwest::blocking::Client, url: &str) -> Option<Strin
 }
 
 fn client() -> Option<reqwest::blocking::Client> {
+    crate::net::allowed().ok()?;
     reqwest::blocking::Client::builder()
         .user_agent(concat!(
             "BatteryHub/",

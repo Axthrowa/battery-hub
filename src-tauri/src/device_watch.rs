@@ -83,6 +83,7 @@ pub fn start(poll: impl Fn() + Send + Sync + 'static) -> bool {
         ..Default::default()
     };
     let mut handle = HCMNOTIFICATION::default();
+    // SAFETY: `filter` and `handle` outlive the call; `on_change` is an extern "system" fn of the signature the API expects.
     let result = unsafe { CM_Register_Notification(&filter, None, Some(on_change), &mut handle) };
     if result != CR_SUCCESS {
         crate::devices::diagnostics::emit_line(&format!("[watch] device notifications unavailable: {result:?}"));

@@ -24,8 +24,75 @@ fn main() {
         }
     }
     charge_rules();
-    tauri_build::build()
+    // Every command goes through the permission system, so each window gets
+    // only what it uses (capabilities/*.json). A command missing from this
+    // list is refused at run time, which the test in lib.rs catches.
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(APP_COMMANDS)))
+        .expect("tauri build");
 }
+
+/// Must match `generate_handler!` in src/lib.rs.
+const APP_COMMANDS: &[&str] = &[
+    "scan_devices",
+    "learned_devices",
+    "add_learned_device",
+    "remove_learned_device",
+    "last_reading",
+    "last_devices",
+    "refresh_now",
+    "set_mouse_setting",
+    "set_poll_seconds",
+    "set_notification_sound",
+    "set_experimental_devices",
+    "create_device_report",
+    "send_device_report",
+    "device_report_can_send",
+    "set_notification_sound_file",
+    "test_notification_sound",
+    "snooze_alerts",
+    "snoozed_until",
+    "export_backup",
+    "import_backup",
+    "test_mqtt",
+    "long_history",
+    "notification_status",
+    "app_store_get",
+    "app_store_set",
+    "apply_localization",
+    "lookup_device_image",
+    "device_colours",
+    "lookup_brand_logo",
+    "show_dashboard",
+    "open_dashboard_settings",
+    "quit_app",
+    "close_to_tray",
+    "update_status",
+    "set_auto_update_check",
+    "check_for_update",
+    "install_update",
+    "open_releases_page",
+    "set_alert_settings",
+    "battery_history",
+    "system_sounds",
+    "export_csv",
+    "set_global_shortcut",
+    "set_api_config",
+    "push_secret_status",
+    "set_push_secret",
+    "test_push",
+    "test_webhook",
+    "audio_outputs",
+    "set_audio_settings",
+    "learned_share_preview",
+    "share_learned_device",
+    "device_rated_hours",
+    "set_game_profiles",
+    "game_profile_status",
+    "forget_detected_game",
+    "set_hud",
+    "hud_config",
+    "set_tray_devices",
+];
 
 /// The charge thresholds live in `charge-rules.json` so that
 /// `scripts/battery-watch.py` reads the very numbers the app is built with.

@@ -5,6 +5,23 @@ signing and install story. It is not a feature of `battery-hub.exe`. It
 should come after the local API (stage 6), and it is worth doing only if
 someone will maintain a second, UWP code base.
 
+
+## Status check, 2026-11-17 (plan item Ö9)
+
+The plan said to check first whether Microsoft ships its own battery widget.
+It does: a **Battery Status** widget for the Widgets board and the lock screen,
+listing the PC first and then wireless mice, keyboards and headsets, has been
+in Insider testing since build 26340.9616 (October 2026). It has no general
+release date yet.
+
+Decision: the MSIX companion is not started. Besides this, it needs the
+trusted code-signing certificate (not bought yet), a separate repository and
+a UWP toolchain (Visual Studio with the UWP workload). Look again when
+Microsoft's widget either reaches general release (then drop Ö9) or is
+withdrawn (then build it as described below). Devices that Windows cannot read
+by itself, such as vendor-protocol mice and taught devices, are the case where
+our own widget would still add something.
+
 ## What a Game Bar widget is
 
 An Xbox Game Bar widget is a UWP XAML app whose view Game Bar renders in its

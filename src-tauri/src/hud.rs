@@ -63,6 +63,7 @@ pub(crate) fn apply(app: &AppHandle, config: HudConfig) {
         (true, None) => {
             let place = saved_position(app).or_else(|| default_position(app));
             let mut builder = WebviewWindowBuilder::new(app, HUD_LABEL, WebviewUrl::App("index.html#hud".into()))
+                .additional_browser_args(&crate::browser_args())
                 .title("Battery Hub HUD")
                 .inner_size(WIDTH, START_HEIGHT)
                 .decorations(false)

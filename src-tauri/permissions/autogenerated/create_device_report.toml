@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-create-device-report"
+description = "Enables the create_device_report command without any pre-configured scope."
+commands.allow = ["create_device_report"]
+
+[[permission]]
+identifier = "deny-create-device-report"
+description = "Denies the create_device_report command without any pre-configured scope."
+commands.deny = ["create_device_report"]

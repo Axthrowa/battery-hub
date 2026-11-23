@@ -32,6 +32,7 @@ thread_local! {
 }
 
 pub(crate) fn spawn(sink: Sender<Signal>) {
+    // SAFETY: the hook is set, pumped and removed on this one thread; `on_foreground` is an extern "system" fn of the expected signature.
     let started = std::thread::Builder::new().name("game-watch".into()).spawn(move || unsafe {
         SINK.with(|cell| *cell.borrow_mut() = Some(sink));
         let hook = SetWinEventHook(
@@ -110,6 +111,7 @@ fn listed_name(pid: u32) -> Option<String> {
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
     };
+    // SAFETY: the snapshot handle is checked and closed once; `entry.dwSize` is set as the API requires; `szExeFile` is read only up to its NUL.
     unsafe {
         let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
         let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
@@ -130,6 +132,7 @@ fn listed_name(pid: u32) -> Option<String> {
 
 /// The executable's full path.
 pub(crate) fn image_path(pid: u32) -> Option<String> {
+    // SAFETY: `buf` and `len` describe the same stack buffer; the process handle is closed once.
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buf = [0u16; 1024];
@@ -149,11 +152,13 @@ pub(crate) fn watch_exit(pid: u32, sink: Sender<Signal>) {
     if !watched().lock().unwrap_or_else(|e| e.into_inner()).insert(pid) {
         return;
     }
+    // SAFETY: no pointer arguments.
     let waitable = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }.ok();
     // A HANDLE is not Send; the raw value crosses to the thread instead.
     let raw = waitable.map(|handle| handle.0 as isize);
     let _ = std::thread::Builder::new().name("game-exit".into()).spawn(move || {
         match raw {
+            // SAFETY: `raw` is the handle OpenProcess returned for this thread alone; it is waited on and closed once.
             Some(raw) => unsafe {
                 let handle = HANDLE(raw as _);
                 let ended = WaitForSingleObject(handle, INFINITE) == WAIT_OBJECT_0;

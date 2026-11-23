@@ -52,7 +52,9 @@ fn frame(tid: u8, class: u8, id: u8, size: u8, args: &[u8]) -> [u8; FRAME_LEN] {
     buf[6] = size;
     buf[7] = class;
     buf[8] = id;
-    buf[9..9 + args.len()].copy_from_slice(args);
+    for (slot, byte) in buf.iter_mut().skip(9).zip(args) {
+        *slot = *byte;
+    }
     buf[CRC_AT] = buf[3..CRC_AT].iter().fold(0u8, |crc, b| crc ^ b);
     buf
 }

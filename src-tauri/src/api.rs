@@ -231,6 +231,9 @@ pub(crate) struct Head {
     pub(crate) authorization: Option<String>,
     pub(crate) upgrade: Option<String>,
     pub(crate) ws_key: Option<String>,
+    /// `Sec-Fetch-Site`: set by browsers on every request, even ones without
+    /// an `Origin` (an `<img>` or `<script>` GET). Native clients never send it.
+    pub(crate) fetch_site: Option<String>,
 }
 
 pub(crate) fn parse_head(text: &str) -> Option<Head> {
@@ -252,16 +255,25 @@ pub(crate) fn parse_head(text: &str) -> Option<Head> {
             "authorization" => head.authorization = Some(value),
             "upgrade" => head.upgrade = Some(value),
             "sec-websocket-key" => head.ws_key = Some(value),
+            "sec-fetch-site" => head.fetch_site = Some(value),
             _ => {}
         }
     }
     Some(head)
 }
 
-fn same(a: &str, b: &str) -> bool {
-    // Constant time in the length of the secret, so the token cannot be
-    // guessed a character at a time.
-    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+fn same(given: &str, secret: &str) -> bool {
+    // The loop runs over the caller's input only, so neither the secret's
+    // bytes nor its length show in the timing.
+    let (given, secret) = (given.as_bytes(), secret.as_bytes());
+    if secret.is_empty() {
+        return false;
+    }
+    let mut diff = (given.len() != secret.len()) as u8;
+    for (i, byte) in given.iter().enumerate() {
+        diff |= byte ^ secret[i % secret.len()];
+    }
+    diff == 0
 }
 
 fn query_token(target: &str) -> Option<&str> {
@@ -302,7 +314,13 @@ pub(crate) fn authorize(head: &Head, port: u16, token: Option<&str>) -> Result<(
     let local_origin = head.origin.as_deref().is_none_or(|origin| {
         origin == format!("http://127.0.0.1:{port}") || origin == format!("http://localhost:{port}")
     });
-    if !local_origin && !authenticated {
+    // A page on another site sends no Origin on a plain GET, but the browser
+    // still marks it cross-site.
+    let other_site = head
+        .fetch_site
+        .as_deref()
+        .is_some_and(|site| site.eq_ignore_ascii_case("cross-site") || site.eq_ignore_ascii_case("same-site"));
+    if (!local_origin || other_site) && !authenticated {
         return Err(Refusal(403, "browser requests need the token"));
     }
     let path = head.target.split('?').next().unwrap_or("");
@@ -328,6 +346,8 @@ pub(crate) fn authorize(head: &Head, port: u16, token: Option<&str>) -> Result<(
 pub(crate) struct ApiConfig {
     pub(crate) enabled: bool,
     pub(crate) port: u16,
+    /// Read from Credential Manager by the tray, never sent by the WebView.
+    #[serde(skip)]
     pub(crate) token: Option<String>,
 }
 
@@ -599,6 +619,17 @@ fn respond(stream: &mut TcpStream, status: u16, body: &str, kind: &str, cors: bo
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn no_panic_on_any_request_head() {
+        let seed = b"GET /devices?token=x HTTP/1.1\r\nHost: 127.0.0.1:47821\r\nOrigin: null\r\n\r\n";
+        for input in crate::devices::fuzz_inputs(&[seed]) {
+            if let Some(head) = parse_head(&String::from_utf8_lossy(&input)) {
+                let _ = authorize(&head, 47821, Some("s3cret"));
+                let _ = authorize(&head, 47821, None);
+            }
+        }
+    }
+
     use super::*;
 
     fn head(target: &str, extra: &[(&str, &str)]) -> Head {
@@ -628,6 +659,25 @@ mod tests {
         assert_eq!(authorize(&site, 47821, None), Err(Refusal(403, "browser requests need the token")));
         let sandboxed = head("/events", &[("Origin", "null"), ("Upgrade", "websocket"), ("Sec-WebSocket-Key", "x")]);
         assert!(authorize(&sandboxed, 47821, None).is_err(), "a sandboxed frame is a browser too");
+        // An <img> or <script> GET carries no Origin, only Sec-Fetch-Site.
+        let img = head("/devices", &[("Sec-Fetch-Site", "cross-site")]);
+        assert_eq!(authorize(&img, 47821, None), Err(Refusal(403, "browser requests need the token")));
+        assert!(authorize(&head("/devices", &[("Sec-Fetch-Site", "same-site")]), 47821, None).is_err());
+        // Typed into the address bar, or the page this server itself serves.
+        assert!(authorize(&head("/devices", &[("Sec-Fetch-Site", "none")]), 47821, None).is_ok());
+        assert!(authorize(&head("/devices", &[("Sec-Fetch-Site", "same-origin")]), 47821, None).is_ok());
+        // With the token a cross-site page (OBS browser source) is fine.
+        let obs = head("/devices?token=s3cret", &[("Sec-Fetch-Site", "cross-site")]);
+        assert_eq!(authorize(&obs, 47821, Some("s3cret")), Ok((Route::Devices, true)));
+    }
+
+    #[test]
+    fn token_comparison_is_exact() {
+        assert!(same("s3cret", "s3cret"));
+        assert!(!same("s3cre", "s3cret"));
+        assert!(!same("s3crets3cret", "s3cret"), "a repeat of the secret is not the secret");
+        assert!(!same("", "s3cret"));
+        assert!(!same("", ""));
     }
 
     #[test]

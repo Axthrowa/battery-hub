@@ -199,6 +199,7 @@ pub(crate) fn test_notification_sound(app: AppHandle, state: State<'_, Arc<Share
         &state,
         app.notification().builder().title(title).body(body),
         kind,
+        None,
     );
     match toast.show() {
         Ok(()) => devices::diagnostics::emit_line("[notify] test sent"),
@@ -274,6 +275,7 @@ pub(crate) fn apply_localization(
 /// these toasts itself, with the window closed or not.
 #[tauri::command]
 pub(crate) fn set_alert_settings(state: State<'_, Arc<Shared>>, settings: crate::notify::AlertSettings) {
+    crate::net::set_offline(settings.offline);
     *state.alerts.locked() = settings;
 }
 
@@ -294,7 +296,8 @@ pub(crate) fn device_rated_hours(brand: String, model: String) -> Option<f32> {
 /// Settings → General → Local API: start, move or stop the server. A port
 /// that cannot be taken comes back as the reason.
 #[tauri::command]
-pub(crate) fn set_api_config(state: State<'_, Arc<Shared>>, config: crate::api::ApiConfig) -> Result<(), String> {
+pub(crate) fn set_api_config(state: State<'_, Arc<Shared>>, mut config: crate::api::ApiConfig) -> Result<(), String> {
+    config.token = crate::push::read_secret(crate::push::Secret::ApiToken).filter(|t| !t.is_empty());
     let snapshot = state.last_snapshot.locked().clone();
     state.api.apply(config, snapshot.as_ref())
 }

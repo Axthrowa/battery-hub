@@ -41,7 +41,7 @@ fn layout_of(dev: &HidDevice) -> Option<BatteryLayout> {
     let mut raw = [0u8; DESCRIPTOR_MAX];
     let read = dev.get_report_descriptor(&mut raw).ok()?;
     let end = read.min(DESCRIPTOR_MAX);
-    (end > 0).then(|| desc::parse(&raw[..end]))
+    raw.get(..end).filter(|descriptor| !descriptor.is_empty()).map(desc::parse)
 }
 
 /// Feature reports come back with the report ID as byte 0 — even for
@@ -51,7 +51,7 @@ fn feature_payload(dev: &HidDevice, report_id: u8) -> Option<Vec<u8>> {
     buf[0] = report_id;
     let read = dev.get_feature_report(&mut buf).ok()?;
     let end = read.min(REPORT_MAX);
-    (end > 1).then(|| buf[1..end].to_vec())
+    buf.get(1..end).filter(|payload| !payload.is_empty()).map(<[u8]>::to_vec)
 }
 
 /// Wait for one interrupt report belonging to `report_id`. Unlike feature
@@ -64,12 +64,15 @@ fn input_payload(dev: &HidDevice, report_id: u8, uses_report_ids: bool) -> Optio
         let read = dev.read_timeout(&mut buf, READ_TIMEOUT_MS).ok()?;
         let end = read.min(REPORT_MAX);
         if end > 0 {
+            let report = buf.get(..end).unwrap_or_default();
             if !uses_report_ids {
-                return Some(buf[..end].to_vec());
+                return Some(report.to_vec());
             }
             // The endpoint also carries unrelated reports (mouse moves, keys).
-            if buf[0] == report_id && end > 1 {
-                return Some(buf[1..end].to_vec());
+            if let [id, payload @ ..] = report {
+                if *id == report_id && !payload.is_empty() {
+                    return Some(payload.to_vec());
+                }
             }
         }
         if Instant::now() >= deadline {
@@ -119,7 +122,7 @@ fn read_heuristic(dev: &HidDevice, uses_report_ids: bool) -> Option<(u8, bool)> 
         let mut buf = [0u8; REPORT_MAX];
         buf[0] = report_id;
         if let Ok(read) = dev.get_feature_report(&mut buf) {
-            if let Some(percent) = desc::plausible_percent(&buf[..read.min(REPORT_MAX)], true) {
+            if let Some(percent) = desc::plausible_percent(buf.get(..read).unwrap_or(buf.as_slice()), true) {
                 return Some((percent, false));
             }
         }
@@ -128,7 +131,7 @@ fn read_heuristic(dev: &HidDevice, uses_report_ids: bool) -> Option<(u8, bool)> 
     // Some devices only publish battery on the interrupt endpoint.
     let mut buf = [0u8; REPORT_MAX];
     let read = dev.read_timeout(&mut buf, READ_TIMEOUT_MS).ok()?;
-    desc::plausible_percent(&buf[..read.min(REPORT_MAX)], uses_report_ids)
+    desc::plausible_percent(buf.get(..read).unwrap_or(buf.as_slice()), uses_report_ids)
         .map(|percent| (percent, false))
 }
 
@@ -219,13 +222,13 @@ fn physical_instance_key_from_parts(
 
     let path = path.to_ascii_lowercase();
     let parts: Vec<&str> = path.split('#').collect();
-    if path.starts_with(r"\\?\hid#") && parts.len() >= 3 {
-        let hardware = parts[1]
+    if let (true, [_, hardware, instance, ..]) = (path.starts_with(r"\\?\hid#"), parts.as_slice()) {
+        let hardware = hardware
             .split('&')
             .filter(|part| !part.starts_with("mi_") && !part.starts_with("col"))
             .collect::<Vec<_>>()
             .join("&");
-        let mut instance: Vec<&str> = parts[2].split('&').collect();
+        let mut instance: Vec<&str> = instance.split('&').collect();
         if instance.len() > 1
             && instance
                 .last()
@@ -258,7 +261,9 @@ fn keep_best_reading(
 ) {
     if let Some((index, previous_evidence)) = seen.get_mut(&key) {
         if evidence > *previous_evidence {
-            out[*index] = reading;
+            if let Some(slot) = out.get_mut(*index) {
+                *slot = reading;
+            }
             *previous_evidence = evidence;
         }
     } else {

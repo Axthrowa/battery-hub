@@ -1,7 +1,13 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import { describe, expect, it } from "vitest";
 import { intlLocale, isLocale, LOCALES } from "./locales";
-import { resources } from "./resources";
+import de from "./lang/de";
+import en from "./lang/en";
+import es from "./lang/es";
+import ru from "./lang/ru";
+import tr from "./lang/tr";
+
+const resources = { tr, en, de, es, ru } as Record<string, Record<string, string>>;
 
 /** Every `{{name}}` a string expects. */
 function placeholders(text: string): string[] {
@@ -9,14 +15,14 @@ function placeholders(text: string): string[] {
 }
 
 describe("translations", () => {
-  const reference = resources.tr.translation as Record<string, string>;
+  const reference = resources.tr;
 
   it("offers every language the resources hold, and no other", () => {
     expect(LOCALES.map((item) => item.id).sort()).toEqual(Object.keys(resources).sort());
   });
 
   for (const { id } of LOCALES) {
-    const strings = resources[id].translation as Record<string, string>;
+    const strings = resources[id];
 
     it(`${id} has exactly the Turkish keys`, () => {
       expect(Object.keys(strings).sort()).toEqual(Object.keys(reference).sort());

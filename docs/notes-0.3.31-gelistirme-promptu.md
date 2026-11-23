@@ -6,7 +6,7 @@ Sen bu repodaki Battery Hub uygulaması üzerinde çalışan kıdemli bir Rust +
 
 - **Yüzde uydurma yok.** Otomatik okuyucular asla tahmini bir pil yüzdesi göstermez. Tahminler (kalan süre, sağlık vb.) her zaman tahmin olduğu belli olacak şekilde etiketlenir.
 - Mevcut testlerin hepsi geçmeye devam etmeli. Yeni mantık için birim testi yaz.
-- Kullanıcıya görünen her metin `src/i18n/resources.ts` içinde hem `tr` hem `en` olarak eklenir.
+- Kullanıcıya görünen her metin `src/i18n/lang/` altındaki her dil dosyasına (`tr.ts`, `en.ts`, …) eklenir.
 - Kapatılan pencere WebView2'yi yok eder. Arka planda çalışması gereken her şey (geçmiş, bildirim, API) Rust tray sürecinde çalışır, UI açık olmasa da devam eder.
 - Arka plan iş parçacıklarında `unwrap()` kullanma. Hataları logla ve devam et.
 - Her aşamayı ayrı bir dalda ve PR'da yap. Sürüm numarasını artır, README'yi güncelle.

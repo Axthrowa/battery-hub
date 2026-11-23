@@ -237,6 +237,7 @@ function AudioSection({ device }: { device: DeviceReading }) {
   }, [name, device.brandLabel]);
 
   const chosen = settings.audioOverrides[key] ?? "";
+  const fallback = settings.audioFallback;
   const automatic = outputs?.find((output) => output.id === matched)?.name;
   const pick = (id: string) => {
     const next = { ...settings.audioOverrides };
@@ -270,6 +271,28 @@ function AudioSection({ device }: { device: DeviceReading }) {
           ))}
         </select>
       </label>
+      <label className="device-settings-row">
+        <span>{t("audioFallback")}</span>
+        <select
+          value={fallback?.id ?? ""}
+          onChange={(event) => {
+            const output = outputs?.find((o) => o.id === event.target.value);
+            void update({ audioFallback: output ? { id: output.id, name: output.name } : null });
+          }}
+          disabled={!outputs}
+        >
+          <option value="">{t("audioFallbackPrevious")}</option>
+          {fallback && !outputs?.some((o) => o.id === fallback.id) ? (
+            <option value={fallback.id}>{t("audioFallbackOff", { name: fallback.name })}</option>
+          ) : null}
+          {(outputs ?? []).map((output) => (
+            <option key={output.id} value={output.id}>
+              {output.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="mouse-note">{t("audioFallbackHint")}</p>
       {error ? <p className="mouse-note is-error">{error}</p> : null}
     </section>
   );

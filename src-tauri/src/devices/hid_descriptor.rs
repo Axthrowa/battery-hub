@@ -92,8 +92,7 @@ pub fn parse(desc: &[u8]) -> BatteryLayout {
     let mut cursors: Vec<((ReportKind, u8), u32)> = Vec::new();
 
     let mut i = 0usize;
-    while i < desc.len() {
-        let prefix = desc[i];
+    while let Some(&prefix) = desc.get(i) {
 
         // Long item: [0xFE][data size][tag][data…] — no battery data, skip it.
         if prefix == 0xFE {
@@ -112,7 +111,7 @@ pub fn parse(desc: &[u8]) -> BatteryLayout {
         let Some(end) = start.checked_add(size).filter(|e| *e <= desc.len()) else {
             break; // truncated item
         };
-        let data = &desc[start..end];
+        let data = desc.get(start..end).unwrap_or_default();
         let uval = le_u32(data);
         let btype = (prefix >> 2) & 0x03;
         let btag = prefix >> 4;
@@ -210,7 +209,18 @@ fn collect(
     if g.report_size == 0 || g.report_count == 0 {
         return;
     }
-    for index in 0..g.report_count {
+    // A 4-byte Report Count can claim 2^32 fields. Only the indices that can
+    // carry a distinct usage matter (the last listed usage repeats, and the
+    // first declaration wins), so a hostile descriptor cannot spin here.
+    let distinct = if usages.is_empty() {
+        match usage_min {
+            Some(min) => usage_max.unwrap_or(min).saturating_sub(min).saturating_add(1).min(0x1_0000),
+            None => 0,
+        }
+    } else {
+        usages.len() as u32
+    };
+    for index in 0..g.report_count.min(distinct) {
         let Some(usage) = usage_at(usages, usage_min, usage_max, index) else {
             continue;
         };
@@ -270,10 +280,10 @@ fn le_u32(data: &[u8]) -> u32 {
 }
 
 fn le_i32(data: &[u8]) -> i32 {
-    match data.len() {
-        0 => 0,
-        1 => data[0] as i8 as i32,
-        2 => i16::from_le_bytes([data[0], data[1]]) as i32,
+    match *data {
+        [] => 0,
+        [byte] => byte as i8 as i32,
+        [lo, hi] => i16::from_le_bytes([lo, hi]) as i32,
         _ => le_u32(data) as i32,
     }
 }
@@ -290,7 +300,8 @@ pub fn extract_bits(payload: &[u8], bit_offset: u32, bit_size: u32) -> Option<u3
     let mut value = 0u32;
     for bit in 0..bit_size {
         let at = bit_offset + bit;
-        let byte = payload[(at / 8) as usize];
+        // In range: `end` was checked against the payload above.
+        let byte = payload.get((at / 8) as usize).copied().unwrap_or(0);
         if byte >> (at % 8) & 1 == 1 {
             value |= 1 << bit;
         }
@@ -341,6 +352,36 @@ pub fn plausible_percent(data: &[u8], skip_report_id: bool) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_huge_report_count_does_not_hang() {
+        // Battery Strength, Report Size 8, Report Count 0xFFFFFFFF, Input.
+        let desc = [0x05, 0x06, 0x09, 0x20, 0x75, 0x08, 0x97, 0xFF, 0xFF, 0xFF, 0xFF, 0x81, 0x02];
+        let started = std::time::Instant::now();
+        let layout = parse(&desc);
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        assert_eq!(layout.charge.map(|f| f.bit_offset), Some(0), "the field is still found");
+    }
+
+    #[test]
+    fn no_panic_on_any_descriptor_or_report() {
+        // A real battery descriptor (Usage Page 0x85 / 0x06) as the seed.
+        let seed: &[u8] = &[
+            0x05, 0x06, 0x09, 0x20, 0xA1, 0x01, 0x85, 0x01, 0x15, 0x00, 0x26, 0x64, 0x00,
+            0x75, 0x08, 0x95, 0x01, 0x81, 0x02, 0xC0,
+        ];
+        for input in crate::devices::fuzz_inputs(&[seed]) {
+            let layout = parse(&input);
+            for field in layout.charge.iter().chain(layout.charging.iter()) {
+                let _ = field_value(&input, field);
+            }
+            let size = u32::from(input.first().copied().unwrap_or(0));
+            let _ = extract_bits(&input, u32::from(input.len() as u8) * 7, size);
+            let _ = extract_bits(&input, u32::MAX - 3, 32);
+            let _ = plausible_percent(&input, true);
+            let _ = plausible_percent(&input, false);
+        }
+    }
+
     use super::*;
 
     /// Usage Page (Generic Device Controls), Usage (Battery Strength),

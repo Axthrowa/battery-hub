@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-apply-localization"
+description = "Enables the apply_localization command without any pre-configured scope."
+commands.allow = ["apply_localization"]
+
+[[permission]]
+identifier = "deny-apply-localization"
+description = "Denies the apply_localization command without any pre-configured scope."
+commands.deny = ["apply_localization"]

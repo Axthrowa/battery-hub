@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-last-reading"
+description = "Enables the last_reading command without any pre-configured scope."
+commands.allow = ["last_reading"]
+
+[[permission]]
+identifier = "deny-last-reading"
+description = "Denies the last_reading command without any pre-configured scope."
+commands.deny = ["last_reading"]

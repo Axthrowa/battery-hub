@@ -86,17 +86,17 @@ const HIDPP_ERROR: u8 = 0xFF;
 /// The voltage reply: `11 FF <index> <fn> <mV hi> <mV lo> <state>`, state 3
 /// = charging. An error frame for our index means the headset is not linked.
 fn decode_voltage(index: u8, curve: &Curve, reply: &[u8]) -> Option<Option<Outcome>> {
-    if reply.len() < 7 || reply[0] != HIDPP_LONG {
+    let [HIDPP_LONG, _, at, function, hi, lo, state, ..] = *reply else {
         return None;
-    }
-    if reply[2] == HIDPP_ERROR && reply[3] == index {
+    };
+    if at == HIDPP_ERROR && function == index {
         return Some(Some(Outcome::Offline));
     }
-    if reply[2] != index {
+    if at != index {
         return None;
     }
-    let mv = u16::from_be_bytes([reply[4], reply[5]]);
-    Some(curve.percent(mv).map(|percent| Outcome::Level { percent, charging: reply[6] == 0x03 }))
+    let mv = u16::from_be_bytes([hi, lo]);
+    Some(curve.percent(mv).map(|percent| Outcome::Level { percent, charging: state == 0x03 }))
 }
 
 fn hidpp_voltage(dev: &HidDevice, info: &DeviceInfo) -> Option<Outcome> {
@@ -167,11 +167,11 @@ fn centurion_frame(payload: &[u8], length: u8) -> Vec<u8> {
 
 /// The payload of a Centurion frame, if it is one.
 fn centurion_payload(frame: &[u8]) -> Option<&[u8]> {
-    if frame.len() < 4 || frame[0] != CENTURION_REPORT {
+    let [CENTURION_REPORT, length, _, _, ..] = *frame else {
         return None;
-    }
-    let length = usize::from(frame[1]);
-    (length > 1 && length + 2 <= frame.len()).then(|| &frame[3..2 + length])
+    };
+    let length = usize::from(length);
+    if length > 1 { frame.get(3..2 + length) } else { None }
 }
 
 /// A request to the dongle itself. Its frames are sent whole: the payload is
@@ -185,7 +185,7 @@ fn centurion_direct(dev: &HidDevice, feature: u8, function: u8, params: &[u8]) -
     for _ in 0..POLL_ATTEMPTS {
         let frame = receive(dev, CENTURION_FRAME)?;
         match centurion_payload(&frame) {
-            Some(reply) if reply.len() >= 2 && reply[0] == feature => return Some(reply[2..].to_vec()),
+            Some([first, _, rest @ ..]) if *first == feature => return Some(rest.to_vec()),
             _ => continue,
         }
     }
@@ -195,9 +195,7 @@ fn centurion_direct(dev: &HidDevice, feature: u8, function: u8, params: &[u8]) -
 /// Whether a bridge event carries the headset's answer for `sub_feature`
 /// (directly, or as its error frame).
 fn bridge_answers(reply: &[u8], sub_feature: u8) -> bool {
-    reply.len() >= 7
-        && reply[4] == 0x00
-        && (reply[5] == sub_feature || (reply[5] == 0xFF && reply[6] == sub_feature))
+    matches!(reply.get(4..7), Some(&[0x00, kind, next]) if kind == sub_feature || (kind == 0xFF && next == sub_feature))
 }
 
 /// A request to the headset, through the dongle's bridge feature. The dongle
@@ -213,13 +211,14 @@ fn centurion_bridge(dev: &HidDevice, bridge: u8, sub_feature: u8, function: u8, 
     for _ in 0..POLL_ATTEMPTS {
         let frame = receive(dev, CENTURION_FRAME)?;
         let Some(reply) = centurion_payload(&frame) else { continue };
-        if reply.len() < 2 || reply[0] != bridge || reply[1] >> 4 != 0x1 || reply[1] & 0x0F != 0 {
+        if !matches!(reply, [at, kind, ..] if *at == bridge && kind >> 4 == 0x1 && kind & 0x0F == 0) {
             continue;
         }
         if !bridge_answers(reply, sub_feature) {
             continue;
         }
-        return (reply[5] != 0xFF).then(|| reply[7..].to_vec());
+        // bridge_answers saw seven bytes.
+        return (reply.get(5) != Some(&0xFF)).then(|| reply.get(7..).unwrap_or_default().to_vec());
     }
     None
 }
@@ -231,7 +230,7 @@ type Ask<'a> = dyn FnMut(u8, u8, &[u8]) -> Option<Vec<u8>> + 'a;
 fn find_feature(ask: &mut Ask, set: u8, feature: u16) -> Option<u8> {
     let count = *ask(set, 0x00, &[])?.first()?;
     (0..count).find(|&i| {
-        ask(set, 0x10, &[i]).is_some_and(|r| r.len() >= 3 && u16::from_be_bytes([r[1], r[2]]) == feature)
+        ask(set, 0x10, &[i]).is_some_and(|r| matches!(r.get(1..3), Some(&[hi, lo]) if u16::from_be_bytes([hi, lo]) == feature))
     })
 }
 
@@ -266,13 +265,13 @@ fn decode_soc(reply: &[u8]) -> Option<Outcome> {
 const PRO_X2_LEGACY: [u8; 10] = [0x51, 0x08, 0x00, 0x03, 0x1A, 0x00, 0x03, 0x00, 0x04, 0x0A];
 
 fn decode_pro_x2_legacy(frame: &[u8]) -> Option<Option<Outcome>> {
-    if frame.len() < 2 || frame[0] != CENTURION_REPORT {
+    let [CENTURION_REPORT, kind, ..] = *frame else {
         return None;
-    }
-    match frame[1] {
-        0x05 if frame.get(6) == Some(&0x00) => Some(Some(Outcome::Offline)),
-        0x0B if frame.len() >= 13 && frame[8] == 0x04 => {
-            Some((frame[10] <= 100).then(|| Outcome::Level { percent: frame[10], charging: frame[12] == 0x02 }))
+    };
+    match (kind, frame.get(8..13)) {
+        (0x05, _) if frame.get(6) == Some(&0x00) => Some(Some(Outcome::Offline)),
+        (0x0B, Some(&[0x04, _, percent, _, state])) => {
+            Some((percent <= 100).then_some(Outcome::Level { percent, charging: state == 0x02 }))
         }
         // Acknowledgements (03) and power events (05) come first.
         _ => None,
@@ -323,13 +322,13 @@ fn pro_x2_lightspeed(dev: &HidDevice, info: &DeviceInfo) -> Option<Outcome> {
 const G522_REQUEST: [u8; 11] = [0x50, 0x23, 0x0B, 0x00, 0x03, 0x1A, 0x00, 0x03, 0x00, 0x05, 0x0A];
 
 fn decode_g522(frame: &[u8]) -> Option<Option<Outcome>> {
-    if frame.len() < 3 || frame[..2] != [0x50, 0x23] {
+    let [0x50, 0x23, kind, ..] = *frame else {
         return None;
-    }
-    match frame[2] {
-        0x05 if frame.get(7) == Some(&0x00) => Some(Some(Outcome::Offline)),
-        0x0B if frame.len() >= 14 && frame[9] == 0x05 => {
-            Some((frame[11] <= 100).then(|| Outcome::Level { percent: frame[11], charging: frame[13] == 0x02 }))
+    };
+    match (kind, frame.get(9..14)) {
+        (0x05, _) if frame.get(7) == Some(&0x00) => Some(Some(Outcome::Offline)),
+        (0x0B, Some(&[0x05, _, percent, _, state])) => {
+            Some((percent <= 100).then_some(Outcome::Level { percent, charging: state == 0x02 }))
         }
         _ => None,
     }
@@ -344,10 +343,10 @@ fn g522(dev: &HidDevice, _: &DeviceInfo) -> Option<Outcome> {
 const A50_BATTERY: [u8; 6] = [0x02, 0x0C, 0x03, 0x00, 0x06, 0x0C];
 
 fn decode_a50(frame: &[u8]) -> Option<Option<Outcome>> {
-    if frame.len() < 9 || frame[0] != 0x02 || frame[1] != 0x0C || frame[4] != 0x06 {
+    let [0x02, 0x0C, _, _, 0x06, _, percent, _, state, ..] = *frame else {
         return None;
-    }
-    Some((frame[6] <= 100).then(|| Outcome::Level { percent: frame[6], charging: frame[8] != 0 }))
+    };
+    Some((percent <= 100).then_some(Outcome::Level { percent, charging: state != 0 }))
 }
 
 fn astro_a50(dev: &HidDevice, _: &DeviceInfo) -> Option<Outcome> {
@@ -401,6 +400,18 @@ pub fn read_all() -> Vec<DeviceReading> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn no_panic_on_any_reply() {
+        for input in crate::devices::fuzz_inputs(&[]) {
+            let _ = centurion_payload(&input);
+            let _ = bridge_answers(&input, 1);
+            let _ = decode_soc(&input);
+            let _ = decode_pro_x2_legacy(&input);
+            let _ = decode_g522(&input);
+            let _ = decode_a50(&input);
+        }
+    }
+
     use super::*;
 
     #[test]

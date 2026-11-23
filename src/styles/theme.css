@@ -1,0 +1,245 @@
+/* Copyright (c) 2026 AxthrowA. All rights reserved. */
+/* Design tokens, interface-style palettes and the grounds. */
+@theme {
+  --color-razer: #44d62c;
+  --color-logitech: #00b8fc;
+  --color-ajazz: #ff6b35;
+  --color-soundcore: #00c2a8;
+  --color-accent: #5eead4;
+  --color-ink-950: #080d14;
+  --color-ink-900: #111924;
+  --color-ink-850: #192331;
+  --color-ink-800: #202d3b;
+  --color-ink-700: #2c3a49;
+  --font-display: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+}
+
+/* One visual language for the app. Interface styles replace composition and
+   material; light/dark and the user's accent remain separate choices. */
+:root {
+  --color-accent: var(--bh-accent, #5eead4);
+  --ui-text: #f4f7fb;
+  --ui-muted: #a1adbb;
+  --ui-subtle: #718092;
+  --ui-surface: #16212e;
+  --ui-raised: #1d2a38;
+  /* Tailwind's neutral-500 is too dim for small hints on these panels
+     (3.1:1); this keeps it below neutral-400 and above 4.5:1. */
+  --color-neutral-500: #969696;
+  --ui-line: rgba(206, 226, 246, 0.13);
+  --ui-shadow: 0 18px 48px rgba(0, 5, 14, 0.2);
+  --bh-text-strong: var(--ui-text);
+  --bh-text-dim: var(--ui-subtle);
+  --bh-track: #304052;
+  --bh-canvas-near: #142333;
+  --bh-canvas-mid: #0b1420;
+  --bh-canvas-far: #111d2c;
+  --bh-rule: rgba(213, 235, 255, 0.055);
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  /* Darkened enough that every preset accent clears 4.5:1 on white (66% left
+     teal at 3.4:1 on the light panel's text and buttons). */
+  --color-accent: color-mix(in oklab, var(--bh-accent, #5eead4) 50%, #09111b);
+  --color-ink-950: #ffffff;
+  --color-ink-900: #ffffff;
+  --color-ink-850: #f8fafc;
+  --color-ink-800: #edf2f7;
+  --color-ink-700: #dce5ed;
+  --color-white: #101c2a;
+  --color-black: #64748b;
+  --color-neutral-50: #111c29;
+  --color-neutral-100: #1b2836;
+  --color-neutral-200: #2c3946;
+  --color-neutral-300: #3e4c59;
+  --color-neutral-400: #536170;
+  --color-neutral-500: #657382;
+  --color-neutral-600: #7e8b98;
+  --color-red-300: #b42318;
+  --color-amber-300: #a25a06;
+  --color-amber-400: #a25a06;
+  --ui-text: #162332;
+  --ui-muted: #506173;
+  --ui-subtle: #6e7d8b;
+  --ui-surface: #ffffff;
+  --ui-raised: #f7fafc;
+  --ui-line: rgba(29, 51, 75, 0.13);
+  --ui-shadow: 0 20px 48px rgba(27, 51, 77, 0.1);
+  --bh-track: #dce6ef;
+  --bh-canvas-near: #f5f9fd;
+  --bh-canvas-mid: #e9f0f7;
+  --bh-canvas-far: #f8fbfe;
+  --bh-rule: rgba(26, 48, 70, 0.06);
+  color-scheme: light;
+}
+
+:root[data-ui="glass"]:not([data-theme="light"]) {
+  --color-ink-900: #10233b;
+  --color-ink-850: #17304a;
+  --color-ink-800: #20405d;
+  --ui-surface: rgba(31, 61, 87, 0.28);
+  --ui-raised: rgba(25, 49, 76, 0.22);
+  --ui-line: rgba(209, 238, 255, 0.2);
+  --bh-canvas-near: #1a4262;
+  --bh-canvas-mid: #0b2038;
+  --bh-canvas-far: #182c52;
+  --bh-track: #3d627b;
+}
+
+:root[data-ui="glass"][data-theme="light"] {
+  --color-ink-900: #eef8ff;
+  --color-ink-850: #e3f2fd;
+  --color-ink-800: #d4e9f7;
+  --ui-surface: rgba(255, 255, 255, 0.34);
+  --ui-raised: rgba(255, 255, 255, 0.28);
+  --ui-line: rgba(63, 119, 160, 0.22);
+  --bh-canvas-near: #e2f5ff;
+  --bh-canvas-mid: #cfe6f6;
+  --bh-canvas-far: #eff8ff;
+}
+
+:root[data-ui="studio"]:not([data-theme="light"]) {
+  --color-ink-900: #1b1c1d;
+  --color-ink-850: #262829;
+  --color-ink-800: #303334;
+  --ui-surface: #242628;
+  --ui-raised: #2c2e2f;
+  --ui-line: rgba(250, 245, 234, 0.2);
+  --bh-canvas-near: #2e3030;
+  --bh-canvas-mid: #181a1b;
+  --bh-canvas-far: #252626;
+  --bh-track: #45494a;
+}
+
+:root[data-ui="studio"][data-theme="light"] {
+  --color-ink-900: #fffaf0;
+  --color-ink-850: #f8f1e5;
+  --color-ink-800: #eee5d7;
+  --ui-surface: #fffaf0;
+  --ui-raised: #f5edde;
+  --ui-line: rgba(69, 56, 39, 0.22);
+  --bh-canvas-near: #f8f1e3;
+  --bh-canvas-mid: #eee6d8;
+  --bh-canvas-far: #fffaf1;
+  --bh-track: #d6cbb9;
+}
+
+:root[data-ui="compact"]:not([data-theme="light"]) {
+  --color-ink-900: #101820;
+  --color-ink-850: #17222e;
+  --color-ink-800: #21303e;
+  --ui-surface: #15212c;
+  --ui-raised: #1d2b38;
+  --ui-line: rgba(187, 215, 239, 0.16);
+  --bh-canvas-near: #152330;
+  --bh-canvas-mid: #0c1721;
+  --bh-canvas-far: #14202c;
+}
+
+:root[data-ui="compact"][data-theme="light"] {
+  --color-ink-900: #f8fafc;
+  --color-ink-850: #edf2f6;
+  --color-ink-800: #e1e9f0;
+  --ui-surface: #ffffff;
+  --ui-raised: #f3f7fa;
+  --bh-canvas-near: #f1f6fa;
+  --bh-canvas-mid: #e8eff5;
+  --bh-canvas-far: #f8fafc;
+}
+
+:root[data-ui="mosaic"]:not([data-theme="light"]) {
+  --color-ink-900: #0e1420;
+  --color-ink-850: #141c29;
+  --color-ink-800: #202b3a;
+  --ui-surface: #172130;
+  --ui-raised: #222e3f;
+  --ui-line: rgba(170, 205, 235, 0.17);
+  --bh-canvas-near: #162334;
+  --bh-canvas-mid: #0c1420;
+  --bh-canvas-far: #141b2a;
+}
+
+:root[data-ui="mosaic"][data-theme="light"] {
+  --ui-surface: #ffffff;
+  --ui-raised: #eef3f9;
+  --ui-line: rgba(37, 72, 104, 0.15);
+  --bh-canvas-near: #f2f6fb;
+  --bh-canvas-mid: #e8eef6;
+  --bh-canvas-far: #f7f9fd;
+}
+
+:root[data-ui="signal"]:not([data-theme="light"]) {
+  --color-ink-900: #07140f;
+  --color-ink-850: #0c1c16;
+  --color-ink-800: #123026;
+  --ui-surface: #0d221b;
+  --ui-raised: #14352a;
+  --ui-line: rgba(126, 255, 196, 0.28);
+  --bh-canvas-near: #12382c;
+  --bh-canvas-mid: #07140f;
+  --bh-canvas-far: #0c241c;
+  --bh-track: #1d4a3a;
+}
+
+:root[data-ui="signal"][data-theme="light"] {
+  --color-ink-900: #f3fff8;
+  --color-ink-850: #e7f8ef;
+  --color-ink-800: #d7f0e4;
+  --ui-surface: #f7fffb;
+  --ui-raised: #e7f6ee;
+  --ui-line: rgba(16, 92, 62, 0.22);
+  --bh-canvas-near: #e5f7ee;
+  --bh-canvas-mid: #d5eee2;
+  --bh-canvas-far: #f4fff9;
+}
+
+:root[data-ui="folio"]:not([data-theme="light"]) {
+  --color-ink-900: #161513;
+  --color-ink-850: #211f1c;
+  --color-ink-800: #2c2925;
+  --ui-surface: #1c1a17;
+  --ui-raised: #26231f;
+  --ui-line: rgba(236, 226, 208, 0.16);
+  --bh-canvas-near: #2a261f;
+  --bh-canvas-mid: #141210;
+  --bh-canvas-far: #1e1b17;
+}
+
+:root[data-ui="folio"][data-theme="light"] {
+  --ui-surface: #fbf7f0;
+  --ui-raised: #f3ece1;
+  --ui-line: rgba(72, 52, 28, 0.14);
+  --bh-canvas-near: #f7f1e7;
+  --bh-canvas-mid: #efe6d8;
+  --bh-canvas-far: #fbf8f3;
+}
+
+/* Grounds are theme-neutral. User artwork overrides only the ground, not
+   semantic surfaces, so text remains readable over a photograph. */
+:root {
+  --ground-aurora:
+    radial-gradient(130% 62% at 0% -8%, color-mix(in srgb, var(--color-accent) 19%, transparent), transparent 57%),
+    radial-gradient(95% 65% at 105% 8%, color-mix(in srgb, #597fd3 15%, transparent), transparent 62%),
+    linear-gradient(155deg, var(--bh-canvas-near), var(--bh-canvas-mid) 48%, var(--bh-canvas-far));
+  --ground-mesh:
+    radial-gradient(85% 62% at 0% 0%, color-mix(in srgb, var(--color-accent) 27%, transparent), transparent 68%),
+    radial-gradient(75% 55% at 100% 80%, color-mix(in srgb, #6d7fec 17%, transparent), transparent 66%),
+    linear-gradient(150deg, var(--bh-canvas-near), var(--bh-canvas-far));
+  --ground-grid:
+    linear-gradient(var(--bh-rule) 1px, transparent 1px) 0 0 / 28px 28px,
+    linear-gradient(90deg, var(--bh-rule) 1px, transparent 1px) 0 0 / 28px 28px,
+    linear-gradient(150deg, var(--bh-canvas-near), var(--bh-canvas-far));
+  --ground-plain: linear-gradient(150deg, var(--bh-canvas-near), var(--bh-canvas-far));
+  --bh-ground: var(--ground-aurora);
+}
+
+:root[data-bg="mesh"] { --bh-ground: var(--ground-mesh); }
+:root[data-bg="grid"] { --bh-ground: var(--ground-grid); }
+:root[data-bg="plain"] { --bh-ground: var(--ground-plain); }
+:root[data-bg="image"] {
+  --bh-ground:
+    linear-gradient(180deg, color-mix(in srgb, var(--bh-canvas-mid) 42%, transparent), color-mix(in srgb, var(--bh-canvas-mid) 76%, transparent)),
+    var(--bh-image, none) center / cover no-repeat,
+    var(--ground-plain);
+}

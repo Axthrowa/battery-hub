@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-send-device-report"
+description = "Enables the send_device_report command without any pre-configured scope."
+commands.allow = ["send_device_report"]
+
+[[permission]]
+identifier = "deny-send-device-report"
+description = "Denies the send_device_report command without any pre-configured scope."
+commands.deny = ["send_device_report"]

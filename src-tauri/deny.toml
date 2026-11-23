@@ -1,0 +1,37 @@
+# cargo deny check — run by .github/workflows/ci.yml on every PR.
+[graph]
+targets = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"]
+
+[advisories]
+# Every RustSec advisory fails the check; an accepted one is listed here with
+# the reason and the date it was reviewed.
+ignore = [
+  # Unmaintained, not a vulnerability (reviewed 2026-11-17). We use only local
+  # time and date arithmetic; move to `jiff` or `time` if a real advisory lands.
+  { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; no known vulnerability" },
+]
+
+[licenses]
+# The app itself is UNLICENSED (`publish = false`); this is what its
+# dependencies may be under.
+allow = [
+  "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause",
+  "ISC", "Zlib", "Unicode-3.0", "Unicode-DFS-2016", "MPL-2.0", "CC0-1.0", "BSL-1.0",
+  "0BSD", "CDLA-Permissive-2.0", "MIT-0", "OpenSSL", "bzip2-1.0.6",
+]
+confidence-threshold = 0.9
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+  # 2.12.0 is the first with requireSignedVersion (CVE-2026-95625).
+  { crate = "tauri-plugin-updater:<2.12.0", reason = "CVE-2026-95625: downgrade through an unsigned manifest" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

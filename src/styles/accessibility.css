@@ -1,0 +1,27 @@
+/* Copyright (c) 2026 AxthrowA. All rights reserved. */
+/* Focus ring, forced colours, short screens, reduced motion. */
+/* One focus ring for everything the keyboard can reach. Only for keyboard
+   focus (:focus-visible), so a mouse click leaves no ring behind. */
+:where(button, a[href], input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+/* Inputs drawn as switches hide the real checkbox; the ring goes on the row. */
+.settings-toggle:has(input:focus-visible) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.crop-frame:focus-visible { outline-offset: 3px; }
+@media (forced-colors: active) {
+  :where(button, a[href], input, select, textarea, summary, [tabindex]):focus-visible,
+  .settings-toggle:has(input:focus-visible) { outline-color: Highlight; }
+}
+@media (max-height: 670px) {
+  .app-shell { gap: 8px; padding: 12px; }
+  .hero-panel { padding: 8px 10px; }
+  .overview { margin-top: 6px; }
+  .empty-state { min-height: 130px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card-enter, .refresh-icon.is-spinning { animation: none; }
+}

@@ -1,0 +1,72 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Battery Hub</title>
+    <style>
+      body { font: 12px system-ui, sans-serif; color: #d8d8d8; background: #2d2d2d; margin: 8px; }
+      label { display: block; margin: 8px 0 2px; }
+      input, select { width: 100%; box-sizing: border-box; padding: 4px; background: #3d3d3d; color: inherit; border: 1px solid #555; border-radius: 3px; }
+      p { color: #999; margin: 6px 0; }
+    </style>
+  </head>
+  <body>
+    <label for="token">API token</label>
+    <input id="token" type="password" autocomplete="off" spellcheck="false" />
+    <p>Battery Hub → Settings → General → Local API. Copy the token when you make it.</p>
+    <label for="port">Port</label>
+    <input id="port" type="number" min="1024" max="65535" placeholder="47821" />
+    <label for="device">Device</label>
+    <select id="device"><option value="">Lowest of all</option></select>
+    <p id="status" role="status"></p>
+    <script>
+      "use strict";
+      let deck = null;
+      let context = null;
+      let settings = {};
+      const $ = (id) => document.getElementById(id);
+
+      function save() {
+        settings = { token: $("token").value.trim(), port: $("port").value.trim(), device: $("device").value };
+        deck.send(JSON.stringify({ event: "setSettings", context, payload: settings }));
+      }
+
+      async function listDevices() {
+        const port = Number(settings.port) || 47821;
+        const select = $("device");
+        try {
+          const res = await fetch(`http://127.0.0.1:${port}/devices?token=${encodeURIComponent(settings.token || "")}`);
+          if (!res.ok) throw new Error(res.status === 401 || res.status === 403 ? "Wrong or missing token." : `HTTP ${res.status}`);
+          const { devices } = await res.json();
+          select.length = 1;
+          for (const device of devices) {
+            // textContent: device names are data, never markup.
+            const option = document.createElement("option");
+            option.value = device.id;
+            option.textContent = device.name;
+            select.append(option);
+          }
+          select.value = settings.device || "";
+          $("status").textContent = "";
+        } catch (error) {
+          $("status").textContent = `Battery Hub is not answering: ${error.message}`;
+        }
+      }
+
+      // eslint-disable-next-line no-unused-vars
+      function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionInfo) {
+        context = uuid;
+        settings = (JSON.parse(actionInfo).payload || {}).settings || {};
+        $("token").value = settings.token || "";
+        $("port").value = settings.port || "";
+        deck = new WebSocket(`ws://127.0.0.1:${port}`);
+        deck.onopen = () => {
+          deck.send(JSON.stringify({ event: registerEvent, uuid }));
+          void listDevices();
+        };
+        for (const id of ["token", "port"]) $(id).addEventListener("change", () => { save(); void listDevices(); });
+        $("device").addEventListener("change", save);
+      }
+    </script>
+  </body>
+</html>

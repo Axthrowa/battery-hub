@@ -102,6 +102,7 @@ mod win {
 
     impl RoGuard {
         fn initialise() -> Self {
+            // SAFETY: no pointer arguments.
             Self(unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok())
         }
     }
@@ -109,6 +110,7 @@ mod win {
     impl Drop for RoGuard {
         fn drop(&mut self) {
             if self.0 {
+                // SAFETY: only reached when RoInitialize succeeded on this thread, so the calls are balanced.
                 unsafe { RoUninitialize() };
             }
         }
@@ -167,7 +169,7 @@ mod win {
             Some("image/png")
         } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
             Some("image/jpeg")
-        } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP".as_slice()) {
             Some("image/webp")
         } else if bytes.starts_with(b"BM") {
             Some("image/bmp")
@@ -553,12 +555,14 @@ mod pnp {
         let instance = hid_instance_id(path)?;
         let wide: Vec<u16> = instance.encode_utf16().chain(std::iter::once(0)).collect();
         let mut node = 0u32;
+        // SAFETY: `wide` is NUL-terminated and outlives the call; `node` is a valid out-pointer.
         if unsafe { CM_Locate_DevNodeW(&mut node, wide.as_ptr(), 0) } != 0 {
             return None;
         }
         let mut property_type = 0u32;
         let mut bytes = [0u8; 16];
         let mut size = bytes.len() as u32;
+        // SAFETY: `node` was located above; `bytes` and `size` describe the same buffer.
         if unsafe {
             CM_Get_DevNode_PropertyW(
                 node,
@@ -627,13 +631,13 @@ fn receiver_instance_key(info: &hidapi::DeviceInfo) -> String {
     // serial-less dongles with the same VID/PID do not.
     let path = info.path().to_string_lossy().to_ascii_lowercase();
     let parts: Vec<&str> = path.split('#').collect();
-    if parts.len() >= 3 {
-        let hardware = parts[1]
+    if let [_, hardware, instance, ..] = parts.as_slice() {
+        let hardware = hardware
             .split('&')
             .filter(|part| !part.starts_with("mi_") && !part.starts_with("col"))
             .collect::<Vec<_>>()
             .join("&");
-        let mut instance: Vec<&str> = parts[2].split('&').collect();
+        let mut instance: Vec<&str> = instance.split('&').collect();
         if instance
             .last()
             .is_some_and(|part| part.len() == 4 && part.chars().all(|c| c.is_ascii_hexdigit()))

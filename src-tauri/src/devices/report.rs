@@ -34,7 +34,7 @@ fn hid_inventory() -> Vec<Value> {
             let path = info.path().to_string_lossy().to_string();
             let descriptor = api.open_path(info.path()).ok().and_then(|dev| {
                 let mut buf = vec![0u8; MAX_DESCRIPTOR];
-                dev.get_report_descriptor(&mut buf).ok().map(|n| hex(&buf[..n.min(MAX_DESCRIPTOR)]))
+                dev.get_report_descriptor(&mut buf).ok().map(|n| hex(buf.get(..n).unwrap_or(buf.as_slice())))
             });
             let entry = json!({
                 "vendorId": format!("{:04x}", info.vendor_id()),

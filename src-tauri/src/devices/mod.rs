@@ -1,3 +1,8 @@
+// Device code runs on reader threads and release builds abort on a panic,
+// so an unwrap — or an index past the end of what a device sent — here would
+// take the whole tray process down. Tests may index freely.
+#![warn(clippy::unwrap_used)]
+#![cfg_attr(not(test), warn(clippy::indexing_slicing))]
 mod ajazz;
 mod ajazz_config;
 mod aula;
@@ -43,6 +48,7 @@ pub use known_names::keep_known_names;
 pub use merge::overlay_previous;
 pub use poll::read_all_with_partial;
 pub use reading::{BatteryReading, DeviceReading, DeviceSnapshot, RANK_DESCRIPTOR, RANK_VENDOR};
+pub use windows_battery::SYSTEM_BATTERY_ID;
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -92,6 +98,51 @@ pub fn any_radio_present() -> bool {
         || logitech::receiver_present()
         || ajazz::receiver_present()
         || aula::receiver_present()
+}
+
+/// Random and mutated byte strings for the "no panic on any input" tests of
+/// the parsers that read what a device sends. A USB or Bluetooth device
+/// chooses those bytes, and with `panic = "abort"` one panic ends the tray
+/// process. Deterministic (fixed seed), so a failure reproduces.
+#[cfg(test)]
+pub(crate) fn fuzz_inputs(seeds: &[&[u8]]) -> Vec<Vec<u8>> {
+    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let mut out: Vec<Vec<u8>> = (0..=80).map(|len| vec![0u8; len]).collect();
+    out.extend((0..=80).map(|len| vec![0xFFu8; len]));
+    for _ in 0..4000 {
+        let len = (next() % 300) as usize;
+        out.push((0..len).map(|_| next() as u8).collect());
+    }
+    for seed in seeds {
+        for _ in 0..2000 {
+            let mut bytes = seed.to_vec();
+            for _ in 0..1 + next() % 4 {
+                match next() % 4 {
+                    0 if !bytes.is_empty() => {
+                        let at = (next() as usize) % bytes.len();
+                        bytes[at] = next() as u8;
+                    }
+                    1 if !bytes.is_empty() => {
+                        let keep = (next() as usize) % bytes.len();
+                        bytes.truncate(keep);
+                    }
+                    2 => bytes.push(next() as u8),
+                    _ => {
+                        let at = (next() as usize) % (bytes.len() + 1);
+                        bytes.insert(at, if next() % 2 == 0 { 0xFF } else { 0x00 });
+                    }
+                }
+            }
+            out.push(bytes);
+        }
+    }
+    out
 }
 
 #[cfg(test)]

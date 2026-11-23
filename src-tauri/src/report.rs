@@ -76,6 +76,7 @@ pub(crate) fn device_report_can_send() -> bool {
 
 /// POST one JSON body to the relay, as this version of the app.
 fn post_to_relay(relay: &str, body: Vec<u8>) -> Result<(), String> {
+    crate::net::allowed()?;
     let version = env!("CARGO_PKG_VERSION");
     let response = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(20))

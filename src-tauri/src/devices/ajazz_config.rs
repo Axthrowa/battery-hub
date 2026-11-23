@@ -53,7 +53,9 @@ const DPI_SLOTS: usize = 8;
 
 fn with_checksum(bytes: &[u8]) -> [u8; FRAME_LEN] {
     let mut frame = [0u8; FRAME_LEN];
-    frame[..bytes.len()].copy_from_slice(bytes);
+    for (slot, byte) in frame.iter_mut().zip(bytes) {
+        *slot = *byte;
+    }
     let sum = frame[..7].iter().fold(0u8, |acc, b| acc.wrapping_add(*b));
     frame[7] = 0xFF - sum;
     frame
@@ -92,7 +94,7 @@ fn receiver_status(dev: &HidDevice) -> Option<[u8; FRAME_LEN]> {
 
 fn wait_for_status(dev: &HidDevice, byte: usize) -> bool {
     for _ in 0..RELAY_POLLS {
-        if receiver_status(dev).is_some_and(|status| status[byte] == 1) {
+        if receiver_status(dev).is_some_and(|status| status.get(byte) == Some(&1)) {
             return true;
         }
         thread::sleep(RELAY_POLL_GAP);
@@ -183,7 +185,10 @@ fn parse_option0(reply: &[u8; FRAME_LEN]) -> (u8, Option<u16>) {
 fn parse_option1(reply: &[u8; FRAME_LEN]) -> Option<(u8, Vec<u16>)> {
     let count = usize::from(reply[3]).clamp(1, DPI_SLOTS);
     let stages: Vec<u16> = (0..count)
-        .map(|slot| u16::from_le_bytes([reply[8 + slot * 2], reply[9 + slot * 2]]))
+        .map(|slot| match reply.get(8 + slot * 2..10 + slot * 2) {
+            Some(&[lo, hi]) => u16::from_le_bytes([lo, hi]),
+            _ => 0,
+        })
         .collect();
     if stages.iter().all(|dpi| *dpi == 0) {
         return None;
@@ -264,7 +269,9 @@ fn option0_frame(reply: &[u8; FRAME_LEN], rate: u8) -> [u8; FRAME_LEN] {
     let mut bytes = [0u8; FRAME_LEN];
     bytes[0] = CMD_SET_OPTION0;
     for range in [8..11, 12..17, 24..48, 50..61] {
-        bytes[range.clone()].copy_from_slice(&reply[range]);
+        if let (Some(to), Some(from)) = (bytes.get_mut(range.clone()), reply.get(range)) {
+            to.copy_from_slice(from);
+        }
     }
     bytes[9] = rate;
     with_checksum(&bytes)
@@ -282,8 +289,12 @@ fn option1_frame(reply: &[u8; FRAME_LEN], profile: u8, stage: u8, dpi: Option<u1
     if let Some(dpi) = dpi {
         let slot = usize::from(stage);
         let value = dpi.to_le_bytes();
-        bytes[8 + slot * 2..10 + slot * 2].copy_from_slice(&value);
-        bytes[24 + slot * 2..26 + slot * 2].copy_from_slice(&value);
+        // A stage past the eight slots has nowhere to go; the frame keeps the old values.
+        for at in [8 + slot * 2, 24 + slot * 2] {
+            if let Some(to) = bytes.get_mut(at..at + 2) {
+                to.copy_from_slice(&value);
+            }
+        }
     }
     with_checksum(&bytes)
 }

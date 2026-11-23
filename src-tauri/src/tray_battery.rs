@@ -35,7 +35,16 @@ pub fn tray_tone(snapshot: &DeviceSnapshot) -> Option<(u8, Tone)> {
         .filter_map(|device| Some((device.percent?, device.low_threshold.unwrap_or(20))))
         .collect();
     let lowest = levels.iter().map(|(percent, _)| *percent).min()?;
-    let tone = if lowest >= 100 {
+    Some((lowest, tone_among(lowest, &levels)))
+}
+
+/// One device's own icon: the same colours as the app icon, for it alone.
+pub fn device_tone(percent: u8, low_line: u8) -> Tone {
+    tone_among(percent, &[(percent, low_line)])
+}
+
+fn tone_among(lowest: u8, levels: &[(u8, u8)]) -> Tone {
+    if lowest >= 100 {
         Tone::Full
     } else if levels.iter().any(|(percent, line)| percent < line) {
         Tone::Low
@@ -43,8 +52,7 @@ pub fn tray_tone(snapshot: &DeviceSnapshot) -> Option<(u8, Tone)> {
         Tone::NearLow
     } else {
         Tone::Steady
-    };
-    Some((lowest, tone))
+    }
 }
 
 pub fn lowest_percent(snapshot: &DeviceSnapshot) -> Option<u8> {
@@ -112,6 +120,7 @@ pub fn shell_icon_size() -> u32 {
     #[cfg(windows)]
     let wanted = {
         use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+        // SAFETY: no preconditions.
         u32::try_from(unsafe { GetSystemMetrics(SM_CXSMICON) }).unwrap_or(32)
     };
     #[cfg(not(windows))]

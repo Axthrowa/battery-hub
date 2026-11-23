@@ -29,7 +29,7 @@ const VENDOR_USAGE_PAGE_MIN: u16 = 0xFF00;
 const PRODUCT_NAME: &str = "Razer BlackShark V2 HyperSpeed";
 
 fn xor_checksum(buf: &[u8]) -> u8 {
-    buf[..CRC_INDEX].iter().fold(0u8, |crc, byte| crc ^ byte)
+    buf.iter().take(CRC_INDEX).fold(0u8, |crc, byte| crc ^ byte)
 }
 
 fn build_query(cmd: u8, dongle: bool) -> [u8; REPORT_LEN] {
@@ -48,17 +48,15 @@ fn build_query(cmd: u8, dongle: bool) -> [u8; REPORT_LEN] {
 
 fn parse_reply(data: &[u8], expected_cmd: u8) -> Option<u8> {
     // hidapi may or may not prefix the report id depending on the collection.
-    let payload = if data.first() == Some(&REPORT_ID) {
-        data
-    } else if data.len() > 14 && data[1] == REPORT_ID {
-        &data[1..]
-    } else {
-        return None;
+    let payload = match data {
+        [REPORT_ID, ..] => data,
+        [_, rest @ ..] if data.len() > 14 && rest.first() == Some(&REPORT_ID) => rest,
+        _ => return None,
     };
-    if payload.len() <= 13 || payload[10] != expected_cmd || payload[11] != 0x01 {
-        return None;
+    match payload.get(10..14) {
+        Some(&[cmd, 0x01, _, value]) if cmd == expected_cmd => Some(value),
+        _ => None,
     }
-    Some(payload[13])
 }
 
 fn device_score(info: &DeviceInfo) -> i32 {
@@ -114,7 +112,7 @@ fn query_byte(dev: &HidDevice, cmd: u8, dongle: bool, timeout_ms: u64) -> Option
         let wait = (remaining.as_millis() as i32).clamp(1, 250);
         if let Ok(n) = dev.read_timeout(&mut buf, wait) {
             if n > 0 {
-                if let Some(v) = parse_reply(&buf[..n], cmd) {
+                if let Some(v) = parse_reply(buf.get(..n).unwrap_or(buf.as_slice()), cmd) {
                     return Some(v);
                 }
             }
@@ -359,6 +357,13 @@ pub fn read_all() -> Vec<DeviceReading> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn no_panic_on_any_reply() {
+        for input in crate::devices::fuzz_inputs(&[]) {
+            let _ = parse_reply(&input, 0x80);
+        }
+    }
+
     use super::*;
 
     #[test]

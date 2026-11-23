@@ -61,6 +61,7 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
             }
             let mut displayed = devices::overlay_previous(partial, previous.as_ref());
             devices::keep_known_names(&mut displayed);
+            name_system_battery(&shared, &mut displayed);
             *shared.last_snapshot.locked() = Some(displayed.clone());
             *shared.last.locked() = Some(displayed.primary.clone());
             apply_tray(&app, &shared);
@@ -71,6 +72,7 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
         });
         shared.scanning.store(false, Ordering::Release);
         devices::keep_known_names(&mut snapshot);
+        name_system_battery(&shared, &mut snapshot);
         apply_charge_state(&app, &shared, &mut snapshot);
         for d in &snapshot.devices {
             let line = match (d.ok, d.percent) {
@@ -107,6 +109,7 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
         notify_low_battery(&app, &shared, &shown);
         crate::samples::apply(&app, &shared, &snapshot, now_ms());
         shared.api.publish(&snapshot);
+        crate::mqtt::publish(&shared, crate::api::public_state(&snapshot));
         crate::audio::apply(&shared, &snapshot);
 
         if listener_alive(&app) {
@@ -115,6 +118,10 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
         }
 
         let fresh = newly_connected(&mut shared.last_seen_ms.locked(), &shown.online, now_ms());
+        for device in &fresh {
+            crate::webhook::fire(&shared, crate::webhook::ChargeEvent::Connected, device);
+        }
+        crate::webhook::track_presence(&shared, &shown.online);
         if !fresh.is_empty() {
             notify_connected(&app, &shared, &fresh);
         }
@@ -145,6 +152,23 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
         devices::diagnostics::run_poll_diagnostics();
 
         wait_for_next_poll(&shared, poll_started);
+    }
+}
+
+/// The system battery's card, named in the user's language.
+fn name_system_battery(shared: &Shared, snapshot: &mut devices::DeviceSnapshot) {
+    let lang = crate::i18n::Lang::of(&shared.locale.locked());
+    name_system_battery_in(lang, snapshot);
+}
+
+/// The same for a caller without settings (`--json`).
+pub(crate) fn name_system_battery_in(lang: crate::i18n::Lang, snapshot: &mut devices::DeviceSnapshot) {
+    let name = lang.system_battery();
+    for device in snapshot.devices.iter_mut().chain(snapshot.online.iter_mut()) {
+        if device.device_id == devices::SYSTEM_BATTERY_ID {
+            device.product = name.into();
+            device.model = name.into();
+        }
     }
 }
 

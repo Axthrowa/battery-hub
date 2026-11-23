@@ -1,7 +1,7 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 //! What the tray process says on its own: toasts, the tooltip, the phone.
 //!
-//! The panel's strings live in `src/i18n/resources.ts`; these are the few the
+//! The panel's strings live in `src/i18n/lang/*.ts`; these are the few the
 //! tray raises with the window closed, so they cannot borrow i18next. Every
 //! language the panel offers has a row in each table here — the tests check
 //! that none of them falls back to another language by accident.
@@ -44,6 +44,16 @@ impl Lang {
             format!("~{level}")
         } else {
             level
+        }
+    }
+
+    pub(crate) fn system_battery(self) -> &'static str {
+        match self {
+            Lang::Tr => "Bu bilgisayarın pili",
+            Lang::En => "This PC's battery",
+            Lang::De => "Akku dieses PCs",
+            Lang::Es => "Batería de este PC",
+            Lang::Ru => "Батарея этого ПК",
         }
     }
 

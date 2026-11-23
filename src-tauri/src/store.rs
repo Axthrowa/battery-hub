@@ -121,7 +121,43 @@ pub(crate) fn stored_api_config(app: &AppHandle) -> crate::api::ApiConfig {
             .and_then(|v| v.as_u64())
             .and_then(|p| u16::try_from(p).ok())
             .unwrap_or(crate::api::DEFAULT_PORT),
-        token: value.get("apiToken").and_then(|v| v.as_str()).map(str::to_string).filter(|t| !t.is_empty()),
+        token: crate::push::read_secret(crate::push::Secret::ApiToken).filter(|t| !t.is_empty()),
+    }
+}
+
+/// Up to 0.3.x the API token and the webhook address sat in settings.json in
+/// plain text. Move them into Credential Manager once and drop them from the
+/// file; a value already stored there wins.
+pub(crate) fn migrate_secrets(app: &AppHandle) {
+    use crate::push::{read_secret, write_secret, Secret};
+    let Ok(store) = app.store(SETTINGS_STORE_FILE) else {
+        return;
+    };
+    let Some(mut value) = store.get(SETTINGS_KEY) else {
+        return;
+    };
+    let Some(object) = value.as_object_mut() else {
+        return;
+    };
+    let mut changed = false;
+    for (key, secret) in [("apiToken", Secret::ApiToken), ("webhookUrl", Secret::WebhookUrl)] {
+        let Some(old) = object.get(key).and_then(|v| v.as_str()).map(|v| v.trim().to_string()) else {
+            continue;
+        };
+        if !old.is_empty() && read_secret(secret).is_none() {
+            if let Err(err) = write_secret(secret, Some(&old)) {
+                crate::devices::diagnostics::emit_line(&format!("[settings] could not move {key}: {err}"));
+                continue;
+            }
+        }
+        object.remove(key);
+        changed = true;
+    }
+    if changed {
+        store.set(SETTINGS_KEY, value);
+        if let Err(err) = store.save() {
+            crate::devices::diagnostics::emit_line(&format!("[settings] save after moving secrets: {err}"));
+        }
     }
 }
 
@@ -132,6 +168,8 @@ pub(crate) fn load_settings_from_store(app: &AppHandle, shared: &Shared) {
     let Some(value) = store.get(SETTINGS_KEY) else {
         return;
     };
+    // Before anything can reach the network: the update check, a picture.
+    crate::net::set_offline(value.get("offline").and_then(|v| v.as_bool()).unwrap_or(false));
     if let Some(locale) = value.get("locale").and_then(|v| v.as_str()) {
         *shared.locale.locked() = locale.to_string();
     }
@@ -149,6 +187,11 @@ pub(crate) fn load_settings_from_store(app: &AppHandle, shared: &Shared) {
             .get("audioOverrides")
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or_default(),
+        fallback: value
+            .pointer("/audioFallback/id")
+            .and_then(|v| v.as_str())
+            .filter(|id| !id.is_empty())
+            .map(str::to_string),
     };
     if let Some(profiles) = value.get("gameProfiles") {
         match serde_json::from_value::<crate::game_profile::GameProfileSettings>(profiles.clone()) {

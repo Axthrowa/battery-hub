@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-experimental-devices"
+description = "Enables the set_experimental_devices command without any pre-configured scope."
+commands.allow = ["set_experimental_devices"]
+
+[[permission]]
+identifier = "deny-set-experimental-devices"
+description = "Denies the set_experimental_devices command without any pre-configured scope."
+commands.deny = ["set_experimental_devices"]

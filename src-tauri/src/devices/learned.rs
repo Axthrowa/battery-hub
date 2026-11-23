@@ -181,6 +181,20 @@ pub fn all() -> Vec<LearnedDevice> {
     cache().lock().map(|list| list.clone()).unwrap_or_default()
 }
 
+fn remote() -> &'static Mutex<Vec<LearnedDevice>> {
+    static REMOTE: OnceLock<Mutex<Vec<LearnedDevice>>> = OnceLock::new();
+    REMOTE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Locations from the signed catalog (`remote_catalog`); each is checked as
+/// if the user had taught it, and the bad ones are dropped.
+pub(crate) fn set_remote(mut devices: Vec<LearnedDevice>) {
+    devices.retain(|device| device.validate().is_ok());
+    if let Ok(mut list) = remote().lock() {
+        *list = devices;
+    }
+}
+
 /// Adding the same location twice just updates the name.
 pub fn add(mut device: LearnedDevice) -> Result<Vec<LearnedDevice>, String> {
     device.validate()?;
@@ -262,13 +276,37 @@ fn note_observation(id: &str, payload: &[u8]) -> bool {
 /// Read every taught device. Ones that are not currently connected are
 /// reported as absent so they drop out of the snapshot instead of going stale.
 pub fn read_all() -> Vec<DeviceReading> {
-    let devices = all();
-    if devices.is_empty() {
+    let mut devices = all();
+    // What the user taught wins over the catalog for the same hardware.
+    let catalog: Vec<LearnedDevice> = remote()
+        .lock()
+        .map(|list| list.clone())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|entry| {
+            !devices
+                .iter()
+                .any(|own| own.vendor_id == entry.vendor_id && own.product_id == entry.product_id)
+        })
+        .collect();
+    if devices.is_empty() && catalog.is_empty() {
         return Vec::new();
     }
 
     // Opened and read outside the shared HID lock; see `hid::infos`.
-    let interfaces = hid::infos(|info| devices.iter().any(|device| device.matches(info)));
+    let interfaces = hid::infos(|info| {
+        devices.iter().chain(catalog.iter()).any(|device| device.matches(info))
+    });
+    // A catalog entry is a card only while its hardware is here; a catalog
+    // of hundreds must not become hundreds of "not connected" cards.
+    devices.extend(
+        catalog
+            .into_iter()
+            .filter(|entry| interfaces.iter().any(|info| entry.matches(info))),
+    );
+    if devices.is_empty() {
+        return Vec::new();
+    }
     let result: Vec<DeviceReading> = {
         let mut out = Vec::with_capacity(devices.len());
         for device in &devices {
@@ -309,7 +347,9 @@ pub fn read_all() -> Vec<DeviceReading> {
                 if end <= 1 {
                     continue;
                 }
-                let payload = &buf[1..end];
+                let Some(payload) = buf.get(1..end) else {
+                    continue;
+                };
                 let Some(raw) = payload.get(device.byte_offset).copied() else {
                     continue;
                 };

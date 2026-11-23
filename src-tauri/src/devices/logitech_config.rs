@@ -92,15 +92,18 @@ pub struct Features {
 /// application firmware), a three-letter prefix, BCD number and revision,
 /// and a build. Anything else (bootloader, hardware) gives `None`.
 pub fn format_firmware(info: &[u8]) -> Option<String> {
-    if info.len() < 8 || info[0] & 0x0F != 0 {
+    let [kind, p0, p1, p2, major, minor, build_hi, build_lo, ..] = *info else {
+        return None;
+    };
+    if kind & 0x0F != 0 {
         return None;
     }
-    let prefix: String = info[1..4].iter().map(|&b| b as char).collect();
+    let prefix: String = [p0, p1, p2].iter().map(|&b| b as char).collect();
     if !prefix.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ') {
         return None;
     }
-    let version = format!("{:02X}.{:02X}", info[4], info[5]);
-    let build = u16::from_be_bytes([info[6], info[7]]);
+    let version = format!("{major:02X}.{minor:02X}");
+    let build = u16::from_be_bytes([build_hi, build_lo]);
     let prefix = prefix.trim();
     Some(match (prefix.is_empty(), build) {
         (true, 0) => version,
@@ -129,7 +132,9 @@ fn call(dev: &HidDevice, index: u8, feature: u8, function: u8, params: &[u8]) ->
     msg[1] = index;
     msg[2] = feature;
     msg[3] = (function << 4) | SW_ID;
-    msg[4..4 + params.len()].copy_from_slice(params);
+    for (slot, byte) in msg.iter_mut().skip(4).zip(params) {
+        *slot = *byte;
+    }
     drain(dev);
     if !write_msg(dev, &msg) {
         return None;
@@ -442,6 +447,16 @@ pub fn write(dev: &HidDevice, index: u8, features: &Features, change: &MouseChan
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn no_panic_on_any_reply() {
+        for input in crate::devices::fuzz_inputs(&[]) {
+            let _ = format_firmware(&input);
+            let _ = decode_dpi_list(&input);
+            let _ = be16(&input, input.len().saturating_sub(1));
+            let _ = be16(&input, usize::MAX);
+        }
+    }
+
     use super::*;
 
     #[test]

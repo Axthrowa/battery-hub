@@ -1,0 +1,26 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "Name": "Battery Hub",
+  "Version": "0.4.0.0",
+  "Author": "AxthrowA",
+  "Description": "Shows a device's battery level from Battery Hub's local API on a key.",
+  "URL": "https://github.com/AxthrowA/battery-hub",
+  "Icon": "imgs/plugin",
+  "Category": "Battery Hub",
+  "CategoryIcon": "imgs/category",
+  "CodePath": "plugin.html",
+  "SDKVersion": 2,
+  "Software": { "MinimumVersion": "6.4" },
+  "OS": [{ "Platform": "windows", "MinimumVersion": "10" }],
+  "Actions": [
+    {
+      "UUID": "com.axthrowa.batteryhub.level",
+      "Name": "Battery level",
+      "Tooltip": "A device's battery level, or the lowest of all",
+      "Icon": "imgs/action",
+      "PropertyInspectorPath": "inspector.html",
+      "SupportedInMultiActions": false,
+      "States": [{ "Image": "imgs/key", "TitleAlignment": "bottom", "FontSize": 14 }]
+    }
+  ]
+}

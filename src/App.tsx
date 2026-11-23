@@ -12,7 +12,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { useSettings } from "./context/SettingsContext";
 import { useAutoArtwork } from "./hooks/useAutoArtwork";
 import { useDeviceStream } from "./hooks/useDeviceStream";
-import { isLow, type DeviceReading } from "./lib/bridge";
+import { isLow, setTrayDevices, type DeviceReading } from "./lib/bridge";
 import { ImageCropModal } from "./components/ImageCropModal";
 import { rememberCharge, visibleDevices, type ChargeMemory } from "./lib/chargeMemory";
 import { loadRemembered, saveRemembered, withRemembered } from "./lib/rememberedCards";
@@ -127,6 +127,20 @@ export default function App() {
     () => arrangeCards(allCards, deviceIdentity, settings.pinnedDevices, settings.hiddenDevices),
     [allCards, settings.pinnedDevices, settings.hiddenDevices],
   );
+  // The tray draws pinned devices' icons by history key; only the dashboard
+  // knows which card is which device.
+  const pinnedKeys = useMemo(
+    () =>
+      allCards
+        .filter((card) => settings.pinnedDevices.includes(deviceIdentity(card)) && card.historyKey)
+        .map((card) => card.historyKey as string)
+        .sort()
+        .join("\n"),
+    [allCards, settings.pinnedDevices],
+  );
+  useEffect(() => {
+    void setTrayDevices(pinnedKeys ? pinnedKeys.split("\n") : []);
+  }, [pinnedKeys]);
   const togglePin = useCallback(
     (id: string) => void update({ pinnedDevices: togglePinned(settings.pinnedDevices, id) }),
     [update, settings.pinnedDevices],

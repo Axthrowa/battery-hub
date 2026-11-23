@@ -5,7 +5,10 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder, Window};
+use std::sync::Mutex;
+
+use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindowBuilder, Window};
 
 use crate::devices::{DeviceReading, DeviceSnapshot};
 use crate::{tray_battery, LockExt, Shared};
@@ -124,6 +127,7 @@ fn watch_tray_card(app: &AppHandle) {
     let generation = TRAY_CARD_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
     let app = app.clone();
     std::thread::spawn(move || {
+        // SAFETY: no preconditions.
         let opened_over = unsafe { GetForegroundWindow() }.0 as isize;
         let started = Instant::now();
         loop {
@@ -142,13 +146,16 @@ fn watch_tray_card(app: &AppHandle) {
                 continue;
             }
             let card = window.hwnd().map(|hwnd| hwnd.0 as isize).unwrap_or(0);
+            // SAFETY: no preconditions.
             let foreground = unsafe { GetForegroundWindow() }.0 as isize;
             let pressed = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
                 .iter()
+                // SAFETY: no preconditions.
                 .any(|key| unsafe { GetAsyncKeyState(key.0 as i32) } as u16 & 0x8000 != 0);
             let outside = pressed && {
                 let mut point = POINT::default();
                 let frame = window.outer_position().ok().zip(window.outer_size().ok());
+                // SAFETY: `point` is a valid out-pointer.
                 unsafe { GetCursorPos(&mut point) }.is_ok()
                     && frame.is_some_and(|(at, size)| {
                         point.x < at.x
@@ -217,6 +224,7 @@ pub(crate) fn show_tray_card(app: &AppHandle, position: PhysicalPosition<f64>) {
         TRAY_CARD_LABEL,
         WebviewUrl::App("index.html#tray".into()),
     )
+    .additional_browser_args(&crate::browser_args())
     .title("Battery Hub")
     .inner_size(TRAY_CARD_WIDTH, card_height)
     .position(x as f64 / scale, y as f64 / scale)
@@ -232,12 +240,154 @@ pub(crate) fn show_tray_card(app: &AppHandle, position: PhysicalPosition<f64>) {
     }
 }
 
+/// Clicks on the app icon and on every device icon do the same: right opens
+/// the card, left opens the dashboard.
+pub(crate) fn on_tray_event(tray: &TrayIcon, event: TrayIconEvent) {
+    match event {
+        TrayIconEvent::Click {
+            button: MouseButton::Right,
+            button_state: MouseButtonState::Up,
+            position,
+            ..
+        } => show_tray_card(tray.app_handle(), position),
+        TrayIconEvent::DoubleClick { button: MouseButton::Left, .. }
+        | TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        } => {
+            hide_tray_card(tray.app_handle());
+            show_main_window(tray.app_handle());
+        }
+        _ => {}
+    }
+}
+
+/// Settings → General → Tray icons: "single" (the app icon only, the
+/// default), "pinned" (plus one icon per pinned device) or "all".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DeviceIcon {
+    pub(crate) key: String,
+    pub(crate) tooltip: String,
+    /// Level, tone and charging; `None` for a device that is not connected
+    /// (shown only when "keep disconnected devices" is on).
+    pub(crate) level: Option<(u8, tray_battery::Tone, bool)>,
+}
+
+/// History keys of the pinned devices, sent by the dashboard.
+static PINNED_KEYS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// The device icons in the tray now: tray id and what they were drawn from.
+static DEVICE_ICONS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+const DEVICE_ICON_PREFIX: &str = "battery-hub-device:";
+/// Windows hides icons past a handful anyway; more is clutter.
+const MAX_DEVICE_ICONS: usize = 8;
+
+pub(crate) fn device_icons(mode: &str, keep_offline: bool, pinned: &[String], snapshot: &DeviceSnapshot) -> Vec<DeviceIcon> {
+    if mode != "pinned" && mode != "all" {
+        return Vec::new();
+    }
+    let mut out: Vec<DeviceIcon> = Vec::new();
+    for device in &snapshot.devices {
+        let key = device
+            .history_key
+            .clone()
+            .unwrap_or_else(|| crate::history::charge_history_key(device, &snapshot.devices));
+        if out.iter().any(|icon| icon.key == key) || (mode == "pinned" && !pinned.contains(&key)) {
+            continue;
+        }
+        let online = snapshot
+            .online
+            .iter()
+            .find(|seen| seen.history_key.is_some() && seen.history_key == device.history_key)
+            .unwrap_or(device);
+        let level = match (online.ok && !online.unverified, online.percent) {
+            (true, Some(percent)) => Some((
+                percent,
+                tray_battery::device_tone(percent, online.low_threshold.unwrap_or(20)),
+                online.charging && !online.full,
+            )),
+            // A reading without a number (asleep, unverified) draws nothing new.
+            _ if !keep_offline => continue,
+            _ => None,
+        };
+        let tooltip = match level {
+            Some(_) => online.tray_line(),
+            None => format!("{}: —", device.display_name()),
+        };
+        out.push(DeviceIcon { key, tooltip, level });
+        if out.len() == MAX_DEVICE_ICONS {
+            break;
+        }
+    }
+    out
+}
+
+/// The dashboard tells the tray which devices are pinned (by history key).
+#[tauri::command]
+pub(crate) fn set_tray_devices(app: AppHandle, state: State<'_, std::sync::Arc<Shared>>, keys: Vec<String>) {
+    *PINNED_KEYS.locked() = keys.into_iter().filter(|key| key.len() <= 200).take(64).collect();
+    let snapshot = state.last_snapshot.locked().clone().map(|snapshot| crate::notify::shown(&state, &snapshot));
+    if let Some(snapshot) = snapshot {
+        apply_device_icons(&app, &state, &snapshot);
+    }
+}
+
+fn apply_device_icons(app: &AppHandle, shared: &Shared, snapshot: &DeviceSnapshot) {
+    let (mode, keep) = {
+        let alerts = shared.alerts.locked();
+        (alerts.tray_icons.clone(), alerts.tray_keep_offline)
+    };
+    let pinned = PINNED_KEYS.locked().clone();
+    let size = tray_battery::shell_icon_size();
+    let wanted = device_icons(&mode, keep, &pinned, snapshot);
+    let mut current = DEVICE_ICONS.locked();
+    let mut next = Vec::with_capacity(wanted.len());
+    for icon in &wanted {
+        let id = format!("{DEVICE_ICON_PREFIX}{}", icon.key);
+        let drawn = format!("{}|{:?}|{size}", icon.tooltip, icon.level);
+        if current.iter().any(|(was, fp)| *was == id && *fp == drawn) {
+            next.push((id, drawn));
+            continue;
+        }
+        let image = match icon.level {
+            Some((percent, tone, charging)) => tray_battery::icon(percent, tone, charging, size),
+            None => match tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png")) {
+                Ok(image) => image,
+                Err(_) => continue,
+            },
+        };
+        if let Some(tray) = app.tray_by_id(&id) {
+            let _ = tray.set_icon(Some(image));
+            let _ = tray.set_tooltip(Some(&icon.tooltip));
+        } else if let Err(err) = TrayIconBuilder::with_id(&id)
+            .icon(image)
+            .tooltip(&icon.tooltip)
+            .show_menu_on_left_click(false)
+            .on_tray_icon_event(on_tray_event)
+            .build(app)
+        {
+            crate::devices::diagnostics::emit_line(&format!("[tray] device icon failed: {err}"));
+            continue;
+        }
+        next.push((id, drawn));
+    }
+    for (id, _) in current.iter() {
+        if !next.iter().any(|(kept, _)| kept == id) {
+            let _ = app.remove_tray_by_id(id);
+        }
+    }
+    *current = next;
+}
+
 pub(crate) fn apply_tray(app: &AppHandle, shared: &Shared) {
     let snapshot = shared
         .last_snapshot
         .locked()
         .clone()
         .map(|snapshot| crate::notify::shown(shared, &snapshot));
+    if let Some(snapshot) = &snapshot {
+        apply_device_icons(app, shared, snapshot);
+    }
     let locale = shared.locale.locked().clone();
     let tip = tooltip_for(snapshot.as_ref(), &locale);
     let fingerprint = snapshot.as_ref().map(tray_fingerprint).unwrap_or_default();
@@ -308,6 +458,39 @@ pub(crate) fn close_window_to_tray(window: &Window) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn device(model: &str, key: &str, percent: u8) -> DeviceReading {
+        let mut d = DeviceReading::ok(crate::devices::Brand::new("Razer"), model, "2.4 GHz", percent, false);
+        d.history_key = Some(key.into());
+        d
+    }
+
+    #[test]
+    fn one_icon_per_device_only_when_asked() {
+        let mouse = device("Viper", "model:razer:viper", 15);
+        let mut headset = device("BlackShark", "model:razer:blackshark", 80);
+        let snapshot = DeviceSnapshot {
+            devices: vec![mouse.clone(), headset.clone()],
+            online: vec![mouse.clone(), headset.clone()],
+            updated_at_ms: 1,
+            primary: (&mouse).into(),
+        };
+        assert!(device_icons("single", false, &[], &snapshot).is_empty(), "the default is the app icon alone");
+        let all = device_icons("all", false, &[], &snapshot);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].level.map(|(p, t, _)| (p, t)), Some((15, tray_battery::Tone::Low)), "15 < 20 for a mouse");
+        let pinned = device_icons("pinned", false, &["model:razer:blackshark".into()], &snapshot);
+        assert_eq!(pinned.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["model:razer:blackshark"]);
+
+        // Disconnected: gone, unless kept (then drawn without a number).
+        headset.ok = false;
+        headset.percent = None;
+        let snapshot = DeviceSnapshot { devices: vec![mouse.clone(), headset], online: vec![mouse.clone()], updated_at_ms: 2, primary: (&mouse).into() };
+        assert_eq!(device_icons("all", false, &[], &snapshot).len(), 1);
+        let kept = device_icons("all", true, &[], &snapshot);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[1].level, None, "no made-up level for a device that is away");
+    }
 
     #[test]
     fn the_tray_card_grows_with_its_list_up_to_a_limit() {

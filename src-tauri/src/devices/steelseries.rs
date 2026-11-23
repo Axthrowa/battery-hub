@@ -90,9 +90,12 @@ fn decode_nova_pro(_: u16, r: &[Vec<u8>]) -> Option<Outcome> {
     if reply.len() < 16 {
         return None;
     }
-    match reply[15] {
+    let (Some(&status), Some(&level)) = (reply.get(15), reply.get(6)) else {
+        return None;
+    };
+    match status {
         0x01 => Some(Outcome::Offline),
-        status => Some(Outcome::Level { percent: scale(reply[6], 0, 8), charging: status == 0x02 }),
+        status => Some(Outcome::Level { percent: scale(level, 0, 8), charging: status == 0x02 }),
     }
 }
 

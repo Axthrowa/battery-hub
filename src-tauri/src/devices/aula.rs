@@ -183,8 +183,12 @@ fn checksum(bytes: &[u8]) -> u8 {
 
 fn frame(command: &[u8]) -> [u8; PAYLOAD_LEN] {
     let mut payload = [0u8; PAYLOAD_LEN];
-    payload[..command.len()].copy_from_slice(command);
-    payload[PAYLOAD_LEN - 1] = checksum(&payload[..PAYLOAD_LEN - 1]);
+    for (slot, byte) in payload.iter_mut().zip(command) {
+        *slot = *byte;
+    }
+    if let Some((last, rest)) = payload.split_last_mut() {
+        *last = checksum(rest);
+    }
     payload
 }
 
@@ -231,20 +235,25 @@ fn ask(dev: &HidDevice, command: &[u8], marker: u8, retries: u32) -> Option<Vec<
             }
             seen += 1;
             // Numbered reports arrive with the ID in front of the frame.
-            let body = if buf[0] == REPORT_ID {
-                &buf[1..read]
-            } else {
-                &buf[..read]
+            let Some(report) = buf.get(..read) else {
+                continue;
             };
-            if body.len() < PAYLOAD_LEN || body[0] != marker {
+            let body = match report {
+                [REPORT_ID, rest @ ..] => rest,
+                _ => report,
+            };
+            // `data` is the frame without its checksum byte.
+            let Some((&sum, data)) = body.get(..PAYLOAD_LEN).and_then(<[u8]>::split_last) else {
+                continue;
+            };
+            let [first, _, _, length, ..] = *data else {
+                continue;
+            };
+            if first != marker || sum != checksum(data) {
                 continue;
             }
-            let frame = &body[..PAYLOAD_LEN];
-            if frame[PAYLOAD_LEN - 1] != checksum(&frame[..PAYLOAD_LEN - 1]) {
-                continue;
-            }
-            let length = frame[3] as usize;
-            return Some(frame[4..(4 + length).min(PAYLOAD_LEN - 1)].to_vec());
+            let end = (4 + usize::from(length)).min(data.len());
+            return Some(data.get(4..end).unwrap_or_default().to_vec());
         }
     }
     diagnostics::emit_line(&format!(
@@ -266,10 +275,8 @@ fn battery(dev: &HidDevice, retries: u32) -> Option<(u8, bool)> {
 
 fn model(dev: &HidDevice) -> Option<&'static str> {
     let data = ask(dev, &[CMD_UUID, 0x01, 0, 0, 0, 0, 0], CMD_UUID, RETRIES)?;
-    if data.len() < 6 {
-        return None;
-    }
-    let id = data[..6]
+    let id = data
+        .get(..6)?
         .iter()
         .fold(0u64, |acc, byte| (acc << 8) | *byte as u64);
     KNOWN_MODELS
@@ -425,10 +432,9 @@ fn fold_cable_into_receiver(out: &mut Vec<DeviceReading>) {
     let (true, Some(receiver)) = (cabled, receiver) else {
         return;
     };
-    if !out[receiver].ok {
-        out[receiver].transport = "USB".to_string();
-        out[receiver].error =
-            Some("On the cable; the keyboard reports its level over the 2.4 GHz link only.".into());
+    if let Some(reading) = out.get_mut(receiver).filter(|reading| !reading.ok) {
+        reading.transport = "USB".to_string();
+        reading.error = Some("On the cable; the keyboard reports its level over the 2.4 GHz link only.".into());
     }
     out.retain(|r| !(r.vendor_id == 0x258A && !r.ok));
 }

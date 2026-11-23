@@ -115,9 +115,20 @@ fn save(root: &Path, index: &Index) {
     }
 }
 
+const MAX_DECODE_SIDE: u32 = 4096;
+const MAX_DECODE_ALLOC: u64 = 64 * 1024 * 1024;
+
 /// Any JPEG, PNG or WebP, scaled to fit `max_side` (never up), as PNG.
 pub fn to_png(bytes: &[u8], max_side: u32) -> Option<Vec<u8>> {
-    let mut picture = image::load_from_memory(bytes).ok()?;
+    // A small file can claim a huge size; refuse it before decoding instead
+    // of letting the tray process allocate for it (the crate allows 512 MiB).
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_DECODE_SIDE);
+    limits.max_image_height = Some(MAX_DECODE_SIDE);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
+    reader.limits(limits);
+    let mut picture = reader.decode().ok()?;
     if picture.width().max(picture.height()) > max_side {
         picture = picture.resize(max_side, max_side, image::imageops::FilterType::Lanczos3);
     }
@@ -387,6 +398,10 @@ mod tests {
         let small = image::load_from_memory(&to_png(&jpeg(100, 50), 800).unwrap()).unwrap();
         assert_eq!((small.width(), small.height()), (100, 50), "never scaled up");
         assert!(to_png(b"not a picture", 800).is_none());
+        // Over the decode limit: refused before any big allocation.
+        let mut wide = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(MAX_DECODE_SIDE + 1, 1).write_to(&mut wide, image::ImageFormat::Png).unwrap();
+        assert!(to_png(&wide.into_inner(), 800).is_none());
     }
 
     #[test]

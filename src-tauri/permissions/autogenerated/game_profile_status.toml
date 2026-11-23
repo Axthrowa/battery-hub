@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-game-profile-status"
+description = "Enables the game_profile_status command without any pre-configured scope."
+commands.allow = ["game_profile_status"]
+
+[[permission]]
+identifier = "deny-game-profile-status"
+description = "Denies the game_profile_status command without any pre-configured scope."
+commands.deny = ["game_profile_status"]

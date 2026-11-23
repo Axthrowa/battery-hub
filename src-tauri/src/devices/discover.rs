@@ -60,7 +60,7 @@ fn feature_payload(dev: &HidDevice, report_id: u8) -> Option<Vec<u8>> {
     buf[0] = report_id;
     let read = dev.get_feature_report(&mut buf).ok()?;
     let end = read.min(REPORT_MAX);
-    (end > 1).then(|| buf[1..end].to_vec())
+    buf.get(1..end).filter(|payload| !payload.is_empty()).map(<[u8]>::to_vec)
 }
 
 /// Bytes that look like a percentage in both samples and did not move.
@@ -215,7 +215,7 @@ fn sweep(answered: &HashSet<(u16, u16)>) -> Vec<Probe> {
             let standard_battery = dev
                 .get_report_descriptor(&mut raw)
                 .ok()
-                .map(|read| hid_descriptor::parse(&raw[..read.min(4096)]).has_battery())
+                .map(|read| hid_descriptor::parse(raw.get(..read).unwrap_or(raw.as_slice())).has_battery())
                 .unwrap_or(false);
             let already_read = answered.contains(&(info.vendor_id(), info.product_id()));
             let automatic = standard_battery

@@ -4,10 +4,15 @@
 //! off when a device reaches 80% or full. Battery Hub cannot stop a charge
 //! itself; the plug can.
 //!
+//! Since 0.4.0 it also carries "low", "connected" and "disconnected", goes to
+//! up to five addresses (one per line in Credential Manager), and, when a
+//! signing secret is set, carries `X-BatteryHub-Signature: sha256=<hex>`, the
+//! HMAC-SHA256 of the exact body, so the receiver can tell it came from here.
+//!
 //! Only the user's own URL is called, only over http(s), and on its own
 //! thread with a short timeout, so a dead endpoint never holds up the poll.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -18,11 +23,18 @@ use crate::{LockExt, Shared};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_URL: usize = 500;
+pub(crate) const MAX_TARGETS: usize = 5;
+/// Polls a device must be missing before "disconnected" is sent, so one
+/// dropped reading is not a disconnect.
+const GONE_AFTER_MISSES: u8 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChargeEvent {
     Eighty,
     Full,
+    Low,
+    Connected,
+    Disconnected,
 }
 
 impl ChargeEvent {
@@ -30,6 +42,9 @@ impl ChargeEvent {
         match self {
             ChargeEvent::Eighty => "eighty",
             ChargeEvent::Full => "full",
+            ChargeEvent::Low => "low",
+            ChargeEvent::Connected => "connected",
+            ChargeEvent::Disconnected => "disconnected",
         }
     }
 }
@@ -59,10 +74,101 @@ pub(crate) fn valid_url(url: &str) -> bool {
     })
 }
 
-/// Whether the user asked for this event: "eighty" fires at 80% and "full" at
-/// a finished charge.
-pub(crate) fn wanted(trigger: &str, event: ChargeEvent) -> bool {
-    trigger == event.name()
+/// Whether the user asked for this event. `events` is the list Settings
+/// sends since 0.4.0; an older settings file only has the one `trigger`.
+pub(crate) fn wanted(trigger: &str, events: &[String], event: ChargeEvent) -> bool {
+    if events.is_empty() {
+        trigger == event.name()
+    } else {
+        events.iter().any(|name| name == event.name())
+    }
+}
+
+/// The stored addresses, one per line; invalid lines are skipped.
+pub(crate) fn targets(stored: &str) -> Vec<String> {
+    stored
+        .lines()
+        .map(str::trim)
+        .filter(|url| valid_url(url))
+        .take(MAX_TARGETS)
+        .map(str::to_string)
+        .collect()
+}
+
+/// What Credential Manager accepts: 1–5 lines, each a valid address.
+pub(crate) fn valid_targets(stored: &str) -> bool {
+    let lines: Vec<&str> = stored.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+    (1..=MAX_TARGETS).contains(&lines.len()) && lines.iter().all(|url| valid_url(url))
+}
+
+/// HMAC-SHA256 (RFC 2104) over `sha2`, which the build already has.
+pub(crate) fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut block = [0u8; 64];
+    if key.len() > 64 {
+        block[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let mut inner = Sha256::new();
+    inner.update(block.map(|b| b ^ 0x36));
+    inner.update(message);
+    let mut outer = Sha256::new();
+    outer.update(block.map(|b| b ^ 0x5c));
+    outer.update(inner.finalize());
+    outer.finalize().into()
+}
+
+fn signature(secret: &str, body: &[u8]) -> String {
+    let mac = hmac_sha256(secret.as_bytes(), body);
+    format!("sha256={}", mac.iter().map(|b| format!("{b:02x}")).collect::<String>())
+}
+
+/// Devices seen last poll and how many polls each has been missing.
+fn presence() -> &'static Mutex<HashMap<String, (String, u8)>> {
+    static SEEN: OnceLock<Mutex<HashMap<String, (String, u8)>>> = OnceLock::new();
+    SEEN.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The devices that have now been gone `GONE_AFTER_MISSES` polls in a row,
+/// as (history key, name). `online` is (history key, name) of this poll.
+pub(crate) fn note_presence(seen: &mut HashMap<String, (String, u8)>, online: &[(String, String)]) -> Vec<(String, String)> {
+    for (key, name) in online {
+        seen.insert(key.clone(), (name.clone(), 0));
+    }
+    let mut gone = Vec::new();
+    seen.retain(|key, (name, misses)| {
+        if online.iter().any(|(here, _)| here == key) {
+            return true;
+        }
+        *misses += 1;
+        if *misses >= GONE_AFTER_MISSES {
+            gone.push((key.clone(), name.clone()));
+            false
+        } else {
+            true
+        }
+    });
+    gone
+}
+
+/// Called every poll: sends "disconnected" for devices that left.
+pub(crate) fn track_presence(shared: &Shared, online: &[DeviceReading]) {
+    let here: Vec<(String, String)> = online
+        .iter()
+        .filter_map(|device| Some((device.history_key.clone()?, device.display_name())))
+        .collect();
+    let gone = note_presence(&mut presence().lock().unwrap_or_else(|e| e.into_inner()), &here);
+    for (key, name) in gone {
+        send(shared, ChargeEvent::Disconnected, Payload {
+            app: "battery-hub",
+            event: ChargeEvent::Disconnected.name(),
+            device: name,
+            id: Some(key),
+            percent: None,
+            at_ms: crate::now_ms(),
+        });
+    }
 }
 
 pub(crate) fn payload(event: ChargeEvent, device: &DeviceReading, at_ms: u64) -> Payload {
@@ -97,13 +203,20 @@ fn note_finish(sent: &mut HashSet<String>, key: &str, completed: bool, rearm: bo
 }
 
 fn post(url: &str, body: &Payload) -> Result<(), String> {
+    crate::net::allowed()?;
+    let bytes = serde_json::to_vec(body).map_err(|e| e.to_string())?;
+    let secret = crate::push::read_secret(crate::push::Secret::WebhookSigning);
     let client = reqwest::blocking::Client::builder()
         .timeout(TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(format!("BatteryHub/{}", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| e.to_string())?;
-    let response = client.post(url).json(body).send().map_err(|e| e.to_string())?;
+    let mut request = client.post(url).header(reqwest::header::CONTENT_TYPE, "application/json");
+    if let Some(secret) = secret {
+        request = request.header("X-BatteryHub-Signature", signature(&secret, &bytes));
+    }
+    let response = request.body(bytes).send().map_err(|e| e.to_string())?;
     if response.status().is_success() {
         Ok(())
     } else {
@@ -113,24 +226,42 @@ fn post(url: &str, body: &Payload) -> Result<(), String> {
 
 /// Send the event if the user set an address for it. Runs on its own thread.
 pub(crate) fn fire(shared: &Shared, event: ChargeEvent, device: &DeviceReading) {
-    let (url, trigger) = {
+    send(shared, event, payload(event, device, crate::now_ms()));
+}
+
+fn send(shared: &Shared, event: ChargeEvent, body: Payload) {
+    let wanted_now = {
         let alerts = shared.alerts.locked();
-        (alerts.webhook_url.trim().to_string(), alerts.webhook_trigger.clone())
+        wanted(&alerts.webhook_trigger, &alerts.webhook_events, event)
     };
-    if !wanted(&trigger, event) || !valid_url(&url) {
+    if !wanted_now {
         return;
     }
-    let body = payload(event, device, crate::now_ms());
-    std::thread::spawn(move || match post(&url, &body) {
-        Ok(()) => crate::devices::diagnostics::emit_line(&format!("[webhook] {} sent for {}", body.event, body.device)),
-        Err(err) => crate::devices::diagnostics::emit_line(&format!("[webhook] {} failed: {err}", body.event)),
+    // Kept in Credential Manager (push::Secret::WebhookUrl), not settings.json.
+    let urls = crate::push::read_secret(crate::push::Secret::WebhookUrl).map(|stored| targets(&stored)).unwrap_or_default();
+    if urls.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        for url in urls {
+            match post(&url, &body) {
+                Ok(()) => crate::devices::diagnostics::emit_line(&format!("[webhook] {} sent for {}", body.event, body.device)),
+                Err(err) => crate::devices::diagnostics::emit_line(&format!("[webhook] {} failed: {err}", body.event)),
+            }
+        }
     });
 }
 
-/// Settings → Alerts → "Send a test": a made-up event to the address typed.
+/// Settings → Alerts → "Send a test": a made-up event to the address typed,
+/// or to the stored one when nothing is typed.
 #[tauri::command(async)]
-pub(crate) fn test_webhook(url: String) -> Result<(), String> {
-    if !valid_url(&url) {
+pub(crate) fn test_webhook(url: Option<String>) -> Result<(), String> {
+    let stored = url
+        .filter(|url| !url.trim().is_empty())
+        .or_else(|| crate::push::read_secret(crate::push::Secret::WebhookUrl))
+        .unwrap_or_default();
+    let urls = targets(&stored);
+    if urls.is_empty() {
         return Err("Enter an http:// or https:// address.".into());
     }
     let body = Payload {
@@ -141,7 +272,13 @@ pub(crate) fn test_webhook(url: String) -> Result<(), String> {
         percent: Some(80),
         at_ms: crate::now_ms(),
     };
-    post(url.trim(), &body)
+    // Every address, so a typo in the third line shows too.
+    let failed: Vec<String> = urls.iter().filter_map(|url| post(url, &body).err().map(|err| format!("{url}: {err}"))).collect();
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(failed.join("\n"))
+    }
 }
 
 #[cfg(test)]
@@ -160,6 +297,39 @@ mod tests {
     }
 
     #[test]
+    fn hmac_matches_rfc_4231() {
+        let mac = hmac_sha256(&[0x0b; 20], b"Hi There");
+        let hex: String = mac.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
+        // Case 6: a key longer than the block is hashed first.
+        let mac = hmac_sha256(&[0xaa; 131], b"Test Using Larger Than Block-Size Key - Hash Key First");
+        let hex: String = mac.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54");
+    }
+
+    #[test]
+    fn up_to_five_addresses_one_per_line() {
+        let stored = "https://a.example/x\n\n  http://192.168.1.2/hook  \nnot a url";
+        assert_eq!(targets(stored), ["https://a.example/x", "http://192.168.1.2/hook"]);
+        assert!(!valid_targets(stored), "a bad line is refused when saving");
+        assert!(valid_targets("https://a.example/x\nhttps://b.example/y"));
+        assert!(!valid_targets(&"https://a.example/x\n".repeat(6)));
+        assert!(!valid_targets(""));
+    }
+
+    #[test]
+    fn a_device_is_disconnected_after_two_missed_polls() {
+        let mut seen = HashMap::new();
+        let mouse = ("k".to_string(), "Mouse".to_string());
+        assert!(note_presence(&mut seen, std::slice::from_ref(&mouse)).is_empty());
+        assert!(note_presence(&mut seen, &[]).is_empty(), "one missed reading");
+        assert!(note_presence(&mut seen, std::slice::from_ref(&mouse)).is_empty(), "back: the count resets");
+        assert!(note_presence(&mut seen, &[]).is_empty());
+        assert_eq!(note_presence(&mut seen, &[]), [mouse]);
+        assert!(note_presence(&mut seen, &[]).is_empty(), "said once");
+    }
+
+    #[test]
     fn a_charge_is_reported_full_once_until_it_runs_down() {
         let mut sent = HashSet::new();
         assert!(note_finish(&mut sent, "k", true, false), "reached 100%");
@@ -171,9 +341,13 @@ mod tests {
 
     #[test]
     fn the_event_is_sent_only_when_chosen() {
-        assert!(wanted("eighty", ChargeEvent::Eighty));
-        assert!(!wanted("eighty", ChargeEvent::Full));
-        assert!(!wanted("off", ChargeEvent::Full));
+        assert!(wanted("eighty", &[], ChargeEvent::Eighty), "an older settings file");
+        assert!(!wanted("eighty", &[], ChargeEvent::Full));
+        assert!(!wanted("off", &[], ChargeEvent::Full));
+        let events = vec!["low".to_string(), "disconnected".into()];
+        assert!(wanted("off", &events, ChargeEvent::Low));
+        assert!(wanted("eighty", &events, ChargeEvent::Disconnected), "the list wins over the old trigger");
+        assert!(!wanted("eighty", &events, ChargeEvent::Eighty));
         let device = DeviceReading::ok(crate::devices::Brand::new("Logitech"), "PRO X2", "2.4 GHz", 80, true);
         let body = payload(ChargeEvent::Eighty, &device, 5);
         assert_eq!((body.event, body.percent, body.at_ms), ("eighty", Some(80), 5));
