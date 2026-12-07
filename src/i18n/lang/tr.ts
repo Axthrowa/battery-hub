@@ -38,7 +38,7 @@ const tr = {
   trustStandard: "Standart",
   trustStandardHint: "Cihazın standart HID pil alanı ya da Windows'un tuttuğu değer.",
   trustTaught: "Öğretildi",
-  trustTaughtHint: "Senin gösterip onayladığın bir bayttan okunuyor.",
+  trustTaughtHint: "Senin onayladığın ya da Battery Hub'ın saatlerce izleyip pil gibi davrandığını gördüğü bir bayttan okunuyor.",
   apiOverlay: "Yayın widget'ı (OBS):",
   webhookTitle: "Akıllı priz / ev otomasyonu",
   webhookHint: "Bir cihaz seçilen seviyeye gelince bu adrese JSON gönderilir (Home Assistant webhook, Shelly, Tuya köprüsü…). Şarjı priz keser; Battery Hub kendisi kesemez.",

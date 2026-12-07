@@ -40,7 +40,7 @@ const de: Record<keyof typeof tr, string> = {
   trustStandard: "Standard",
   trustStandardHint: "Das Standard-HID-Akkufeld des Geräts oder der Wert, den Windows führt.",
   trustTaught: "Angelernt",
-  trustTaughtHint: "Aus einem Byte gelesen, das du gezeigt und bestätigt hast.",
+  trustTaughtHint: "Aus einem Byte gelesen, das du bestätigt hast oder das Battery Hub stundenlang wie einen Akku fallen und laden sah.",
   apiOverlay: "Stream-Widget (OBS):",
   webhookTitle: "Smarte Steckdose / Hausautomation",
   webhookHint: "Erreicht ein Gerät den gewählten Punkt, geht JSON an diese Adresse (Home-Assistant-Webhook, Shelly, Tuya-Bridge…). Die Steckdose beendet das Laden; Battery Hub selbst kann es nicht.",

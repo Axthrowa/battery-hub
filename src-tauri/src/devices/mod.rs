@@ -4,6 +4,7 @@
 #![warn(clippy::unwrap_used)]
 #![cfg_attr(not(test), warn(clippy::indexing_slicing))]
 mod ajazz;
+pub mod autolearn;
 mod ajazz_config;
 mod aula;
 pub mod ble_gatt;

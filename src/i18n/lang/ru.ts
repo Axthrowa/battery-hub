@@ -40,7 +40,7 @@ const ru: Record<keyof typeof tr, string> = {
   trustStandard: "Стандарт",
   trustStandardHint: "Стандартное поле батареи HID или значение, которое хранит Windows.",
   trustTaught: "Обучено",
-  trustTaughtHint: "Читается из байта, который вы указали и подтвердили.",
+  trustTaughtHint: "Читается из байта, который вы подтвердили, или который Battery Hub часами видел разряжающимся и заряжающимся как батарея.",
   apiOverlay: "Виджет для стрима (OBS):",
   webhookTitle: "Умная розетка / умный дом",
   webhookHint: "Когда устройство достигает выбранного уровня, на этот адрес отправляется JSON (вебхук Home Assistant, Shelly, мост Tuya…). Зарядку прерывает розетка; Battery Hub сам этого не может.",

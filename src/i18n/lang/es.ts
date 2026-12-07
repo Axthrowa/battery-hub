@@ -40,7 +40,7 @@ const es: Record<keyof typeof tr, string> = {
   trustStandard: "Estándar",
   trustStandardHint: "El campo de batería HID estándar del dispositivo o el valor que guarda Windows.",
   trustTaught: "Enseñado",
-  trustTaughtHint: "Leído de un byte que señalaste y confirmaste.",
+  trustTaughtHint: "Leído de un byte que confirmaste, o que Battery Hub vio durante horas bajar y cargar como una batería.",
   apiOverlay: "Widget de stream (OBS):",
   webhookTitle: "Enchufe inteligente / domótica",
   webhookHint: "Cuando un dispositivo llega al punto elegido se envía JSON a esta dirección (webhook de Home Assistant, Shelly, puente Tuya…). El enchufe corta la carga; Battery Hub por sí solo no puede.",

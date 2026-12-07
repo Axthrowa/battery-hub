@@ -40,7 +40,7 @@ const en: Record<keyof typeof tr, string> = {
   trustStandard: "Standard",
   trustStandardHint: "The device's standard HID battery field, or the value Windows keeps.",
   trustTaught: "Taught",
-  trustTaughtHint: "Read from a byte you pointed at and confirmed.",
+  trustTaughtHint: "Read from a byte you confirmed, or one Battery Hub watched for hours drain and charge like a battery.",
   apiOverlay: "Stream widget (OBS):",
   webhookTitle: "Smart plug / home automation",
   webhookHint: "When a device reaches the chosen point, JSON is sent to this address (a Home Assistant webhook, Shelly, a Tuya bridge…). The plug stops the charge; Battery Hub cannot itself.",
