@@ -47,6 +47,10 @@ struct Entry {
     /// Relative to the database folder.
     file: String,
     fetched_ms: u64,
+    /// The stored PNG has had its plain light background taken out. Pictures
+    /// stored before that are cleaned once, the next time they are read.
+    #[serde(default)]
+    cleaned: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -118,6 +122,99 @@ fn save(root: &Path, index: &Index) {
 const MAX_DECODE_SIDE: u32 = 4096;
 const MAX_DECODE_ALLOC: u64 = 64 * 1024 * 1024;
 
+/// A channel at or above this, on every channel, is background white.
+const LIGHT: u8 = 232;
+/// Share of the border that must be light before anything is taken out: a
+/// photo with a real backdrop keeps it.
+const LIGHT_BORDER_SHARE: f32 = 0.9;
+/// Left after cleaning, or the cleaning is undone: a white product on white.
+const MIN_KEPT_SHARE: f32 = 0.02;
+/// Transparent margin kept around the product after trimming.
+const TRIM_PADDING: u32 = 4;
+
+fn is_light(pixel: &image::Rgba<u8>) -> bool {
+    pixel.0[3] == 255 && pixel.0[..3].iter().all(|channel| *channel >= LIGHT)
+}
+
+/// A product shot on a plain light background, as a cutout: every light pixel
+/// that reaches the border through other light pixels becomes transparent,
+/// then the empty margin is trimmed. Light parts inside the product stay,
+/// since the fill cannot reach them. A picture without such a background, or
+/// one the fill would empty, comes back unchanged.
+fn cut_out(picture: image::DynamicImage) -> image::DynamicImage {
+    let mut rgba = picture.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    if width < 3 || height < 3 {
+        return picture;
+    }
+    let border: Vec<(u32, u32)> = (0..width)
+        .flat_map(|x| [(x, 0), (x, height - 1)])
+        .chain((1..height - 1).flat_map(|y| [(0, y), (width - 1, y)]))
+        .collect();
+    let light = border
+        .iter()
+        .filter(|(x, y)| is_light(rgba.get_pixel(*x, *y)))
+        .count();
+    if (light as f32) < border.len() as f32 * LIGHT_BORDER_SHARE {
+        return picture;
+    }
+
+    let mut stack: Vec<(u32, u32)> = border
+        .into_iter()
+        .filter(|(x, y)| is_light(rgba.get_pixel(*x, *y)))
+        .collect();
+    let mut cleared = 0u64;
+    while let Some((x, y)) = stack.pop() {
+        let pixel = rgba.get_pixel_mut(x, y);
+        if !is_light(pixel) {
+            continue;
+        }
+        pixel.0[3] = 0;
+        cleared += 1;
+        if x > 0 {
+            stack.push((x - 1, y));
+        }
+        if y > 0 {
+            stack.push((x, y - 1));
+        }
+        if x + 1 < width {
+            stack.push((x + 1, y));
+        }
+        if y + 1 < height {
+            stack.push((x, y + 1));
+        }
+    }
+    let area = u64::from(width) * u64::from(height);
+    if ((area - cleared) as f32) < area as f32 * MIN_KEPT_SHARE {
+        return picture;
+    }
+
+    let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
+    for (x, y, pixel) in rgba.enumerate_pixels() {
+        if pixel.0[3] > 0 {
+            left = left.min(x);
+            top = top.min(y);
+            right = right.max(x);
+            bottom = bottom.max(y);
+        }
+    }
+    let left = left.saturating_sub(TRIM_PADDING);
+    let top = top.saturating_sub(TRIM_PADDING);
+    let right = (right + TRIM_PADDING).min(width - 1);
+    let bottom = (bottom + TRIM_PADDING).min(height - 1);
+    image::DynamicImage::ImageRgba8(
+        image::imageops::crop_imm(&rgba, left, top, right - left + 1, bottom - top + 1).to_image(),
+    )
+}
+
+/// A stored product PNG with its light background taken out, as PNG.
+fn clean_png(png: &[u8]) -> Option<Vec<u8>> {
+    let picture = cut_out(image::load_from_memory(png).ok()?);
+    let mut out = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
 /// Any JPEG, PNG or WebP, scaled to fit `max_side` (never up), as PNG.
 pub fn to_png(bytes: &[u8], max_side: u32) -> Option<Vec<u8>> {
     // A small file can claim a huge size; refuse it before decoding instead
@@ -176,8 +273,15 @@ fn get_or_fetch(
     {
         let _guard = LOCK.lock().ok()?;
         let mut index = load(root);
-        if let Some(entry) = index.entries(kind).get(&id) {
+        if let Some(entry) = index.entries(kind).get(&id).cloned() {
             if let Ok(png) = std::fs::read(root.join(&entry.file)) {
+                if kind == Kind::Product && !entry.cleaned {
+                    let png = clean_png(&png).unwrap_or(png);
+                    let _ = std::fs::write(root.join(&entry.file), &png);
+                    index.entries(kind).insert(id, Entry { cleaned: true, ..entry });
+                    save(root, &index);
+                    return Some(png_uri(&png));
+                }
                 return Some(png_uri(&png));
             }
         }
@@ -187,7 +291,10 @@ fn get_or_fetch(
     }
 
     // The network is asked without holding the lock.
-    let png = fetch().and_then(|uri| uri_bytes(&uri)).and_then(|bytes| to_png(&bytes, kind.max_side()));
+    let png = fetch()
+        .and_then(|uri| uri_bytes(&uri))
+        .and_then(|bytes| to_png(&bytes, kind.max_side()))
+        .map(|png| if kind == Kind::Product { clean_png(&png).unwrap_or(png) } else { png });
 
     let _guard = LOCK.lock().ok()?;
     let mut index = load(root);
@@ -204,7 +311,13 @@ fn get_or_fetch(
     index.misses.remove(&id);
     index.entries(kind).insert(
         id,
-        Entry { brand: brand.trim().to_string(), model: model.trim().to_string(), file, fetched_ms: now_ms() },
+        Entry {
+            brand: brand.trim().to_string(),
+            model: model.trim().to_string(),
+            file,
+            fetched_ms: now_ms(),
+            cleaned: kind == Kind::Product,
+        },
     );
     save(root, &index);
     Some(png_uri(&png))
@@ -402,6 +515,86 @@ mod tests {
         let mut wide = std::io::Cursor::new(Vec::new());
         image::RgbImage::new(MAX_DECODE_SIDE + 1, 1).write_to(&mut wide, image::ImageFormat::Png).unwrap();
         assert!(to_png(&wide.into_inner(), 800).is_none());
+    }
+
+    fn png_of(picture: image::RgbaImage) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(picture)
+            .write_to(&mut out, image::ImageFormat::Png)
+            .unwrap();
+        out.into_inner()
+    }
+
+    /// A dark 40x20 product with a white window in it, on 100x100 white.
+    fn product_on_white() -> image::RgbaImage {
+        image::RgbaImage::from_fn(100, 100, |x, y| {
+            let body = (30..70).contains(&x) && (40..60).contains(&y);
+            let window = (45..55).contains(&x) && (45..55).contains(&y);
+            if body && !window {
+                image::Rgba([30, 30, 30, 255])
+            } else {
+                image::Rgba([250, 250, 250, 255])
+            }
+        })
+    }
+
+    #[test]
+    fn a_light_background_is_taken_out_and_trimmed() {
+        let clean = image::load_from_memory(&clean_png(&png_of(product_on_white())).unwrap())
+            .unwrap()
+            .to_rgba8();
+        assert_eq!(
+            clean.dimensions(),
+            (40 + 2 * TRIM_PADDING, 20 + 2 * TRIM_PADDING)
+        );
+        assert_eq!(clean.get_pixel(0, 0).0[3], 0, "background is transparent");
+        let centre = clean.get_pixel(clean.width() / 2, clean.height() / 2);
+        assert_eq!(
+            centre.0,
+            [250, 250, 250, 255],
+            "light inside the product stays"
+        );
+    }
+
+    #[test]
+    fn a_real_backdrop_or_an_all_white_picture_is_left_alone() {
+        let photo = image::RgbaImage::from_pixel(50, 50, image::Rgba([90, 120, 60, 255]));
+        assert_eq!(
+            image::load_from_memory(&clean_png(&png_of(photo)).unwrap())
+                .unwrap()
+                .width(),
+            50
+        );
+        let blank = image::RgbaImage::from_pixel(50, 50, image::Rgba([255, 255, 255, 255]));
+        let kept = image::load_from_memory(&clean_png(&png_of(blank)).unwrap())
+            .unwrap()
+            .to_rgba8();
+        assert_eq!(kept.get_pixel(0, 0).0[3], 255);
+    }
+
+    #[test]
+    fn a_picture_stored_before_cleaning_is_cleaned_once() {
+        let root = temp_root("clean");
+        let file = "products/acme__mouse.png";
+        std::fs::create_dir_all(root.join("products")).unwrap();
+        std::fs::write(root.join(file), png_of(product_on_white())).unwrap();
+        let mut index = Index::default();
+        index.products.insert(
+            "acme/mouse".into(),
+            Entry {
+                brand: "Acme".into(),
+                model: "Mouse".into(),
+                file: file.into(),
+                fetched_ms: 0,
+                cleaned: false,
+            },
+        );
+        save(&root, &index);
+        assert!(get_or_fetch(&root, Kind::Product, "Acme", "Mouse", || None).is_some());
+        assert!(load(&root).products["acme/mouse"].cleaned);
+        let stored = image::load_from_memory(&std::fs::read(root.join(file)).unwrap()).unwrap();
+        assert_eq!(stored.width(), 40 + 2 * TRIM_PADDING);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
