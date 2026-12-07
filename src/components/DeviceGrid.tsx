@@ -9,7 +9,7 @@ import type { BatteryReading, DeviceReading } from "../lib/bridge";
 import { rememberCharge, type ChargeMemory } from "../lib/chargeMemory";
 import { formatDuration, remainingEstimate } from "../lib/chargeStats";
 import { levelRange } from "../lib/history";
-import { forgetAutoImage, markAutoImage, type DeviceColour } from "../lib/deviceImage";
+import { autoImage, forgetAutoImage, markAutoImage, type DeviceColour } from "../lib/deviceImage";
 import { hasDeviceSettings } from "../lib/capabilities";
 import { deviceIdentity } from "../lib/identity";
 import type { useCardImages } from "../lib/images";
@@ -153,6 +153,7 @@ export function DeviceGrid({
               unverifiedLabel={t("unverified")}
               unverifiedHint={t("unverifiedHint")}
               image={cardImage}
+              imageAsBackdrop={!autoImage(clearImageKey)}
               onPickImage={(frame) => onPickCardImage(artwork, frame)}
               onClearImage={() => {
                 forgetAutoImage(clearImageKey);
@@ -162,8 +163,8 @@ export function DeviceGrid({
               clearImageLabel={t("removeCardImage")}
               colours={colours[artwork]}
               onPickColour={(colour) => {
-                void setCardImage(artwork, colour.image);
                 markAutoImage(artwork, colour.name);
+                void setCardImage(artwork, colour.image);
               }}
               colourLabel={t("cardColour")}
               batteryLevelLabel={t("batteryLevel")}

@@ -103,6 +103,8 @@ interface DeviceCardProps {
   unverifiedHint?: string;
   /** A backdrop of the user's own, cropped on import — see `lib/images.ts`. */
   image?: string;
+  /** False for a picture the app found itself: it stays in the small artwork frame. */
+  imageAsBackdrop?: boolean;
   /** Handed the card element, so the picture is cut to the frame it will fill. */
   onPickImage?: (frame: HTMLElement | null) => void;
   onClearImage?: () => void;
@@ -160,6 +162,7 @@ export function DeviceCard({
   unverifiedLabel,
   unverifiedHint,
   image,
+  imageAsBackdrop = true,
   onPickImage,
   onClearImage,
   pickImageLabel,
@@ -253,8 +256,9 @@ export function DeviceCard({
         .filter(Boolean)
         .join(" · ")
     : undefined;
-  const cutout = keepsCardBackground(image);
-  const imageStyle: CSSProperties | null = !image
+  const backdrop = imageAsBackdrop ? image : undefined;
+  const cutout = keepsCardBackground(backdrop);
+  const imageStyle: CSSProperties | null = !backdrop
     ? null
     : cutout
       ? {
@@ -264,7 +268,7 @@ export function DeviceCard({
             " color-mix(in srgb, var(--ui-surface) 42%, transparent) 36%," +
             " color-mix(in srgb, var(--ui-surface) 48%, transparent) 64%," +
             " color-mix(in srgb, var(--ui-surface) 88%, transparent))," +
-            `url(${image})`,
+            `url(${backdrop})`,
           backgroundRepeat: "no-repeat",
           backgroundPosition: "center",
           backgroundSize: "auto, contain",
@@ -274,7 +278,7 @@ export function DeviceCard({
             "linear-gradient(180deg," +
             " color-mix(in srgb, var(--color-ink-850) 50%, transparent)," +
             " color-mix(in srgb, var(--color-ink-850) 84%, transparent))," +
-            `url(${image})`,
+            `url(${backdrop})`,
           backgroundSize: "cover",
           backgroundPosition: "center",
         };
@@ -283,7 +287,7 @@ export function DeviceCard({
     <article
       ref={frame}
       aria-labelledby={nameId}
-      className={`device-card card-enter group${image ? " has-image" : ""}${cutout ? " has-cutout" : ""}`}
+      className={`device-card card-enter group${backdrop ? " has-image" : ""}${cutout ? " has-cutout" : ""}`}
       data-state={!online ? (device.present ? "detected" : "offline") : device.full ? "full" : device.charging ? "charging" : isLow(device) ? "low" : "normal"}
       style={{
         "--device-accent": accent,

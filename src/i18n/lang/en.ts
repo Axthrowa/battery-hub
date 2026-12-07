@@ -108,6 +108,7 @@ const en: Record<keyof typeof tr, string> = {
   gameExeInvalid: "An .exe file name only (no path).",
   done: "Done",
   close: "Close",
+  minimize: "Minimize",
   language: "Language",
   pollInterval: "Refresh Interval",
   pollIntervalHint: "Base interval; open dashboard and connected devices refresh faster",

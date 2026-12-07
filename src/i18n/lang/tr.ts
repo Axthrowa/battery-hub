@@ -106,6 +106,7 @@ const tr = {
   gameExeInvalid: "Yalnızca .exe dosya adı (yol olmadan).",
   done: "Bitti",
   close: "Kapat",
+  minimize: "Küçült",
   language: "Dil",
   pollInterval: "Yenileme Sıklığı",
   pollIntervalHint: "Temel aralık; açık pencere ve bağlı cihazlar daha sık yenilenir",

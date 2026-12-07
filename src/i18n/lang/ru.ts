@@ -108,6 +108,7 @@ const ru: Record<keyof typeof tr, string> = {
   gameExeInvalid: "Только имя файла .exe (без пути).",
   done: "Готово",
   close: "Закрыть",
+  minimize: "Свернуть",
   language: "Язык",
   pollInterval: "Интервал обновления",
   pollIntervalHint: "Базовый интервал; при открытой панели и подключённых устройствах обновление идёт чаще",

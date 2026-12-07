@@ -108,6 +108,7 @@ const de: Record<keyof typeof tr, string> = {
   gameExeInvalid: "Nur ein .exe-Dateiname (ohne Pfad).",
   done: "Fertig",
   close: "Schließen",
+  minimize: "Minimieren",
   language: "Sprache",
   pollInterval: "Aktualisierungsintervall",
   pollIntervalHint: "Grundintervall; bei geöffnetem Fenster und verbundenen Geräten wird öfter aktualisiert",

@@ -1,5 +1,7 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useTranslation } from "react-i18next";
+import { isTauri } from "../lib/bridge";
 import appIcon from "../../src-tauri/icons/128x128.png";
 
 function GaugeIcon() {
@@ -33,7 +35,8 @@ export function AppHeader({
 }) {
   const { t } = useTranslation();
   return (
-    <header className="app-header">
+    // The window has no system title bar: the header is what moves it.
+    <header className="app-header" data-tauri-drag-region="deep">
       <div className="app-brand">
         <span className="app-mark" aria-hidden="true">
           <img src={appIcon} alt="" width={43} height={43} draggable={false} />
@@ -62,6 +65,32 @@ export function AppHeader({
         >
           <GearIcon />
         </button>
+        {isTauri ? (
+          <span className="window-controls">
+            <button
+              type="button"
+              onClick={() => void getCurrentWindow().minimize()}
+              className="window-button"
+              aria-label={t("minimize")}
+              title={t("minimize")}
+            >
+              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                <path d="M2 6h8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={() => void getCurrentWindow().close()}
+              className="window-button is-close"
+              aria-label={t("close")}
+              title={t("close")}
+            >
+              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                <path d="m2.5 2.5 7 7m0-7-7 7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+              </svg>
+            </button>
+          </span>
+        ) : null}
       </div>
     </header>
   );

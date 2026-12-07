@@ -12,6 +12,7 @@
     "core:window:allow-set-focus",
     "core:window:allow-start-dragging",
     "core:window:allow-close",
+    "core:window:allow-minimize",
     "notification:default",
     "core:window:allow-set-size",
     "allow-scan-devices",

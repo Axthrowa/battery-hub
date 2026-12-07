@@ -21,7 +21,7 @@
         "resizable": true,
         "visible": false,
         "center": true,
-        "decorations": true,
+        "decorations": false,
         "skipTaskbar": false,
         "backgroundColor": "#08090B"
       }
