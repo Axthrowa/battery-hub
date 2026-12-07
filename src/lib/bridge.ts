@@ -158,6 +158,20 @@ export interface MouseChange {
 export const setExperimentalDevices = (enabled: boolean) =>
   safeInvoke<void>("set_experimental_devices", { enabled });
 
+/** What the passive learner is doing for one device it watches. */
+export interface Learning {
+  vendorId: number;
+  productId: number;
+  watching: number;
+  falls: number;
+  charged: boolean;
+  hoursWatched: number;
+  hoursNeeded: number;
+  stopped: boolean;
+}
+
+export const assistantStatus = () => safeInvoke<Learning[]>("assistant_status");
+
 /** Writes the device report to the desktop; resolves to its path. */
 export const createDeviceReport = () => invoke<string>("create_device_report");
 

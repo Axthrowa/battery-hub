@@ -14,6 +14,15 @@ function GaugeIcon() {
   );
 }
 
+function AssistantIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3v2m0 14v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M3 12h2m14 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+      <circle cx="12" cy="12" r="4" />
+    </svg>
+  );
+}
+
 function GearIcon() {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -27,9 +36,11 @@ function GearIcon() {
 }
 
 export function AppHeader({
+  onOpenAssistant,
   onOpenPolling,
   onOpenSettings,
 }: {
+  onOpenAssistant: () => void;
   onOpenPolling: () => void;
   onOpenSettings: () => void;
 }) {
@@ -47,6 +58,15 @@ export function AppHeader({
         </div>
       </div>
       <div className="app-header-actions">
+        <button
+          type="button"
+          onClick={onOpenAssistant}
+          className="icon-button"
+          aria-label={t("assistant")}
+          title={t("assistant")}
+        >
+          <AssistantIcon />
+        </button>
         <button
           type="button"
           onClick={onOpenPolling}

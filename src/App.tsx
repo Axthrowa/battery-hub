@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AddDeviceModal } from "./components/AddDeviceModal";
 import { AppFooter } from "./components/AppFooter";
 import { AppHeader } from "./components/AppHeader";
+import { AssistantModal } from "./components/AssistantModal";
 import { ChargeStatsModal } from "./components/ChargeStatsModal";
 import { DeviceGrid } from "./components/DeviceGrid";
 import { DeviceSettingsModal } from "./components/DeviceSettingsModal";
@@ -41,6 +42,7 @@ export default function App() {
   const [statsHold, setStatsHold] = useState<DeviceReading | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pollingOpen, setPollingOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [cropping, setCropping] = useState<{
     file: File;
@@ -166,7 +168,11 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <AppHeader onOpenPolling={() => setPollingOpen(true)} onOpenSettings={openSettings} />
+      <AppHeader
+        onOpenAssistant={() => setAssistantOpen(true)}
+        onOpenPolling={() => setPollingOpen(true)}
+        onOpenSettings={openSettings}
+      />
 
       <main className="contents">
       <OverviewPanel
@@ -209,6 +215,11 @@ export default function App() {
       />
 
       <PollingTestModal open={pollingOpen} onClose={() => setPollingOpen(false)} />
+      <AssistantModal
+        open={assistantOpen}
+        onClose={() => setAssistantOpen(false)}
+        devices={visibleDevices(devices)}
+      />
       <SettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}

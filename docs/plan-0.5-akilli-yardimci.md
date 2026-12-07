@@ -182,7 +182,7 @@ Her faz tek başına yayınlanabilir. Her fazın sonunda Rust ve vitest testleri
 | **3 — Doğruluk denetçisi** ✅ | Sıçrama ve kaynak çelişkisi kontrolü, `confidence` alanı, "Emin değil" rozeti, bildirim/tepsi/API `low` kapısı. Donma ve sabit değer kontrolü bilerek yok: gerçekten %1'de duran cihazın uyarısını susturur | `plausibility.rs`, `merge.rs`, `reading.rs`, `api.rs`, `DeviceGrid.tsx` | Sıçrama ve çelişki senaryoları testte doğru puanı alıyor |
 | **4 — Pasif öğrenici** ✅ (feature raporları) | Yalnızca descriptor'ın bildirdiği Feature raporları, yalnızca vendor sayfaları, okuyucusu olmayan ve seviyesi olmayan cihazlar. 6 saat içinde en az 2 düşüş + şarjda artış gören tek bayt `learned` kaydına girer. Input raporları ertelendi: cihaz onları kendiliğinden nadiren gönderir, sürekli dinleyen bir iş parçacığı gerekir | `autolearn.rs`, `hid_descriptor.rs`, `poll.rs` | Puanlama testlerle sınandı; gerçek cihazda doğrulama bekliyor |
 | **5 — Görsel hattı** ✅ (zemin temizleme) | Kenara bağlı açık zemin saydam, boş kenar kırpılır; diskteki eski resimler bir kez temizlenir. 3 aday + seçici ve JSON kaynak listesi yapılmadı: güvenilir kaynak (markanın kendi sitesi) zaten tek resim veriyor, diğer adaylar Wikimedia'dan gelir ve çevre birimlerinde çoğunlukla yanlıştır. Kullanıcı kendi resmini ve renk varyantını zaten seçebiliyor | `image_db.rs` | Beyaz zeminli resim saydam PNG olarak kaydediliyor (testli) |
-| **6 — Yardımcı paneli** | Arayüz, i18n (5 dil) | `AssistantPanel.tsx` (yeni), `src/i18n/lang/*` | Her cihazın durumu ve gerekçesi panelde görünüyor |
+| **6 — Yardımcı paneli** ✅ | Başlıktaki düğmeden açılan panel: her cihaz için okunuyor (yüzde + güven) / emin değil (gerekçe) / öğreniyor (izlenen bayt, düşüş, şarj, saat) / öğrenme durduruldu / pil baytı yok / okunamıyor; cihaz raporu düğmesi; 5 dil. "Bu değer doğru / yanlış" düğmeleri ve resim adayları yapılmadı: onay, öğrenilen kaydı zaten kalıcı yapan `learned` akışıyla çakışır | `AssistantModal.tsx`, `commands.rs` (`assistant_status`), `autolearn.rs` (`status`) | Her cihazın durumu ve gerekçesi panelde görünüyor |
 | **7 — Topluluk döngüsü** | Öneri betiği, imzalı ilk katalog | `scripts/build-locations.py`, `catalog/` | Katalogda ilk doğrulanmış kayıt var |
 
 Sıra gerekçesi: Faz 0–2 ucuz ve bugünkü hataları kapatıyor. Faz 3, Faz 4'ün temeli: öğrenici "muhtemel" kararını denetçinin puanıyla veriyor. Görseller bağımsız; istenirse paralel yürür.
@@ -192,11 +192,18 @@ Sıra gerekçesi: Faz 0–2 ucuz ve bugünkü hataları kapatıyor. Faz 3, Faz 4
 | Risk | Önlem |
 |---|---|
 | Otomatik öğrenme yanlış baytı kabul eder | Yalnızca okuma; çok koşullu puan; "muhtemel" aşamasında bildirim yok; yön değişimi kanıtı şartı |
-| Pasif okuma CPU ya da pil tüketir | Yalnızca okuyucusuz alıcılar izlenir; aday sayısı sınırlı; cihaz uykudayken gözlem durur |
+| Pasif okuma CPU ya da pil tüketir | Yalnızca okuyucusuz alıcılar izlenir; aday sayısı sınırlı; cihaz uykudayken gözlem durur; örnekleme en sık 5 dakikada bir |
+| Bilinmeyen cihaza GET_FEATURE gönderilir | Yalnızca descriptor'ın bildirdiği Feature raporları; okumadan hemen sonra iki kez kaybolan cihaz kalıcı olarak bırakılır; Ayarlar > Genel'de "Cihazları kendiliğinden öğren" kapatılabilir. Sıfır değil: GET_FEATURE standart bir istek olsa da kötü yazılmış bir firmware'i bir kez takabilir |
+| Öğrenme yeniden başlatmada sıfırlanır | İzleme serisi `autolearn.json` içinde saklanır (cihaz başına en çok 200 nokta) |
+| Gerçek düşüş "emin değil" görünür | Düşüşten sonra seviye 3 okuma boyunca ±3 içinde kalırsa düşüş kabul edilir; kısmi anlık görüntüler pencereye eklenmez. Kalan: denetçinin penceresi bellekte, yeniden başlatmada sıfırlanır |
+| Bluetooth sürücüsünün "Microsoft" adı marka olur | Hem Windows pil yolunda hem AEP envanterinde, adında Microsoft/Surface/Xbox geçmeyen cihazlarda atılır |
+| Zemin temizleme ürünün açık renkli kenarını siler | Yalnızca zemin rengine ±6 yakın pikseller silinir. Kalan: zeminle aynı renkteki ürün kenarı yine silinebilir |
 | Input raporu okumak diğer uygulamaların girdisini çalar | Windows'ta HID okuma paylaşımlıdır, rapor kaybolmaz. Yine de pilot cihazda doğrulanacak |
 | Resim telif sorunu | Resimler yalnızca yerelde tutulur; kaynak marka sitesi ya da Wikimedia; dağıtılmaz |
 | Topluluk kaydı kötü niyetli olur | Kayıtlar yalnızca veri içerir; en az 3 bağımsız kayıt; insan incelemesi; imza; sürüm geri alınamaz (mevcut kural) |
 | Gizlilik | Paylaşım açık onaya bağlı; seri numarası ve yol paylaşılmaz (`report.rs` kuralı korunur) |
+
+Riskler sıfıra inmez: hiçbir değişiklik gerçek donanımda denenmedi; testler yalnızca kayıtlı raporlar ve sentetik serilerle yapıldı.
 
 ## 7. Açık kararlar
 
