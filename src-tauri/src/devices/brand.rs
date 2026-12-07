@@ -143,10 +143,27 @@ impl Brand {
             .map(|(_, slug)| Self::new(*slug))
     }
 
+    /// Vendor IDs that cheap peripherals borrow. An "F108Pro Dongle" keyboard
+    /// receiver enumerates as Apple's 05AC; Apple's own hardware always says
+    /// Apple or names an Apple product, so the ID only counts when it does.
+    const BORROWED_VIDS: &[u16] = &[0x05AC];
+
     /// The vendor ID when it is known, the strings otherwise. Prefer this over
     /// `classify` wherever a vendor ID is in reach.
     pub fn identify(vendor_id: u16, manufacturer: &str, product: &str) -> Self {
-        Self::from_vendor_id(vendor_id).unwrap_or_else(|| Self::classify(manufacturer, product))
+        let named = || Self::classify(manufacturer, product);
+        match Self::from_vendor_id(vendor_id) {
+            Some(vendor) if Self::BORROWED_VIDS.contains(&vendor_id) => {
+                let named = named();
+                if named == vendor {
+                    vendor
+                } else {
+                    named
+                }
+            }
+            Some(vendor) => vendor,
+            None => named(),
+        }
     }
 
     /// Infer brand from manufacturer / product strings (any vendor).
@@ -176,6 +193,10 @@ impl Brand {
             ("gamesir", "gamesir"),
             ("flydigi", "flydigi"),
             ("apple", "apple"),
+            ("magic keyboard", "apple"),
+            ("magic mouse", "apple"),
+            ("magic trackpad", "apple"),
+            ("airpods", "apple"),
             ("samsung", "samsung"),
             ("jbl", "jbl"),
             ("harman", "jbl"),
@@ -382,6 +403,20 @@ mod tests {
         assert_eq!(Brand::classify("", "Aula F75 Keyboard").label(), "Aula");
         assert_eq!(Brand::classify("", "Razer BlackShark V2").label(), "Razer");
         assert_eq!(Brand::classify("HP Inc.", "Wireless Mouse").label(), "HP");
+    }
+
+    #[test]
+    fn a_borrowed_vendor_id_needs_the_strings_to_agree() {
+        // From a device report: a keyboard receiver on Apple's vendor ID.
+        let clone = Brand::identify(0x05AC, "(Standart sistem aygıtları)", "F108Pro Dongle");
+        assert_eq!(clone.label(), "Device");
+        assert_eq!(
+            Brand::identify(0x05AC, "Apple Inc.", "Magic Keyboard").label(),
+            "Apple"
+        );
+        assert_eq!(Brand::identify(0x05AC, "", "Magic Mouse").label(), "Apple");
+        // Vendor IDs nobody borrows still win over the strings.
+        assert_eq!(Brand::identify(0x1532, "", "USB Receiver").label(), "Razer");
     }
 
     #[test]

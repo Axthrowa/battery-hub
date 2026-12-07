@@ -96,7 +96,7 @@ Kaynaklar güven sırasıyla kullanılır. Her sonuç kaynağını ve güvenini 
 2. Yerel katalog donanım kimliği (`device-catalog.json`).
 3. Bluetooth adı / Windows kapsayıcı (container) adı.
 4. Topluluk kataloğundaki ad.
-5. Çevrimdışı `usb.ids` üretici adı. Paketlenir; build sırasında yalnızca HID cihaz sınıfında görülen VID'lere indirilerek küçültülür.
+5. ~~Çevrimdışı `usb.ids` üretici adı.~~ **Faz 1'de vazgeçildi:** ucuz 2.4G alıcıların VID'i `usb.ids` içinde çip üreticisine kayıtlıdır (`258A` SINO WEALTH, `3554` CompX). Bu adlar perakende marka değildir; `credible_manufacturer` onları zaten bilerek reddediyor.
 6. HID metinleri.
 
 Kurallar:
@@ -176,8 +176,8 @@ Her faz tek başına yayınlanabilir. Her fazın sonunda Rust ve vitest testleri
 
 | Faz | Kapsam | Ana dosyalar | Bitti sayılır |
 |---|---|---|---|
-| **0 — Temizlik** | 0.4.0 değişikliklerini commit et; bulgu 5, 7 ve 9'u düzelt | `brand.rs`, `windows_battery.rs` | F108 kartında "(Standart sistem aygıtları)" yok; TF-Y01 Microsoft değil |
-| **1 — Kimlik çözücü** | A motoru, `usb.ids` alt kümesi, VID çelişki kuralı | `identity.rs` (yeni), `brand.rs`, `merge.rs`, `scripts/build-usb-ids.py` | F108 Apple görünmüyor; raporda her kartın kimlik kaynağı yazıyor |
+| **0 — Temizlik** ✅ | 0.4.0 değişikliklerini commit et; bulgu 5, 7 ve 9'u düzelt | `brand.rs`, `windows_battery.rs` | F108 kartında "(Standart sistem aygıtları)" yok; TF-Y01 Microsoft değil |
+| **1 — Kimlik çözücü** ✅ | Ödünç VID kuralı (`05AC`), Apple ürün adı kuralları. `usb.ids` ve ayrı `identity.rs` gerekmedi | `brand.rs` | F108 Apple görünmüyor |
 | **2 — Replay testleri** | Cihaz raporlarını fixture'a çevir, okuyucuları descriptor'la sına | `src-tauri/tests/fixtures/*.json` | 0.4.0 YXT %1 hatası bir testle yakalanıyor |
 | **3 — Doğruluk denetçisi** | C motoru, `confidence` alanı, "emin değil" rozeti, bildirim kapısı | `plausibility.rs` (yeni), `reading.rs`, `notify.rs`, `DeviceCard.tsx`, `api.rs` | Sentetik sıçrama ve donma senaryoları testte doğru puanı alıyor |
 | **4 — Pasif öğrenici** | B motoru, input rapor gözlemi, aşamalar | `autolearn.rs` (yeni), `discover.rs`, `learned.rs` | Bir test cihazında (YXT ya da F108) elle onay olmadan "muhtemel" aşamasına ulaşılıyor |
@@ -202,5 +202,5 @@ Sıra gerekçesi: Faz 0–2 ucuz ve bugünkü hataları kapatıyor. Faz 3, Faz 4
 
 1. Otomatik öğrenilen değer ilk gösterimde **yüzde olarak mı** görünsün ("≈ %62 · öğreniyor"), yoksa doğrulanana kadar **gizli mi** kalsın?
 2. "Doğrulandı" için kullanıcı onayı **hiç istenmesin mi**, yoksa tek tıklık onay her zaman sunulsun mu?
-3. `usb.ids` (yaklaşık 1,5 MB; alt küme yaklaşık 100 KB) **paketlensin mi**, yoksa ilk ihtiyaçta indirilsin mi?
+3. ~~`usb.ids` paketlensin mi?~~ Kapandı: hayır (bkz. A.5).
 4. Topluluk kataloğunu **kim imzalayacak**? Bugünkü anahtar güncelleyici anahtarıyla aynı.
