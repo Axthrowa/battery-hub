@@ -190,6 +190,11 @@ fn push_unique(out: &mut Vec<DeviceReading>, device: DeviceReading) {
         return;
     }
     if let Some(existing) = out.iter_mut().find(|d| same_device(d, &device)) {
+        // Two sources reading one device ten points apart: one of them is wrong.
+        let disagree = matches!(
+            (existing.ok, device.ok, existing.percent, device.percent),
+            (true, true, Some(a), Some(b)) if a.abs_diff(b) > 10
+        );
         // Prefer a successful SOC reading over presence-only / weaker sources.
         let replace = match (existing.ok, device.ok) {
             (false, true) => true,
@@ -213,6 +218,9 @@ fn push_unique(out: &mut Vec<DeviceReading>, device: DeviceReading) {
             *existing = replacement;
         } else {
             enrich_identity(existing, &device);
+        }
+        if disagree && !existing.doubts.contains(&super::plausibility::DOUBT_SOURCES) {
+            existing.doubts.push(super::plausibility::DOUBT_SOURCES);
         }
         return;
     }

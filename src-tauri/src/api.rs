@@ -55,7 +55,8 @@ pub(crate) struct PublicDevice {
     pub(crate) percent: Option<u8>,
     pub(crate) charging: bool,
     pub(crate) full: bool,
-    /// Below its warning level, the same test the toast uses.
+    /// Below its warning level, the same test the toast uses. Never set by a
+    /// level Battery Hub doubts (see `confidence`).
     pub(crate) low: bool,
     pub(crate) low_threshold: u8,
     /// An estimate from the device's own measured use; absent until that
@@ -64,6 +65,8 @@ pub(crate) struct PublicDevice {
     pub(crate) transport: String,
     /// The firmware version, where the vendor protocol reports one.
     pub(crate) firmware: Option<String>,
+    /// 0-100, how far `percent` can be believed; below 50 it is doubtful.
+    pub(crate) confidence: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -183,11 +186,12 @@ pub(crate) fn public_device(device: &DeviceReading) -> PublicDevice {
         percent,
         charging: device.ok && device.charging && !device.full,
         full: device.ok && device.full,
-        low: percent.is_some_and(|level| level < threshold),
+        low: !device.unverified && percent.is_some_and(|level| level < threshold),
         low_threshold: threshold,
         estimated_minutes_left: estimated_minutes_left(device),
         transport: device.transport.clone(),
         firmware: device.firmware.clone(),
+        confidence: device.confidence.filter(|_| percent.is_some()),
     }
 }
 

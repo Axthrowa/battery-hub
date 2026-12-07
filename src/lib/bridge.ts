@@ -54,6 +54,10 @@ export interface DeviceReading {
   taught: boolean;
   /** That byte has since stopped moving — shown, but not as a measurement. */
   unverified: boolean;
+  /** 0-100, how far the level can be believed; below 50 `unverified` is set. */
+  confidence?: number | null;
+  /** Why it is doubted: "jump", "sourcesDisagree", "stale" (a taught byte gone still). */
+  doubts?: string[];
   /** How far the reading can be trusted; see `devices/trust.rs`. */
   trust?: DeviceTrust;
   /** Which kind of source produced this: 40 vendor, 30 descriptor, 20 taught, 10 generic. */

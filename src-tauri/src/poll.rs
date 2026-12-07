@@ -60,6 +60,7 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
                 return;
             }
             let mut displayed = devices::overlay_previous(partial, previous.as_ref());
+            devices::plausibility::apply(&mut displayed, false);
             devices::keep_known_names(&mut displayed);
             name_system_battery(&shared, &mut displayed);
             *shared.last_snapshot.locked() = Some(displayed.clone());
@@ -74,6 +75,7 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
         devices::keep_known_names(&mut snapshot);
         name_system_battery(&shared, &mut snapshot);
         apply_charge_state(&app, &shared, &mut snapshot);
+        devices::plausibility::apply(&mut snapshot, true);
         for d in &snapshot.devices {
             let line = match (d.ok, d.percent) {
                 (true, Some(p)) => format!(

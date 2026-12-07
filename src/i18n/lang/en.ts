@@ -392,6 +392,9 @@ const en: Record<keyof typeof tr, string> = {
   deviceName: "Device name",
   deviceNameHint: "Receivers usually report a generic name - type the real device name",
   fullyCharged: "Fully charged",
+  doubtful: "Doubtful",
+  doubtJump: "The level fell too fast between two readings while off the cable",
+  doubtSourcesDisagree: "Two sources read different levels for this device",
   unverified: "Unconfirmed",
   unverifiedHint:
     "This value has not moved in hours — the taught byte may not be a battery level",

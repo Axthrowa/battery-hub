@@ -1,0 +1,203 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
+//! How far a level can be believed, judged from what it does rather than who
+//! read it. `trust` says which kind of source answered; this looks at the
+//! numbers themselves: a level that falls 40 points between two polls while
+//! the device is off the cable, or two sources that disagree about the same
+//! device, is shown as doubtful and kept out of alerts and the tray.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Mutex, OnceLock};
+
+use super::trust::Trust;
+use super::{DeviceReading, DeviceSnapshot};
+
+/// Polls remembered per device. A jump stays held against a reading this long.
+const WINDOW: usize = 6;
+/// Points a level may fall between two polls off the cable. A 15-minute poll
+/// on a device that lasts a day moves about 1 point.
+const MAX_DROP: u8 = 15;
+/// Below this the reading is doubtful: not alerted, not drawn in the tray.
+pub const DOUBTFUL_BELOW: u8 = 50;
+
+pub const DOUBT_JUMP: &str = "jump";
+pub const DOUBT_SOURCES: &str = "sourcesDisagree";
+pub const DOUBT_STALE: &str = "stale";
+
+#[derive(Clone, Copy)]
+struct Sample {
+    percent: u8,
+    on_cable: bool,
+}
+
+fn history() -> &'static Mutex<HashMap<String, VecDeque<Sample>>> {
+    static HISTORY: OnceLock<Mutex<HashMap<String, VecDeque<Sample>>>> = OnceLock::new();
+    HISTORY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn key(device: &DeviceReading) -> String {
+    device
+        .history_key
+        .clone()
+        .filter(|key| !key.is_empty())
+        .unwrap_or_else(|| {
+            format!(
+                "{}|{}|{}",
+                device.brand_label, device.device_id, device.product
+            )
+        })
+}
+
+fn base(trust: Trust) -> u8 {
+    match trust {
+        Trust::Proven => 90,
+        Trust::Taught => 80,
+        Trust::Standard => 75,
+        Trust::Documented => 70,
+    }
+}
+
+/// A fall too steep for a device that is off the cable, anywhere in `window`.
+fn jumped(window: &VecDeque<Sample>) -> bool {
+    window
+        .iter()
+        .zip(window.iter().skip(1))
+        .any(|(before, after)| {
+            !before.on_cable
+                && !after.on_cable
+                && before.percent.saturating_sub(after.percent) > MAX_DROP
+        })
+}
+
+fn judge(device: &mut DeviceReading, window: &VecDeque<Sample>) {
+    if device.unverified && !device.doubts.contains(&DOUBT_STALE) {
+        device.doubts.push(DOUBT_STALE);
+    }
+    if jumped(window) {
+        device.doubts.push(DOUBT_JUMP);
+    }
+    let mut score = base(device.trust);
+    for doubt in &device.doubts {
+        score = score.saturating_sub(match *doubt {
+            DOUBT_JUMP => 45,
+            DOUBT_SOURCES => 30,
+            _ => 60,
+        });
+    }
+    device.confidence = Some(score);
+    if score < DOUBTFUL_BELOW {
+        device.unverified = true;
+    }
+}
+
+/// Score every level in the snapshot. `record` adds this poll to each
+/// device's window; interim snapshots are judged without counting twice.
+pub fn apply(snapshot: &mut DeviceSnapshot, record: bool) {
+    let mut history = match history().lock() {
+        Ok(history) => history,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    for device in &mut snapshot.devices {
+        let Some(percent) = device.percent.filter(|_| device.ok) else {
+            device.confidence = None;
+            continue;
+        };
+        let sample = Sample {
+            percent,
+            on_cable: device.charging || device.full,
+        };
+        let window = history.entry(key(device)).or_default();
+        let mut view = window.clone();
+        view.push_back(sample);
+        while view.len() > WINDOW {
+            view.pop_front();
+        }
+        judge(device, &view);
+        if record {
+            *window = view;
+        }
+    }
+    // `online` is the answering devices again, without their pictures.
+    snapshot.online = snapshot
+        .devices
+        .iter()
+        .filter(|device| device.ok)
+        .cloned()
+        .map(|mut device| {
+            device.image = None;
+            device
+        })
+        .collect();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::devices::Brand;
+
+    fn window(levels: &[(u8, bool)]) -> VecDeque<Sample> {
+        levels
+            .iter()
+            .map(|&(percent, on_cable)| Sample { percent, on_cable })
+            .collect()
+    }
+
+    fn reading(trust: Trust) -> DeviceReading {
+        let mut reading = DeviceReading::ok(Brand::new("x"), "x", "2.4 GHz", 40, false);
+        reading.trust = trust;
+        reading
+    }
+
+    #[test]
+    fn a_steep_fall_off_the_cable_is_doubtful() {
+        let mut device = reading(Trust::Proven);
+        judge(
+            &mut device,
+            &window(&[(45, false), (44, false), (1, false)]),
+        );
+        assert_eq!(device.doubts, vec![DOUBT_JUMP]);
+        assert!(device.confidence.unwrap() < DOUBTFUL_BELOW);
+        assert!(device.unverified);
+    }
+
+    #[test]
+    fn a_steady_drain_and_a_cable_pull_are_believed() {
+        let mut device = reading(Trust::Standard);
+        judge(
+            &mut device,
+            &window(&[(80, false), (79, false), (77, false)]),
+        );
+        assert!(device.doubts.is_empty());
+        assert_eq!(device.confidence, Some(75));
+        assert!(!device.unverified);
+
+        // A level that settles when the cable comes out is not a jump.
+        let mut device = reading(Trust::Standard);
+        judge(
+            &mut device,
+            &window(&[(100, true), (70, false), (69, false)]),
+        );
+        assert!(device.doubts.is_empty());
+    }
+
+    #[test]
+    fn disagreeing_sources_doubt_all_but_a_proven_reader() {
+        let mut documented = reading(Trust::Documented);
+        documented.doubts.push(DOUBT_SOURCES);
+        judge(&mut documented, &window(&[(40, false)]));
+        assert!(documented.unverified);
+
+        let mut proven = reading(Trust::Proven);
+        proven.doubts.push(DOUBT_SOURCES);
+        judge(&mut proven, &window(&[(40, false)]));
+        assert!(!proven.unverified);
+        assert_eq!(proven.confidence, Some(60));
+    }
+
+    #[test]
+    fn a_stale_taught_byte_says_why() {
+        let mut taught = reading(Trust::Taught);
+        taught.unverified = true;
+        judge(&mut taught, &window(&[(40, false)]));
+        assert_eq!(taught.doubts, vec![DOUBT_STALE]);
+    }
+}

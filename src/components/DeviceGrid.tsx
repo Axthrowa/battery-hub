@@ -121,6 +121,10 @@ export function DeviceGrid({
           const clearImageKey = stableCardImage
             ? artwork
             : legacyKeys.find((key) => cardImageFor(key)) ?? artwork;
+          // A level that misbehaves says why; a taught byte gone still keeps its own hint.
+          const doubts = (device.doubts ?? []).flatMap((doubt) =>
+            doubt === "jump" ? [t("doubtJump")] : doubt === "sourcesDisagree" ? [t("doubtSourcesDisagree")] : [],
+          );
           const samples = device.historyKey ? history[device.historyKey] : undefined;
           const range = samples ? levelRange(samples, Date.now() - TREND_DAYS * 86_400_000) : null;
           // Only while it is running on its own battery, and only from its own measured use.
@@ -150,8 +154,8 @@ export function DeviceGrid({
               onClearLogo={() => void clearLogo(clearLogoKey)}
               pickLogoLabel={t("pickLogo")}
               clearLogoLabel={t("removeLogo")}
-              unverifiedLabel={t("unverified")}
-              unverifiedHint={t("unverifiedHint")}
+              unverifiedLabel={doubts.length ? t("doubtful") : t("unverified")}
+              unverifiedHint={doubts.length ? doubts.join(" · ") : t("unverifiedHint")}
               image={cardImage}
               imageAsBackdrop={!autoImage(clearImageKey)}
               onPickImage={(frame) => onPickCardImage(artwork, frame)}

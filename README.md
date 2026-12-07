@@ -437,6 +437,10 @@ therefore needs a token.
 - `low` means below the device's own `lowThreshold`, the same test the toast
   uses.
 - `estimatedMinutesLeft` is an estimate from the device's own measured use.
+- `confidence` (0-100) is how far `percent` can be believed, from what the
+  level does: a fall too steep for a device off the cable, or two sources that
+  disagree, lowers it. Below 50 the card says so, and `low`, the toast and the
+  tray ignore that level.
   It is `null` until enough use has been measured, and while the device
   charges.
 - `lowest` is the lowest `percent` of all devices, or `null`.

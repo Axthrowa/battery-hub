@@ -333,6 +333,7 @@ mod tests {
                 estimated_minutes_left: None,
                 transport: "2.4 GHz".into(),
                 firmware: None,
+                confidence: None,
             }],
         };
         let out = messages(&state);

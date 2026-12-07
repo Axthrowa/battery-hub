@@ -64,6 +64,11 @@ pub struct DeviceReading {
     /// A taught byte that has stopped looking like a reading: same report, poll
     /// after poll, for hours. Shown, but not as a measurement.
     pub unverified: bool,
+    /// 0-100: how far the level can be believed, from what it does (see
+    /// `plausibility`). `None` without a level.
+    pub confidence: Option<u8>,
+    /// Why the confidence is lowered: `jump`, `sourcesDisagree`, `stale`.
+    pub doubts: Vec<&'static str>,
     /// Which kind of source produced this, one of the `RANK_*` constants.
     pub rank: u8,
     /// How far the reading can be trusted, for the badge on the card.
@@ -184,6 +189,8 @@ impl DeviceReading {
             present: true,
             taught: false,
             unverified: false,
+            confidence: None,
+            doubts: Vec::new(),
             rank: RANK_GENERIC,
             vendor_id: 0,
             product_id: 0,
@@ -348,6 +355,8 @@ impl DeviceReading {
             present,
             taught: false,
             unverified: false,
+            confidence: None,
+            doubts: Vec::new(),
             rank: RANK_GENERIC,
             vendor_id: 0,
             product_id: 0,

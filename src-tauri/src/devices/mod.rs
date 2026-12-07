@@ -37,6 +37,7 @@ mod windows_battery;
 mod known_names;
 mod merge;
 mod poll;
+pub mod plausibility;
 mod reading;
 #[cfg(test)]
 mod replay_tests;

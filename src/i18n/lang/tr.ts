@@ -390,6 +390,9 @@ const tr = {
   deviceName: "Cihaz adı",
   deviceNameHint: "Alıcılar genelde jenerik bir ad bildirir — cihazın gerçek adını yazın",
   fullyCharged: "Şarj tamamlandı",
+  doubtful: "Emin değil",
+  doubtJump: "Seviye, kablo takılı değilken iki okuma arasında çok hızlı düştü",
+  doubtSourcesDisagree: "İki kaynak bu cihaz için farklı seviye okuyor",
   unverified: "Doğrulanmadı",
   unverifiedHint:
     "Bu değer saatlerdir hiç değişmedi — öğretilen bayt pil yüzdesi olmayabilir",
