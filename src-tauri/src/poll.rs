@@ -110,7 +110,9 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
         let shown = crate::notify::shown(&shared, &snapshot);
         notify_low_battery(&app, &shared, &shown);
         crate::samples::apply(&app, &shared, &snapshot, now_ms());
-        devices::autolearn::observe(&snapshot, now_ms());
+        if crate::store::stored_flag(&app, "autoLearnDevices", true) {
+            devices::autolearn::observe(&snapshot, now_ms());
+        }
         shared.api.publish(&snapshot);
         crate::mqtt::publish(&shared, crate::api::public_state(&snapshot));
         crate::audio::apply(&shared, &snapshot);

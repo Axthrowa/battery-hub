@@ -136,6 +136,8 @@ const de: Record<keyof typeof tr, string> = {
   pollingReset: "Zurücksetzen",
   deviceSupport: "Geräteunterstützung",
   deviceSupportHint: "Einstellungen ohne Herstellertreiber und neue Geräte hinzufügen",
+  autoLearnDevices: "Akkustand selbst lernen",
+  autoLearnDevicesHint: "Liest verbundene Geräte ohne Akkustand alle 5 Minuten und findet über einige Stunden das Byte, das sich wie ein Akku verhält. Es wird nichts an ein Gerät geschrieben; eines, das zweimal nach einem Lesen abbricht, bleibt danach unberührt.",
   experimentalDevices: "Experimentelle Geräteunterstützung",
   experimentalDevicesHint: "Bietet DPI-/Hz-Einstellungen für Marken an, deren Protokoll veröffentlicht, in dieser App aber noch nicht an echter Hardware getestet ist (vorerst Razer). Kennt das Gerät den Befehl nicht, wird die Änderung abgelehnt.",
   deviceReport: "Gerätebericht",

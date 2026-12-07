@@ -349,8 +349,8 @@ mod win {
                 let manufacturer = read_reg_string(set.0, &data, SPDRP_MFG).unwrap_or_default();
                 // On Bluetooth this is the driver's provider: Microsoft for
                 // every hands-free headset Windows drives itself.
-                let manufacturer = if btish && manufacturer.trim().eq_ignore_ascii_case("microsoft") {
-                    String::new()
+                let manufacturer = if btish {
+                    crate::devices::brand::bluetooth_maker(manufacturer, &name)
                 } else {
                     manufacturer
                 };

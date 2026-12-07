@@ -138,6 +138,8 @@ const en: Record<keyof typeof tr, string> = {
   pollingReset: "Reset",
   deviceSupport: "Device support",
   deviceSupportHint: "Settings without vendor drivers, and adding new devices",
+  autoLearnDevices: "Learn battery levels by itself",
+  autoLearnDevicesHint: "Reads connected devices that show no level every 5 minutes and finds the byte that behaves like a battery over a few hours. Nothing is written to a device; one that drops off twice after a read is left alone.",
   experimentalDevices: "Experimental device support",
   experimentalDevicesHint:
     "Offers DPI/Hz settings for brands whose protocol is published but not yet tried on hardware in this app (Razer for now). If the device does not know the command, the change is refused.",

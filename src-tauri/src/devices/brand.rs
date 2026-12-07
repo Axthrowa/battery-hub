@@ -327,6 +327,21 @@ pub(crate) fn credible_manufacturer(value: &str) -> Option<&str> {
     Some(value)
 }
 
+/// The manufacturer Windows reports for a Bluetooth device, unless it is the
+/// Bluetooth stack's own: Windows drives hands-free headsets itself and names
+/// Microsoft as their maker. A Microsoft device says so in its name.
+pub(crate) fn bluetooth_maker(manufacturer: String, name: &str) -> String {
+    let named = name.to_ascii_lowercase();
+    let microsoft_product = ["microsoft", "surface", "xbox"]
+        .iter()
+        .any(|word| named.contains(word));
+    if manufacturer.trim().eq_ignore_ascii_case("microsoft") && !microsoft_product {
+        String::new()
+    } else {
+        manufacturer
+    }
+}
+
 /// Words that describe the hardware, not who made it.
 fn is_noise_token(token: &str) -> bool {
     const NOISE: &[&str] = &[
@@ -403,6 +418,19 @@ mod tests {
         assert_eq!(Brand::classify("", "Aula F75 Keyboard").label(), "Aula");
         assert_eq!(Brand::classify("", "Razer BlackShark V2").label(), "Razer");
         assert_eq!(Brand::classify("HP Inc.", "Wireless Mouse").label(), "HP");
+    }
+
+    #[test]
+    fn the_bluetooth_stack_is_no_maker() {
+        assert_eq!(
+            super::bluetooth_maker("Microsoft".into(), "TF-Y01 Hands-Free AG"),
+            ""
+        );
+        assert_eq!(
+            super::bluetooth_maker("Microsoft".into(), "Surface Earbuds"),
+            "Microsoft"
+        );
+        assert_eq!(super::bluetooth_maker("Sony".into(), "WH-1000XM5"), "Sony");
     }
 
     #[test]

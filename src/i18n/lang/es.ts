@@ -136,6 +136,8 @@ const es: Record<keyof typeof tr, string> = {
   pollingReset: "Restablecer",
   deviceSupport: "Compatibilidad de dispositivos",
   deviceSupportHint: "Ajustes sin los controladores del fabricante y añadir dispositivos nuevos",
+  autoLearnDevices: "Aprender el nivel de batería solo",
+  autoLearnDevicesHint: "Lee cada 5 minutos los dispositivos conectados sin nivel y, en unas horas, encuentra el byte que se comporta como una batería. No se escribe nada en el dispositivo; uno que se desconecta dos veces tras una lectura no se vuelve a tocar.",
   experimentalDevices: "Compatibilidad experimental",
   experimentalDevicesHint: "Ofrece ajustes de DPI/Hz para marcas cuyo protocolo es público pero aún no se ha probado en hardware real en esta aplicación (por ahora, Razer). Si el dispositivo no reconoce la orden, el cambio se rechaza.",
   deviceReport: "Informe del dispositivo",

@@ -328,6 +328,7 @@ mod win {
                 .or_else(|| string_property(&info, MANUFACTURER))
                 .or_else(|| string_property(&info, DEVICE_MANUFACTURER))
                 .unwrap_or_default();
+            let manufacturer = crate::devices::brand::bluetooth_maker(manufacturer, &reported_name);
             let model = useful_model(
                 string_property(&info, AEP_MODEL_NAME)
                     .or_else(|| string_property(&info, MODEL_NAME)),

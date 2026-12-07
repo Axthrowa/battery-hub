@@ -14,7 +14,9 @@
 //! over six hours, its location is stored as a taught device and read like
 //! one from then on. The user can still teach or remove it by hand.
 
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 use super::hid;
@@ -37,8 +39,15 @@ const FALLS_TO_LEARN: usize = 2;
 const SPAN_TO_LEARN_MS: u64 = 6 * HOUR_MS;
 /// Locations tracked at once, over all devices.
 const MAX_LOCATIONS: usize = 512;
+/// A device is asked at most this often, whatever the poll interval.
+const SAMPLE_EVERY_MS: u64 = 5 * 60 * 1000;
+/// Changes kept per byte; the first is kept so the span survives trimming.
+const MAX_POINTS: usize = 200;
+/// Times a device may vanish right after being asked before it is left alone.
+const STRIKES_TO_STOP: u8 = 2;
+const STORE_FILE: &str = "autolearn.json";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 struct Location {
     vendor_id: u16,
     product_id: u16,
@@ -49,7 +58,7 @@ struct Location {
     offset: usize,
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct Series {
     /// The value each time it changed, with when; the first read included.
     points: Vec<(u64, u8)>,
@@ -110,6 +119,9 @@ fn record(series: &mut Series, value: u8, now_ms: u64) {
     series.reads = series.reads.saturating_add(1);
     if series.points.last().map(|(_, last)| *last) != Some(value) {
         series.points.push((now_ms, value));
+        if series.points.len() > MAX_POINTS {
+            series.points.remove(1);
+        }
     }
 }
 
@@ -133,9 +145,78 @@ fn choose(found: &[(Location, &Series)]) -> Option<Location> {
         .then_some(*first)
 }
 
-fn state() -> &'static Mutex<HashMap<Location, Series>> {
-    static STATE: OnceLock<Mutex<HashMap<Location, Series>>> = OnceLock::new();
-    STATE.get_or_init(|| Mutex::new(HashMap::new()))
+/// Everything the learner knows, kept on disk so six hours of watching
+/// survive a restart.
+#[derive(Default, Serialize, Deserialize)]
+struct Learner {
+    series: Vec<(Location, Series)>,
+    /// Devices that vanished right after being asked, by (vendor, product).
+    strikes: Vec<((u16, u16), u8)>,
+    #[serde(skip)]
+    last_sampled: HashMap<(u16, u16), u64>,
+    /// Asked on the previous call; one that is gone now earns a strike.
+    #[serde(skip)]
+    just_sampled: Vec<(u16, u16)>,
+}
+
+impl Learner {
+    fn strikes(&self, device: (u16, u16)) -> u8 {
+        self.strikes
+            .iter()
+            .find(|(id, _)| *id == device)
+            .map_or(0, |(_, n)| *n)
+    }
+    fn strike(&mut self, device: (u16, u16)) {
+        match self.strikes.iter_mut().find(|(id, _)| *id == device) {
+            Some((_, n)) => *n = n.saturating_add(1),
+            None => self.strikes.push((device, 1)),
+        }
+    }
+}
+
+fn store_path() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("APPDATA"))
+        .map(PathBuf::from)?;
+    Some(base.join("Battery Hub").join(STORE_FILE))
+}
+
+fn load() -> Learner {
+    let Some(path) = store_path() else {
+        return Learner::default();
+    };
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Learner>(&bytes).ok())
+        .map(|mut learner| {
+            learner.series.truncate(MAX_LOCATIONS);
+            learner
+        })
+        .unwrap_or_default()
+}
+
+fn save(learner: &Learner) {
+    let Some(path) = store_path() else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(json) = serde_json::to_vec(learner) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
+fn state() -> &'static Mutex<Learner> {
+    static STATE: OnceLock<Mutex<Learner>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(load()))
+}
+
+fn lock() -> std::sync::MutexGuard<'static, Learner> {
+    match state().lock() {
+        Ok(state) => state,
+        Err(poisoned) => poisoned.into_inner(),
+    }
 }
 
 /// Read every declared Feature report of the vendor collections behind
@@ -184,11 +265,46 @@ fn sample(vendor_id: u16, product_id: u16) -> Vec<(Location, Vec<u8>)> {
     out
 }
 
+/// Fold one sample of a device into its bytes' histories.
+fn fold(series: &mut Vec<(Location, Series)>, reports: Vec<(Location, Vec<u8>)>, now_ms: u64) {
+    for (report, payload) in reports {
+        for (offset, value) in payload.into_iter().enumerate() {
+            let location = Location { offset, ..report };
+            let index = match series.iter().position(|(known, _)| *known == location) {
+                Some(index) => index,
+                None if series.len() < MAX_LOCATIONS => {
+                    series.push((location, Series::default()));
+                    series.len() - 1
+                }
+                None => continue,
+            };
+            let Some((_, history)) = series.get_mut(index) else {
+                continue;
+            };
+            if history.rejected {
+                continue;
+            }
+            record(history, value, now_ms);
+            if verdict(history, now_ms) == Verdict::No {
+                history.rejected = true;
+                // Keep the verdict, drop the history.
+                history.points = Vec::new();
+            }
+        }
+    }
+}
+
 /// Watch every connected device that has no level, and store a byte that has
 /// proven itself. Called once per complete poll, off the UI thread.
 pub fn observe(snapshot: &DeviceSnapshot, now_ms: u64) {
     let taught: HashSet<(u16, u16)> = learned::all()
         .iter()
+        .map(|device| (device.vendor_id, device.product_id))
+        .collect();
+    let present: HashSet<(u16, u16)> = snapshot
+        .devices
+        .iter()
+        .filter(|device| device.present || device.ok)
         .map(|device| (device.vendor_id, device.product_id))
         .collect();
     let mut targets: Vec<(u16, u16, String)> = snapshot
@@ -201,32 +317,48 @@ pub fn observe(snapshot: &DeviceSnapshot, now_ms: u64) {
         .collect();
     targets.dedup_by_key(|(vid, pid, _)| (*vid, *pid));
 
-    for (vendor_id, product_id, name) in targets {
-        let reports = sample(vendor_id, product_id);
-        let mut state = match state().lock() {
-            Ok(state) => state,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        for (report, payload) in reports {
-            for (offset, value) in payload.into_iter().enumerate() {
-                let location = Location { offset, ..report };
-                if !state.contains_key(&location) && state.len() >= MAX_LOCATIONS {
-                    continue;
-                }
-                let series = state.entry(location).or_default();
-                if series.rejected {
-                    continue;
-                }
-                record(series, value, now_ms);
-                if verdict(series, now_ms) == Verdict::No {
-                    series.rejected = true;
-                    // Keep the verdict, drop the history.
-                    series.points = Vec::new();
-                }
-            }
+    let mut learner = lock();
+    // A device that dropped off right after it was asked may not like being
+    // asked: two of those and it is left alone for good.
+    for device in std::mem::take(&mut learner.just_sampled) {
+        if !present.contains(&device) {
+            learner.strike(device);
+            super::diagnostics::emit_line(&format!(
+                "[autolearn] {:04X}:{:04X} disconnected after a read ({} of {STRIKES_TO_STOP})",
+                device.0,
+                device.1,
+                learner.strikes(device)
+            ));
         }
+    }
 
-        let believed: Vec<(Location, &Series)> = state
+    let mut changed = false;
+    for (vendor_id, product_id, name) in targets {
+        let id = (vendor_id, product_id);
+        if learner.strikes(id) >= STRIKES_TO_STOP {
+            continue;
+        }
+        if learner
+            .last_sampled
+            .get(&id)
+            .is_some_and(|at| now_ms.saturating_sub(*at) < SAMPLE_EVERY_MS)
+        {
+            continue;
+        }
+        // The HID calls run without the learner lock held.
+        drop(learner);
+        let reports = sample(vendor_id, product_id);
+        learner = lock();
+        learner.last_sampled.insert(id, now_ms);
+        learner.just_sampled.push(id);
+        if reports.is_empty() {
+            continue;
+        }
+        changed = true;
+        fold(&mut learner.series, reports, now_ms);
+
+        let believed: Vec<(Location, &Series)> = learner
+            .series
             .iter()
             .filter(|(location, series)| {
                 location.vendor_id == vendor_id
@@ -268,19 +400,88 @@ pub fn observe(snapshot: &DeviceSnapshot, now_ms: u64) {
             polls: 0,
         };
         let line = match learned::add(device) {
-            Ok(_) => format!(
-                "[autolearn] {vendor_id:04X}:{product_id:04X} learned {:?}",
-                location
-            ),
+            Ok(_) => format!("[autolearn] {vendor_id:04X}:{product_id:04X} learned {location:?}"),
             Err(error) => {
                 format!("[autolearn] {vendor_id:04X}:{product_id:04X} not stored: {error}")
             }
         };
         super::diagnostics::emit_line(&line);
-        state.retain(|location, _| {
-            location.vendor_id != vendor_id || location.product_id != product_id
-        });
+        learner
+            .series
+            .retain(|(location, _)| (location.vendor_id, location.product_id) != id);
     }
+    if changed {
+        save(&learner);
+    }
+}
+
+/// What the learner is doing for one device, for the assistant panel.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Learning {
+    pub vendor_id: u16,
+    pub product_id: u16,
+    /// Bytes still in the running.
+    pub watching: usize,
+    /// The furthest any of them has got.
+    pub falls: usize,
+    pub charged: bool,
+    pub hours_watched: f32,
+    pub hours_needed: f32,
+    /// Left alone after it dropped off following a read.
+    pub stopped: bool,
+}
+
+/// Progress per watched device.
+pub fn status(now_ms: u64) -> Vec<Learning> {
+    let learner = lock();
+    let mut out: Vec<Learning> = Vec::new();
+    for (location, series) in &learner.series {
+        let id = (location.vendor_id, location.product_id);
+        let index = match out.iter().position(|l| (l.vendor_id, l.product_id) == id) {
+            Some(index) => index,
+            None => {
+                out.push(Learning {
+                    vendor_id: id.0,
+                    product_id: id.1,
+                    watching: 0,
+                    falls: 0,
+                    charged: false,
+                    hours_watched: 0.0,
+                    hours_needed: (SPAN_TO_LEARN_MS / HOUR_MS) as f32,
+                    stopped: learner.strikes(id) >= STRIKES_TO_STOP,
+                });
+                out.len() - 1
+            }
+        };
+        let Some(entry) = out.get_mut(index) else {
+            continue;
+        };
+        if series.rejected {
+            continue;
+        }
+        entry.watching += 1;
+        let steps: Vec<i16> = series
+            .points
+            .iter()
+            .zip(series.points.iter().skip(1))
+            .map(|((_, before), (_, after))| i16::from(*after) - i16::from(*before))
+            .collect();
+        let falls = steps.iter().filter(|step| **step < 0).count();
+        let charged = steps
+            .iter()
+            .position(|step| *step < 0)
+            .is_some_and(|first| steps.iter().skip(first).any(|step| *step > 0));
+        let hours = series.points.first().map_or(0.0, |(since, _)| {
+            now_ms.saturating_sub(*since) as f32 / HOUR_MS as f32
+        });
+        if (falls, charged) > (entry.falls, entry.charged) {
+            entry.falls = falls;
+            entry.charged = charged;
+        }
+        entry.hours_watched = entry.hours_watched.max(hours);
+    }
+    out
 }
 
 #[cfg(test)]

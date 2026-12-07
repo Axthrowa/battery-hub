@@ -56,16 +56,37 @@ fn base(trust: Trust) -> u8 {
     }
 }
 
-/// A fall too steep for a device that is off the cable, anywhere in `window`.
+/// Polls a level must hold after a steep fall before the fall is believed.
+const SETTLE_POLLS: usize = 3;
+/// How far those polls may wander and still count as holding.
+const SETTLE_SPREAD: u8 = 3;
+
+/// A fall too steep for a device that is off the cable, still unexplained in
+/// `window`. A real fall (the earlier level was the wrong one) holds its new
+/// level poll after poll; a byte that is no level keeps jumping. So the latest
+/// fall is forgiven once the level after it has held for `SETTLE_POLLS`.
 fn jumped(window: &VecDeque<Sample>) -> bool {
-    window
-        .iter()
-        .zip(window.iter().skip(1))
-        .any(|(before, after)| {
-            !before.on_cable
-                && !after.on_cable
-                && before.percent.saturating_sub(after.percent) > MAX_DROP
-        })
+    let samples: Vec<Sample> = window.iter().copied().collect();
+    let Some(last_fall) =
+        samples
+            .iter()
+            .zip(samples.iter().skip(1))
+            .rposition(|(before, after)| {
+                !before.on_cable
+                    && !after.on_cable
+                    && before.percent.saturating_sub(after.percent) > MAX_DROP
+            })
+    else {
+        return false;
+    };
+    let after = samples.get(last_fall + 1..).unwrap_or_default();
+    let settled = after.len() >= SETTLE_POLLS
+        && after.first().is_some_and(|first| {
+            after
+                .iter()
+                .all(|sample| sample.percent.abs_diff(first.percent) <= SETTLE_SPREAD)
+        });
+    !settled
 }
 
 fn judge(device: &mut DeviceReading, window: &VecDeque<Sample>) {
@@ -106,10 +127,14 @@ pub fn apply(snapshot: &mut DeviceSnapshot, record: bool) {
             on_cable: device.charging || device.full,
         };
         let window = history.entry(key(device)).or_default();
+        // An interim snapshot has no charge state yet, so its level is not
+        // added: it is judged on the window of the last complete poll.
         let mut view = window.clone();
-        view.push_back(sample);
-        while view.len() > WINDOW {
-            view.pop_front();
+        if record {
+            view.push_back(sample);
+            while view.len() > WINDOW {
+                view.pop_front();
+            }
         }
         judge(device, &view);
         if record {
@@ -157,6 +182,30 @@ mod tests {
         assert_eq!(device.doubts, vec![DOUBT_JUMP]);
         assert!(device.confidence.unwrap() < DOUBTFUL_BELOW);
         assert!(device.unverified);
+    }
+
+    #[test]
+    fn a_fall_that_holds_is_believed_a_byte_that_keeps_jumping_is_not() {
+        let mut settled = reading(Trust::Standard);
+        judge(
+            &mut settled,
+            &window(&[(45, false), (12, false), (12, false), (11, false)]),
+        );
+        assert!(
+            settled.doubts.is_empty(),
+            "the new level held for three polls"
+        );
+
+        let mut flapping = reading(Trust::Standard);
+        judge(
+            &mut flapping,
+            &window(&[(45, false), (1, false), (40, false), (2, false), (2, false)]),
+        );
+        assert_eq!(
+            flapping.doubts,
+            vec![DOUBT_JUMP],
+            "only two polls since the last fall"
+        );
     }
 
     #[test]

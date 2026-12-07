@@ -136,6 +136,8 @@ const tr = {
   pollingReset: "Sıfırla",
   deviceSupport: "Cihaz desteği",
   deviceSupportHint: "Sürücü gerekmeden ayar desteği ve yeni cihazların eklenmesi",
+  autoLearnDevices: "Pil seviyesini kendi öğren",
+  autoLearnDevicesHint: "Pil seviyesi okunamayan bağlı cihazları 5 dakikada bir okur ve pil gibi davranan baytı saatler içinde kendi bulur. Cihaza hiçbir şey yazılmaz; bir cihaz okumadan sonra iki kez koparsa ona bir daha dokunulmaz.",
   experimentalDevices: "Deneysel cihaz desteği",
   experimentalDevicesHint:
     "Protokolü yayımlanmış ama bu uygulamada donanımda denenmemiş markalarda (şimdilik Razer) DPI/Hz ayarlarını açar. Cihaz komutu tanımazsa değişiklik reddedilir.",

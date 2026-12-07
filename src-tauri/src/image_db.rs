@@ -129,6 +129,10 @@ const LIGHT: u8 = 232;
 const LIGHT_BORDER_SHARE: f32 = 0.9;
 /// Left after cleaning, or the cleaning is undone: a white product on white.
 const MIN_KEPT_SHARE: f32 = 0.02;
+/// How far a pixel may be from the backdrop's own colour and still be taken
+/// out. A studio backdrop is one flat colour; a highlight on a white product
+/// is close to white but rarely that close to the backdrop.
+const BACKDROP_TOLERANCE: u8 = 6;
 /// Transparent margin kept around the product after trimming.
 const TRIM_PADDING: u32 = 4;
 
@@ -159,14 +163,27 @@ fn cut_out(picture: image::DynamicImage) -> image::DynamicImage {
         return picture;
     }
 
-    let mut stack: Vec<(u32, u32)> = border
-        .into_iter()
-        .filter(|(x, y)| is_light(rgba.get_pixel(*x, *y)))
-        .collect();
+    // The backdrop's colour: the commonest light colour on the border.
+    let mut counts: std::collections::HashMap<[u8; 3], usize> = std::collections::HashMap::new();
+    for (x, y) in &border {
+        let pixel = rgba.get_pixel(*x, *y);
+        if is_light(pixel) {
+            *counts.entry([pixel.0[0], pixel.0[1], pixel.0[2]]).or_default() += 1;
+        }
+    }
+    let Some(backdrop) = counts.into_iter().max_by_key(|(_, count)| *count).map(|(colour, _)| colour) else {
+        return picture;
+    };
+    let is_backdrop = |pixel: &image::Rgba<u8>| {
+        pixel.0[3] == 255
+            && pixel.0[..3].iter().zip(backdrop).all(|(channel, wanted)| channel.abs_diff(wanted) <= BACKDROP_TOLERANCE)
+    };
+    let mut stack: Vec<(u32, u32)> =
+        border.into_iter().filter(|(x, y)| is_backdrop(rgba.get_pixel(*x, *y))).collect();
     let mut cleared = 0u64;
     while let Some((x, y)) = stack.pop() {
         let pixel = rgba.get_pixel_mut(x, y);
-        if !is_light(pixel) {
+        if !is_backdrop(pixel) {
             continue;
         }
         pixel.0[3] = 0;
@@ -554,6 +571,20 @@ mod tests {
             [250, 250, 250, 255],
             "light inside the product stays"
         );
+    }
+
+    #[test]
+    fn a_highlight_near_white_survives_when_it_touches_the_backdrop() {
+        // A white product (240) touching the edge of a pure white backdrop.
+        let picture = image::RgbaImage::from_fn(100, 100, |x, y| {
+            if (0..60).contains(&x) && (40..60).contains(&y) {
+                image::Rgba([240, 240, 240, 255])
+            } else {
+                image::Rgba([255, 255, 255, 255])
+            }
+        });
+        let clean = image::load_from_memory(&clean_png(&png_of(picture)).unwrap()).unwrap().to_rgba8();
+        assert_eq!(clean.get_pixel(1, clean.height() / 2).0[3], 255, "the product's edge stays");
     }
 
     #[test]
