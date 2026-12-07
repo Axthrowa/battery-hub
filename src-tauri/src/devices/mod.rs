@@ -38,6 +38,8 @@ mod known_names;
 mod merge;
 mod poll;
 mod reading;
+#[cfg(test)]
+mod replay_tests;
 mod wireless_inventory;
 
 pub(crate) use merge::generic_model;

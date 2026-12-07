@@ -153,7 +153,7 @@ fn is_wireless_receiver(info: &hidapi::DeviceInfo) -> bool {
 /// battery pages. A receiver's mouse, keyboard, consumer and vendor collections
 /// carry movement, keys and config bytes, and the first one between 1 and 100
 /// read as a battery level — a generic 2.4 GHz mouse showed 1%.
-fn battery_collection(usage_page: u16) -> bool {
+pub(super) fn battery_collection(usage_page: u16) -> bool {
     usage_page == desc::PAGE_BATTERY_SYSTEM || usage_page == desc::PAGE_GENERIC_DEVICE
 }
 

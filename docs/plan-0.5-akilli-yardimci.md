@@ -178,7 +178,7 @@ Her faz tek başına yayınlanabilir. Her fazın sonunda Rust ve vitest testleri
 |---|---|---|---|
 | **0 — Temizlik** ✅ | 0.4.0 değişikliklerini commit et; bulgu 5, 7 ve 9'u düzelt | `brand.rs`, `windows_battery.rs` | F108 kartında "(Standart sistem aygıtları)" yok; TF-Y01 Microsoft değil |
 | **1 — Kimlik çözücü** ✅ | Ödünç VID kuralı (`05AC`), Apple ürün adı kuralları. `usb.ids` ve ayrı `identity.rs` gerekmedi | `brand.rs` | F108 Apple görünmüyor |
-| **2 — Replay testleri** | Cihaz raporlarını fixture'a çevir, okuyucuları descriptor'la sına | `src-tauri/tests/fixtures/*.json` | 0.4.0 YXT %1 hatası bir testle yakalanıyor |
+| **2 — Replay testleri** ✅ | Raporun `hid` bölümü fixture olur; her rapor genel kurallarla, sorunlu olanlar ayrıca sınanır | `src-tauri/tests/fixtures/reports/*.json`, `devices/replay_tests.rs` | 0.4.0 YXT %1 hatası geri gelirse test kırılıyor (denendi) |
 | **3 — Doğruluk denetçisi** | C motoru, `confidence` alanı, "emin değil" rozeti, bildirim kapısı | `plausibility.rs` (yeni), `reading.rs`, `notify.rs`, `DeviceCard.tsx`, `api.rs` | Sentetik sıçrama ve donma senaryoları testte doğru puanı alıyor |
 | **4 — Pasif öğrenici** | B motoru, input rapor gözlemi, aşamalar | `autolearn.rs` (yeni), `discover.rs`, `learned.rs` | Bir test cihazında (YXT ya da F108) elle onay olmadan "muhtemel" aşamasına ulaşılıyor |
 | **5 — Görsel hattı** | Veriye dayalı kaynaklar, 3 aday, zemin temizleme, seçici | `images.rs`, `image_db.rs`, yeni `ImagePicker.tsx` | Beyaz zeminli JPEG saydam PNG olarak kaydediliyor; seçicide 3 aday görünüyor |
