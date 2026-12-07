@@ -157,7 +157,7 @@ Sonucun kullanımı:
 ### E. Topluluk döngüsü
 
 1. Paylaşılan öğrenme kayıtları `report-relay` üzerinden gelir (altyapı mevcut).
-2. Yeni bir `scripts/build-locations.py` betiği aynı `VID:PID:sayfa:rapor:ofset` için en az **3 bağımsız** kayıt arar. Bulduğu kayıtları `catalog/device-locations.json` için öneri olarak üretir. Bakımcı inceler ve `tauri signer sign` ile imzalar; imzalama otomatik yapılmaz.
+2. Yeni bir `scripts/build_locations.py` betiği aynı `VID:PID:sayfa:rapor:ofset` için en az **3 bağımsız** kayıt arar. Bulduğu kayıtları `catalog/device-locations.json` için öneri olarak üretir. Bakımcı inceler ve `tauri signer sign` ile imzalar; imzalama otomatik yapılmaz.
 3. Uygulama, imzalı kataloğu mevcut `remote_catalog.rs` ile alır.
 
 ### Yardımcı arayüzü
@@ -183,7 +183,7 @@ Her faz tek başına yayınlanabilir. Her fazın sonunda Rust ve vitest testleri
 | **4 — Pasif öğrenici** ✅ (feature raporları) | Yalnızca descriptor'ın bildirdiği Feature raporları, yalnızca vendor sayfaları, okuyucusu olmayan ve seviyesi olmayan cihazlar. 6 saat içinde en az 2 düşüş + şarjda artış gören tek bayt `learned` kaydına girer. Input raporları ertelendi: cihaz onları kendiliğinden nadiren gönderir, sürekli dinleyen bir iş parçacığı gerekir | `autolearn.rs`, `hid_descriptor.rs`, `poll.rs` | Puanlama testlerle sınandı; gerçek cihazda doğrulama bekliyor |
 | **5 — Görsel hattı** ✅ (zemin temizleme) | Kenara bağlı açık zemin saydam, boş kenar kırpılır; diskteki eski resimler bir kez temizlenir. 3 aday + seçici ve JSON kaynak listesi yapılmadı: güvenilir kaynak (markanın kendi sitesi) zaten tek resim veriyor, diğer adaylar Wikimedia'dan gelir ve çevre birimlerinde çoğunlukla yanlıştır. Kullanıcı kendi resmini ve renk varyantını zaten seçebiliyor | `image_db.rs` | Beyaz zeminli resim saydam PNG olarak kaydediliyor (testli) |
 | **6 — Yardımcı paneli** ✅ | Başlıktaki düğmeden açılan panel: her cihaz için okunuyor (yüzde + güven) / emin değil (gerekçe) / öğreniyor (izlenen bayt, düşüş, şarj, saat) / öğrenme durduruldu / pil baytı yok / okunamıyor; cihaz raporu düğmesi; 5 dil. "Bu değer doğru / yanlış" düğmeleri ve resim adayları yapılmadı: onay, öğrenilen kaydı zaten kalıcı yapan `learned` akışıyla çakışır | `AssistantModal.tsx`, `commands.rs` (`assistant_status`), `autolearn.rs` (`status`) | Her cihazın durumu ve gerekçesi panelde görünüyor |
-| **7 — Topluluk döngüsü** | Öneri betiği, imzalı ilk katalog | `scripts/build-locations.py`, `catalog/` | Katalogda ilk doğrulanmış kayıt var |
+| **7 — Topluluk döngüsü** ✅ (araçlar) | Relay her öğrenilmiş cihaza gönderen etiketi ekler (`SENDER_SALT` ile HMAC; istemci kendi etiketini koyamaz). Öneri betiği en az 3 farklı gönderen ve cihaz için 3/4 uzlaşma arar, katalogdaki cihazı değiştirmez, `--write` ile ekler ve sürümü artırır; imzayı release iş akışı atar. İlk kayıt topluluk paylaşımı gelince eklenecek | `report-relay/worker.js`, `scripts/build_locations.py`, `RELEASE.md` | Kurallar testli; katalog hâlâ boş |
 
 Sıra gerekçesi: Faz 0–2 ucuz ve bugünkü hataları kapatıyor. Faz 3, Faz 4'ün temeli: öğrenici "muhtemel" kararını denetçinin puanıyla veriyor. Görseller bağımsız; istenirse paralel yürür.
 

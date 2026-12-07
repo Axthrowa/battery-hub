@@ -2,7 +2,7 @@
 // node --test scripts/report-relay/worker.test.mjs
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import worker, { MAX_BYTES, invalidReason, plain, summary, webhookUrl } from "./worker.js";
+import worker, { MAX_BYTES, invalidReason, plain, senderTag, summary, webhookUrl } from "./worker.js";
 
 const WEBHOOK = "https://discord.com/api/webhooks/1/secret";
 
@@ -160,10 +160,28 @@ test("a learned device of the wrong shape is refused", async () => {
     learned({ name: "" }),
     learned({ serial: "ABC123" }),
     { ...learned(), device: null },
+    { ...learned(), sender: "000000000000" },
   ]) {
     assert.equal((await worker.fetch(request(bad), env)).status, 400);
   }
   assert.equal(sent.length, 0);
+});
+
+test("a learned device carries a sender tag the client cannot choose", async () => {
+  const env = { DISCORD_WEBHOOK: WEBHOOK, SENDER_SALT: "salt" };
+  const from = (ip) => request(learned(), { "cf-connecting-ip": ip });
+  for (const ip of ["198.51.100.7", "198.51.100.7", "203.0.113.9"]) {
+    assert.equal((await worker.fetch(from(ip), env)).status, 200);
+  }
+  const tags = await Promise.all(
+    sent.map(async (call) => JSON.parse(await call.init.body.get("files[0]").text()).sender),
+  );
+  assert.match(tags[0], /^[0-9a-f]{12}$/);
+  assert.equal(tags[0], tags[1], "same address, same tag");
+  assert.notEqual(tags[0], tags[2], "another address, another tag");
+  assert.equal(tags[0], await senderTag("salt", "198.51.100.7"));
+  assert.notEqual(tags[0], await senderTag("other", "198.51.100.7"), "the salt changes the tag");
+  assert.match(JSON.parse(sent[0].init.body.get("payload_json")).content, /sender [0-9a-f]{12}/);
 });
 
 test("an unconfigured relay says so", async () => {

@@ -370,7 +370,9 @@ from its row (**Share**), in builds that know the report relay. The exact
 JSON that will be sent is shown first: the confirmed location
 (`VID:PID:usage page:report ID:byte offset`, interface, usage, maximum) and
 the name you gave the device. No serial number, device path or reading is
-included, and nothing is sent until you press **Send**.
+included, and nothing is sent until you press **Send**. The relay adds a
+sender tag (a keyed hash of the sending address, which cannot be turned back
+into it) so that one person sharing the same device again counts once.
 
 ## Local API and command line
 
