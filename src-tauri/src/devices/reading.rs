@@ -246,7 +246,8 @@ impl DeviceReading {
         self.device_id = device_id.into();
         let manufacturer = manufacturer.into();
         let model = model.into();
-        if !manufacturer.trim().is_empty() {
+        // A generic Windows class name is no maker; the brand label stays.
+        if super::brand::credible_manufacturer(&manufacturer).is_some() {
             self.manufacturer = manufacturer;
         }
         if !model.trim().is_empty() {
@@ -428,6 +429,16 @@ pub struct DeviceSnapshot {
 mod tests {
     use super::*;
     use crate::devices::Brand;
+
+    #[test]
+    fn a_generic_windows_class_is_not_shown_as_the_maker() {
+        let keyboard = DeviceReading::ok(Brand::new("Device"), "F108Pro Dongle", "2.4 GHz", 50, false)
+            .identified_as("id", "(Standart sistem aygıtları)", "F108Pro Dongle");
+        assert_eq!(keyboard.manufacturer, "Device");
+        let mouse = DeviceReading::ok(Brand::new("YXT"), "2.4G Gaming Mouse", "2.4 GHz", 50, false)
+            .identified_as("id", "YXT", "2.4G Gaming Mouse");
+        assert_eq!(mouse.manufacturer, "YXT");
+    }
 
     #[test]
     fn a_step_estimate_reads_as_approximate_until_full() {

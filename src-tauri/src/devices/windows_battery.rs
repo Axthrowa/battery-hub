@@ -347,6 +347,13 @@ mod win {
                     continue;
                 };
                 let manufacturer = read_reg_string(set.0, &data, SPDRP_MFG).unwrap_or_default();
+                // On Bluetooth this is the driver's provider: Microsoft for
+                // every hands-free headset Windows drives itself.
+                let manufacturer = if btish && manufacturer.trim().eq_ignore_ascii_case("microsoft") {
+                    String::new()
+                } else {
+                    manufacturer
+                };
                 let (vid, pid) = usb_ids(&instance_id).unwrap_or((0, 0));
                 let brand = Brand::identify(vid, &manufacturer, &name);
                 let kind = crate::devices::DeviceKind::from_name(&name);

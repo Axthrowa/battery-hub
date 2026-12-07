@@ -169,6 +169,7 @@ impl Brand {
             ("sony", "sony"),
             ("xbox", "xbox"),
             ("microsoft", "microsoft"),
+            ("surface ", "microsoft"),
             ("nintendo", "nintendo"),
             ("joy-con", "nintendo"),
             ("8bitdo", "8bitdo"),
@@ -257,8 +258,10 @@ impl Brand {
 }
 
 /// Some drivers put a bus, chipset or generic Windows class in this field.
-/// Those labels say nothing about the peripheral's retail brand.
-fn credible_manufacturer(value: &str) -> Option<&str> {
+/// Those labels say nothing about the peripheral's retail brand. Windows
+/// translates its own class name, so "(Standart sistem aygıtları)" on a
+/// Turkish system is the same non-answer as "Standard system devices".
+pub(crate) fn credible_manufacturer(value: &str) -> Option<&str> {
     let value = value
         .trim()
         .trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']'));
@@ -268,7 +271,13 @@ fn credible_manufacturer(value: &str) -> Option<&str> {
         || value.chars().filter(|c| c.is_ascii_alphabetic()).count() < 3
         || value.contains('\\')
         || value.contains('#')
-        || lower.starts_with("standard ")
+        || lower.starts_with("standard")
+        || lower.starts_with("standart ")
+        || lower.contains("system devices")
+        || lower.contains("sistem ayg")
+        || lower.starts_with("dispositivos del sistema")
+        || lower.starts_with("dispositivi di sistema")
+        || lower.contains("riphériques système")
         || lower.starts_with("generic ")
         || lower.starts_with("usb ")
         || lower.starts_with("hid ")
@@ -418,6 +427,11 @@ mod tests {
             "Generic",
             "Unknown Manufacturer",
             "Standard system devices",
+            "(Standart sistem aygıtları)",
+            "(Standardsystemgeräte)",
+            "(Dispositivos del sistema estándar)",
+            "(Стандартные системные устройства)",
+            "(Périphériques système standard)",
             "USB Composite Device",
             "Bluetooth Device",
             "Compx",
