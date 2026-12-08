@@ -79,6 +79,9 @@ pub(crate) struct AlertSettings {
     /// A sound per device, by history key: a Windows sound name (see
     /// `SYSTEM_SOUNDS`) or "silent". Wins over the per-event choice.
     pub(crate) device_sounds: HashMap<String, String>,
+    /// Devices whose toasts and phone alerts the user switched off, by history
+    /// key. They stay in the tray, the API, MQTT and webhooks.
+    pub(crate) muted_devices: Vec<String>,
     /// Quiet hours, as minutes after local midnight; toasts still show but
     /// make no sound. `from > to` runs over midnight.
     pub(crate) quiet_from: Option<u16>,
@@ -98,6 +101,9 @@ impl AlertSettings {
     pub(crate) fn hides(&self, history_key: &str) -> bool {
         !history_key.is_empty() && self.hidden_devices.values().any(|key| key == history_key)
     }
+    pub(crate) fn mutes(&self, history_key: &str) -> bool {
+        !history_key.is_empty() && self.muted_devices.iter().any(|key| key == history_key)
+    }
 }
 
 /// Whether the user hid this device. Uses the key the history pass gave it,
@@ -111,6 +117,26 @@ pub(crate) fn is_hidden(shared: &Shared, device: &DeviceReading, snapshot: &[Dev
         Some(key) => alerts.hides(key),
         None => alerts.hides(&charge_history_key(device, snapshot)),
     }
+}
+
+/// Whether the user switched this device's alerts off.
+pub(crate) fn is_muted(shared: &Shared, device: &DeviceReading, snapshot: &[DeviceReading]) -> bool {
+    let alerts = shared.alerts.locked();
+    if alerts.muted_devices.is_empty() {
+        return false;
+    }
+    match &device.history_key {
+        Some(key) => alerts.mutes(key),
+        None => alerts.mutes(&charge_history_key(device, snapshot)),
+    }
+}
+
+/// The devices that may raise a toast: shown, and not muted.
+pub(crate) fn alerting(shared: &Shared, shown: &DeviceSnapshot) -> DeviceSnapshot {
+    let mut alerting = shown.clone();
+    alerting.devices.retain(|device| !is_muted(shared, device, &shown.devices));
+    alerting.online.retain(|device| !is_muted(shared, device, &shown.devices));
+    alerting
 }
 
 /// The snapshot as the tray shows it: without the devices the user hid.
@@ -143,6 +169,7 @@ impl Default for AlertSettings {
             tray_keep_offline: false,
             webhook_trigger: "off".into(),
             device_sounds: HashMap::new(),
+            muted_devices: Vec::new(),
             mqtt_host: String::new(),
             mqtt_port: 0,
             mqtt_tls: false,
@@ -901,6 +928,15 @@ mod tests {
         assert!(!set.hides("model:logitech:g502"));
         assert!(!set.hides(""), "a card hidden before it had a key hides nothing else");
         assert!(!AlertSettings::default().hides("model:logitech:g305"));
+    }
+
+    #[test]
+    fn muted_devices_are_matched_by_history_key() {
+        let set: AlertSettings = serde_json::from_str(r#"{"mutedDevices":["model:yxt:mouse"]}"#).unwrap();
+        assert!(set.mutes("model:yxt:mouse"));
+        assert!(!set.mutes("model:yxt:other"));
+        assert!(!set.mutes(""));
+        assert!(!set.hides("model:yxt:mouse"), "a muted device stays in the tray");
     }
 
     #[test]

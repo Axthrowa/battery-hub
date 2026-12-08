@@ -103,8 +103,6 @@ interface DeviceCardProps {
   unverifiedHint?: string;
   /** A backdrop of the user's own, cropped on import — see `lib/images.ts`. */
   image?: string;
-  /** False for a picture the app found itself: it stays in the small artwork frame. */
-  imageAsBackdrop?: boolean;
   /** Handed the card element, so the picture is cut to the frame it will fill. */
   onPickImage?: (frame: HTMLElement | null) => void;
   onClearImage?: () => void;
@@ -162,7 +160,6 @@ export function DeviceCard({
   unverifiedLabel,
   unverifiedHint,
   image,
-  imageAsBackdrop = true,
   onPickImage,
   onClearImage,
   pickImageLabel,
@@ -256,7 +253,8 @@ export function DeviceCard({
         .filter(Boolean)
         .join(" · ")
     : undefined;
-  const backdrop = imageAsBackdrop ? image : undefined;
+  // The catalogue's own illustration fills a card no picture was chosen for.
+  const backdrop = image ?? device.catalogImage ?? undefined;
   const cutout = keepsCardBackground(backdrop);
   const imageStyle: CSSProperties | null = !backdrop
     ? null

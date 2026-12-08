@@ -9,7 +9,7 @@ import type { BatteryReading, DeviceReading } from "../lib/bridge";
 import { rememberCharge, type ChargeMemory } from "../lib/chargeMemory";
 import { formatDuration, remainingEstimate } from "../lib/chargeStats";
 import { levelRange } from "../lib/history";
-import { autoImage, forgetAutoImage, markAutoImage, type DeviceColour } from "../lib/deviceImage";
+import { forgetAutoImage, markAutoImage, type DeviceColour } from "../lib/deviceImage";
 import { hasDeviceSettings } from "../lib/capabilities";
 import { deviceIdentity } from "../lib/identity";
 import type { useCardImages } from "../lib/images";
@@ -157,7 +157,6 @@ export function DeviceGrid({
               unverifiedLabel={doubts.length ? t("doubtful") : t("unverified")}
               unverifiedHint={doubts.length ? doubts.join(" · ") : t("unverifiedHint")}
               image={cardImage}
-              imageAsBackdrop={!autoImage(clearImageKey)}
               onPickImage={(frame) => onPickCardImage(artwork, frame)}
               onClearImage={() => {
                 forgetAutoImage(clearImageKey);

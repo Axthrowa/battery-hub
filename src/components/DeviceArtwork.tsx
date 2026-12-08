@@ -109,7 +109,8 @@ export function DeviceArtwork({
 
   useEffect(() => setFailedSources([]), [catalogImage, image, photo]);
   const windowsThumb = kind === "device" ? image : null;
-  const sources = [photo, catalogImage, windowsThumb].filter((source): source is string => !!source);
+  // The cutout first: a picture cropped to the wide card is mostly backdrop at this size.
+  const sources = [catalogImage, photo, windowsThumb].filter((source): source is string => !!source);
   const activeImage = sources.find((source) => !failedSources.includes(source));
 
   const frameClass =

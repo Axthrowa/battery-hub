@@ -95,6 +95,12 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
     else delete next[key];
     void update({ deviceSounds: next });
   };
+  const muted = key ? settings.mutedDevices.includes(key) : false;
+  const setMuted = (off: boolean) => {
+    if (!key) return;
+    const others = settings.mutedDevices.filter((entry) => entry !== key);
+    void update({ mutedDevices: off ? [...others, key] : others });
+  };
   const range = levelRange(samples, Date.now() - days * 86_400_000);
   const own = key ? settings.deviceThresholds[key] : undefined;
   const kindDefault = KIND_LOW_DEFAULT[device.kind] ?? 20;
@@ -241,24 +247,45 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
               {t("longHistoryTitle")}
             </h3>
             <p className="mb-2 text-[11px] text-neutral-500">{t("longHistoryHint")}</p>
-            <table className="w-full text-left text-xs text-neutral-300">
-              <thead className="text-[11px] text-neutral-500">
+            <table className="stats-months">
+              <thead>
                 <tr>
-                  <th scope="col" className="font-normal">{t("longHistoryMonth")}</th>
-                  <th scope="col" className="font-normal">{t("longHistoryRange")}</th>
-                  <th scope="col" className="font-normal">{t("longHistoryHealth")}</th>
+                  <th scope="col">{t("longHistoryMonth")}</th>
+                  <th scope="col">{t("longHistoryRange")}</th>
+                  <th scope="col">{t("longHistoryHealth")}</th>
                 </tr>
               </thead>
               <tbody>
                 {months.slice(-24).reverse().map((month) => (
                   <tr key={month.month}>
+                    <th scope="row">
+                      {new Date(`${month.month}-01T12:00:00`).toLocaleDateString(intlLocale(locale), { month: "long", year: "numeric" })}
+                    </th>
                     <td>
-                      {new Date(`${month.month}-01T12:00:00`).toLocaleDateString(intlLocale(locale), { month: "short", year: "numeric" })}
+                      <span className="stats-month-range">
+                        <span className="stats-month-track" aria-hidden>
+                          <span
+                            style={{
+                              left: `${month.lowest}%`,
+                              width: `${Math.max(2, month.highest - month.lowest)}%`,
+                              background: `linear-gradient(90deg, ${levelColor(month.lowest, true)}, ${levelColor(month.highest, true)})`,
+                            }}
+                          />
+                        </span>
+                        <span className="stats-month-values">
+                          {t("longHistoryRangeValue", { lowest: month.lowest, highest: month.highest })}
+                        </span>
+                      </span>
                     </td>
                     <td>
-                      %{month.lowest}–%{month.highest}
+                      {month.health != null ? (
+                        <span className="stats-month-health" data-tone={month.health >= 80 ? "good" : month.health >= 60 ? "fair" : "poor"}>
+                          %{month.health}
+                        </span>
+                      ) : (
+                        <span className="stats-month-none">{t("longHistoryNoHealth")}</span>
+                      )}
                     </td>
-                    <td>{month.health != null ? `%${month.health}` : "—"}</td>
                   </tr>
                 ))}
               </tbody>
@@ -352,6 +379,20 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
         ) : null}
 
         <section className="stats-card stats-footer">
+          <label className="mb-3 flex items-center justify-between gap-3 text-xs text-neutral-300">
+            <span>
+              <span className="block">{t("deviceAlertsLabel")}</span>
+              <span className="block text-[11px] text-neutral-500">{t("deviceAlertsHint")}</span>
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              className="h-4 w-4 accent-[var(--color-accent)]"
+              checked={!muted}
+              disabled={!key}
+              onChange={(event) => setMuted(!event.target.checked)}
+            />
+          </label>
           <label className="flex items-center justify-between gap-3 text-xs text-neutral-300">
             <span>
               <span className="block">{t("lowThresholdLabel")}</span>

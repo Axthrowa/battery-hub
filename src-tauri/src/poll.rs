@@ -108,7 +108,7 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
         // Hidden devices are still read, recorded and served by the API; they
         // only stop speaking up.
         let shown = crate::notify::shown(&shared, &snapshot);
-        notify_low_battery(&app, &shared, &shown);
+        notify_low_battery(&app, &shared, &crate::notify::alerting(&shared, &shown));
         crate::samples::apply(&app, &shared, &snapshot, now_ms());
         if crate::store::stored_flag(&app, "autoLearnDevices", true) {
             devices::autolearn::observe(&snapshot, now_ms());

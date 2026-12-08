@@ -6,6 +6,7 @@ import { plainHttpRemote } from "../../lib/address";
 import { useSettings } from "../../context/SettingsContext";
 import {
   WEBHOOK_EVENTS,
+  lastDevices,
   pushSecretStatus,
   setPushSecret,
   testPush,
@@ -19,6 +20,7 @@ import {
   testNotificationSound,
 } from "../../lib/bridge";
 import type {
+  DeviceReading,
   NotificationStatus,
   PushChannel,
   PushSecretName,
@@ -102,6 +104,52 @@ function QuietSection({ visible }: { visible: boolean }) {
 }
 
 /** Settings → Alerts → Home Assistant over MQTT (src-tauri/src/mqtt.rs). */
+/** One switch per device that has a history key: its toasts and phone alerts. */
+function DeviceAlertsSection() {
+  const { t } = useTranslation();
+  const { settings, update } = useSettings();
+  const [devices, setDevices] = useState<DeviceReading[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    void lastDevices().then((snapshot) => {
+      if (!cancelled) setDevices(snapshot?.devices ?? []);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const listed = devices.filter(
+    (device, index, all) =>
+      device.historyKey &&
+      !Object.values(settings.hiddenDevices).includes(device.historyKey) &&
+      all.findIndex((other) => other.historyKey === device.historyKey) === index,
+  );
+  if (listed.length === 0) return null;
+  return (
+    <Section title={t("deviceAlertsTitle")} hint={t("deviceAlertsHint")}>
+      <div className="grid gap-2">
+      {listed.map((device) => {
+        const key = device.historyKey as string;
+        const name = device.model.trim() || device.product.trim() || device.brandLabel;
+        const muted = settings.mutedDevices.includes(key);
+        return (
+          <Toggle
+            key={key}
+            label={device.brandLabel !== "Device" ? `${device.brandLabel} · ${name}` : name}
+            hint=""
+            checked={!muted}
+            onChange={(on) => {
+              const others = settings.mutedDevices.filter((entry) => entry !== key);
+              void update({ mutedDevices: on ? others : [...others, key] });
+            }}
+          />
+        );
+      })}
+      </div>
+    </Section>
+  );
+}
+
 function MqttSection() {
   const { t } = useTranslation();
   const { settings, update } = useSettings();
@@ -653,6 +701,9 @@ export function NotificationsTab() {
           onChange={(event) => void takeSound(event.target.files?.[0] ?? null)}
         />
       </Section>
+      <div className="mt-5">
+        <DeviceAlertsSection />
+      </div>
       <div className="mt-5">
         <QuietSection visible />
       </div>
