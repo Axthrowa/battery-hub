@@ -65,6 +65,9 @@ export function invalidLearned(device) {
 export function invalidReason(report, headerVersion) {
   if (!report || typeof report !== "object" || Array.isArray(report)) return "not an object";
   if (report.kind === "battery-hub-learned-device") {
+    // `sender` is set here, never by the client: it is what makes records independent.
+    const top = new Set(["kind", "format", "appVersion", "device"]);
+    if (Object.keys(report).some((key) => !top.has(key))) return "unexpected field";
     if (report.format !== 1) return "unknown format";
     if (typeof report.appVersion !== "string" || !VERSION.test(report.appVersion)) return "bad version";
     if (headerVersion !== report.appVersion) return "version header mismatch";
@@ -87,7 +90,8 @@ export function summary(report) {
     const d = report.device;
     return (
       `Battery Hub ${report.appVersion} learned device: ${plain(d.name)} (${d.vendorId}:${d.productId})\n` +
-      `usage page ${d.usagePage}, report ${d.reportId}, byte ${d.byteOffset}, max ${d.maxValue}`
+      `usage page ${d.usagePage}, report ${d.reportId}, byte ${d.byteOffset}, max ${d.maxValue}` +
+      (report.sender ? `, sender ${report.sender}` : "")
     );
   }
   const lines = report.seen.slice(0, SUMMARY_LINES).map((device) => {
@@ -132,6 +136,20 @@ async function forward(webhook, report, text) {
     `battery-hub-${kind}-${Math.floor(Date.now() / 1000)}.json`,
   );
   return fetch(webhook, { method: "POST", body: form });
+}
+
+/**
+ * A tag that is the same for every record from one address and tells nothing
+ * about the address: the first 6 bytes of HMAC-SHA256(salt, ip). Without the
+ * salt (a Worker secret) it cannot be reversed by trying every IPv4 address.
+ * `build-locations.py` counts distinct tags, so one person sharing the same
+ * device three times is still one record.
+ */
+export async function senderTag(salt, ip) {
+  const bytes = (text) => new TextEncoder().encode(text);
+  const key = await crypto.subtle.importKey("raw", bytes(salt), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, bytes(ip)));
+  return [...mac.slice(0, 6)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /** One request per client a minute, and a ceiling for everyone together. */
@@ -181,6 +199,10 @@ export default {
     }
     const reason = invalidReason(report, request.headers.get("x-battery-hub-version"));
     if (reason) return json(400, { error: reason });
+
+    if (report.kind === "battery-hub-learned-device" && env.SENDER_SALT) {
+      report = { ...report, sender: await senderTag(env.SENDER_SALT, ip) };
+    }
 
     let answer;
     try {

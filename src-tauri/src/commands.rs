@@ -154,6 +154,18 @@ pub(crate) fn set_notification_sound(state: State<'_, Arc<Shared>>, enabled: boo
     state.notify_sound.store(enabled, Ordering::Relaxed);
 }
 
+/// What the passive learner is doing, per device it watches.
+#[tauri::command]
+pub(crate) fn assistant_status() -> Vec<devices::autolearn::Learning> {
+    devices::autolearn::status(now_ms())
+}
+
+/// Let the learner read a device it stopped touching.
+#[tauri::command]
+pub(crate) fn assistant_retry(vendor_id: u16, product_id: u16) {
+    devices::autolearn::retry(vendor_id, product_id);
+}
+
 /// Turn experimental (unverified) device settings on or off, then poll again
 /// so cards gain or lose their settings at once.
 #[tauri::command]

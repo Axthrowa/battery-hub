@@ -4,6 +4,7 @@
 #![warn(clippy::unwrap_used)]
 #![cfg_attr(not(test), warn(clippy::indexing_slicing))]
 mod ajazz;
+pub mod autolearn;
 mod ajazz_config;
 mod aula;
 pub mod ble_gatt;
@@ -37,7 +38,10 @@ mod windows_battery;
 mod known_names;
 mod merge;
 mod poll;
+pub mod plausibility;
 mod reading;
+#[cfg(test)]
+mod replay_tests;
 mod wireless_inventory;
 
 pub(crate) use merge::generic_model;

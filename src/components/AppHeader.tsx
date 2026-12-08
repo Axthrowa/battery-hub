@@ -1,5 +1,7 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useTranslation } from "react-i18next";
+import { isTauri } from "../lib/bridge";
 import appIcon from "../../src-tauri/icons/128x128.png";
 
 function GaugeIcon() {
@@ -8,6 +10,15 @@ function GaugeIcon() {
       <path d="M4.5 17a8.5 8.5 0 1 1 15 0" />
       <path d="m12 13 4-4.5" />
       <circle cx="12" cy="13" r="1.4" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+function AssistantIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3v2m0 14v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M3 12h2m14 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+      <circle cx="12" cy="12" r="4" />
     </svg>
   );
 }
@@ -25,15 +36,18 @@ function GearIcon() {
 }
 
 export function AppHeader({
+  onOpenAssistant,
   onOpenPolling,
   onOpenSettings,
 }: {
+  onOpenAssistant: () => void;
   onOpenPolling: () => void;
   onOpenSettings: () => void;
 }) {
   const { t } = useTranslation();
   return (
-    <header className="app-header">
+    // The window has no system title bar: the header is what moves it.
+    <header className="app-header" data-tauri-drag-region="deep">
       <div className="app-brand">
         <span className="app-mark" aria-hidden="true">
           <img src={appIcon} alt="" width={43} height={43} draggable={false} />
@@ -44,6 +58,15 @@ export function AppHeader({
         </div>
       </div>
       <div className="app-header-actions">
+        <button
+          type="button"
+          onClick={onOpenAssistant}
+          className="icon-button"
+          aria-label={t("assistant")}
+          title={t("assistant")}
+        >
+          <AssistantIcon />
+        </button>
         <button
           type="button"
           onClick={onOpenPolling}
@@ -62,6 +85,32 @@ export function AppHeader({
         >
           <GearIcon />
         </button>
+        {isTauri ? (
+          <span className="window-controls">
+            <button
+              type="button"
+              onClick={() => void getCurrentWindow().minimize()}
+              className="window-button"
+              aria-label={t("minimize")}
+              title={t("minimize")}
+            >
+              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                <path d="M2 6h8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={() => void getCurrentWindow().close()}
+              className="window-button is-close"
+              aria-label={t("close")}
+              title={t("close")}
+            >
+              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                <path d="m2.5 2.5 7 7m0-7-7 7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+              </svg>
+            </button>
+          </span>
+        ) : null}
       </div>
     </header>
   );

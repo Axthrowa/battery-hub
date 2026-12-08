@@ -95,6 +95,16 @@ pub(crate) fn stored_setting(app: &AppHandle, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// One switch from the stored settings, `default` while the WebView has not
+/// saved it.
+pub(crate) fn stored_flag(app: &AppHandle, key: &str, default: bool) -> bool {
+    app.store(SETTINGS_STORE_FILE)
+        .ok()
+        .and_then(|store| store.get(SETTINGS_KEY))
+        .and_then(|settings| settings.get(key).and_then(|value| value.as_bool()))
+        .unwrap_or(default)
+}
+
 /// The mini HUD as stored: off unless switched on.
 pub(crate) fn stored_hud_config(app: &AppHandle) -> crate::hud::HudConfig {
     let value = app.store(SETTINGS_STORE_FILE).ok().and_then(|s| s.get(SETTINGS_KEY));

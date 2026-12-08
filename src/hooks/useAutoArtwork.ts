@@ -91,9 +91,10 @@ export function useAutoArtwork(
           continue;
         }
         if (cancelled) return;
+        // Marked first, so the card never draws it as a backdrop in between.
+        markAutoImage(key, colour);
         if (stale) await setCardImage(key, uri);
         else await setCardImageIfAbsent(key, uri);
-        markAutoImage(key, colour);
       }
     })();
     return () => {

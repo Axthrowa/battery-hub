@@ -47,6 +47,9 @@ pub struct BatteryLayout {
     pub uses_report_ids: bool,
     pub charge: Option<BatteryField>,
     pub charging: Option<BatteryField>,
+    /// Every Feature report the descriptor declares, as (report ID, bytes of
+    /// payload). Only these are asked for by the passive learner.
+    pub feature_reports: Vec<(u8, usize)>,
 }
 
 impl BatteryLayout {
@@ -178,6 +181,11 @@ pub fn parse(desc: &[u8]) -> BatteryLayout {
         i = end;
     }
 
+    out.feature_reports = cursors
+        .iter()
+        .filter(|((kind, _), bits)| *kind == ReportKind::Feature && *bits > 0)
+        .map(|((_, id), bits)| (*id, bits.div_ceil(8) as usize))
+        .collect();
     out
 }
 
@@ -352,6 +360,16 @@ pub fn plausible_percent(data: &[u8], skip_report_id: bool) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn declared_feature_reports_are_listed() {
+        // YXT 2.4G mouse, vendor collection: Feature report 6, 40 bytes.
+        let desc = [
+            0x06, 0x01, 0xFF, 0x09, 0x01, 0xA1, 0x01, 0x85, 0x06, 0x09, 0x21, 0x15, 0x00, 0x26, 0xFF, 0x00,
+            0x75, 0x08, 0x95, 0x28, 0xB1, 0x02, 0xC0,
+        ];
+        assert_eq!(parse(&desc).feature_reports, vec![(6, 40)]);
+    }
+
     #[test]
     fn a_huge_report_count_does_not_hang() {
         // Battery Strength, Report Size 8, Report Count 0xFFFFFFFF, Input.

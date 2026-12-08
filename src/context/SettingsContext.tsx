@@ -63,6 +63,8 @@ export interface Settings {
   notificationSound: boolean;
   /** Offer settings for devices whose protocol is not proven on hardware. */
   experimentalDevices: boolean;
+  /** Watch devices with no level and learn their battery byte by themselves. */
+  autoLearnDevices: boolean;
   /** Let the tray process look for a new version once a day. */
   autoUpdateCheck: boolean;
   /** Toast when a charge completes, and (optionally) when it passes 80%. */
@@ -143,6 +145,7 @@ const DEFAULTS: Settings = {
   background: DEFAULT_BACKGROUND,
   notificationSound: true,
   experimentalDevices: false,
+  autoLearnDevices: true,
   autoUpdateCheck: true,
   notifyFull: true,
   notifyEighty: false,
@@ -316,6 +319,7 @@ function sanitize(raw: unknown): Settings {
       : DEFAULTS.background,
     notificationSound: value.notificationSound !== false,
     experimentalDevices: value.experimentalDevices === true,
+    autoLearnDevices: value.autoLearnDevices !== false,
     autoUpdateCheck: value.autoUpdateCheck !== false,
     notifyFull: value.notifyFull !== false,
     notifyEighty: value.notifyEighty === true,

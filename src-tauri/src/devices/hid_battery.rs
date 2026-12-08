@@ -149,11 +149,12 @@ fn is_wireless_receiver(info: &hidapi::DeviceInfo) -> bool {
         || name.contains("wireless")
 }
 
-/// Collections where a byte scan is defensible rather than reckless.
-fn battery_collection(usage_page: u16, is_receiver: bool) -> bool {
-    usage_page == desc::PAGE_BATTERY_SYSTEM
-        || usage_page == desc::PAGE_GENERIC_DEVICE
-        || (is_receiver && (usage_page >= 0xFF00 || usage_page == 0x000C || usage_page == 0x0001))
+/// Collections where a byte scan is defensible rather than reckless: only the
+/// battery pages. A receiver's mouse, keyboard, consumer and vendor collections
+/// carry movement, keys and config bytes, and the first one between 1 and 100
+/// read as a battery level — a generic 2.4 GHz mouse showed 1%.
+pub(super) fn battery_collection(usage_page: u16) -> bool {
+    usage_page == desc::PAGE_BATTERY_SYSTEM || usage_page == desc::PAGE_GENERIC_DEVICE
 }
 
 fn read_sony_gamepad(dev: &HidDevice, product_id: u16) -> Option<(u8, bool)> {
@@ -305,8 +306,7 @@ pub fn read_all() -> Vec<DeviceReading> {
                 .lock()
                 .ok()
                 .and_then(|cache| cache.get(&path_key).cloned());
-            let is_receiver = is_wireless_receiver(info);
-            let scannable = battery_collection(info.usage_page(), is_receiver);
+            let scannable = battery_collection(info.usage_page());
             // Already known to declare no battery field, and no reason to scan
             // it either — skip the open entirely.
             if matches!(cached, Some(None)) && !scannable {

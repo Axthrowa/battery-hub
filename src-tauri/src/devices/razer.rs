@@ -139,8 +139,14 @@ fn budget(full: u64) -> u64 {
     }
 }
 
-fn try_open(dev: &HidDevice, product_id: u16) -> Option<DeviceReading> {
-    let dongle = product_id == RAZER_PID_DONGLE;
+fn try_open(dev: &HidDevice, product_id: u16, product: &str) -> Option<DeviceReading> {
+    // Other BlackShark dongles speak the same framing; the wired form is the fallback below.
+    let dongle = product_id != RAZER_PID_WIRED;
+    let name = if product_id == RAZER_PID_DONGLE || product_id == RAZER_PID_WIRED || product.is_empty() {
+        PRODUCT_NAME
+    } else {
+        product
+    };
 
     let mut wake = [0u8; REPORT_LEN];
     wake[0] = RF_WAKE;
@@ -159,7 +165,7 @@ fn try_open(dev: &HidDevice, product_id: u16) -> Option<DeviceReading> {
     Some(
         DeviceReading::ok(
             Brand::razer(),
-            PRODUCT_NAME,
+            name,
             if dongle { "2.4 GHz" } else { "USB" },
             percent.min(100),
             charging,
@@ -199,12 +205,8 @@ fn query_openrazer_battery(dev: &HidDevice) -> Option<(u8, bool)> {
     buf[0] = 0x00;
     if let Ok(n) = dev.get_feature_report(&mut buf) {
         if n >= 11 && buf[7] == 0x07 && buf[8] == 0x80 {
-            let raw = buf[10];
-            let pct = if raw <= 100 {
-                raw
-            } else {
-                ((raw as u32 * 100) / 255) as u8
-            };
+            // OpenRazer reports the level on a 0-255 scale, always.
+            let pct = ((u32::from(buf[10]) * 100 + 127) / 255) as u8;
             if (1..=100).contains(&pct) {
                 let chg_req = build_razer_frame(0x07, 0x84, 0x02);
                 let mut chg_buf = [0u8; 91];
@@ -289,7 +291,7 @@ pub fn read_all() -> Vec<DeviceReading> {
                 || *pid == RAZER_PID_WIRED
                 || product.to_ascii_lowercase().contains("blackshark")
             {
-                if let Some(ok) = try_open(&dev, *pid) {
+                if let Some(ok) = try_open(&dev, *pid, product) {
                     if !out.iter().any(|d: &DeviceReading| d.product == ok.product) {
                         out.push(ok);
                         continue;

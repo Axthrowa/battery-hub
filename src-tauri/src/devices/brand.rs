@@ -143,10 +143,27 @@ impl Brand {
             .map(|(_, slug)| Self::new(*slug))
     }
 
+    /// Vendor IDs that cheap peripherals borrow. An "F108Pro Dongle" keyboard
+    /// receiver enumerates as Apple's 05AC; Apple's own hardware always says
+    /// Apple or names an Apple product, so the ID only counts when it does.
+    const BORROWED_VIDS: &[u16] = &[0x05AC];
+
     /// The vendor ID when it is known, the strings otherwise. Prefer this over
     /// `classify` wherever a vendor ID is in reach.
     pub fn identify(vendor_id: u16, manufacturer: &str, product: &str) -> Self {
-        Self::from_vendor_id(vendor_id).unwrap_or_else(|| Self::classify(manufacturer, product))
+        let named = || Self::classify(manufacturer, product);
+        match Self::from_vendor_id(vendor_id) {
+            Some(vendor) if Self::BORROWED_VIDS.contains(&vendor_id) => {
+                let named = named();
+                if named == vendor {
+                    vendor
+                } else {
+                    named
+                }
+            }
+            Some(vendor) => vendor,
+            None => named(),
+        }
     }
 
     /// Infer brand from manufacturer / product strings (any vendor).
@@ -169,12 +186,17 @@ impl Brand {
             ("sony", "sony"),
             ("xbox", "xbox"),
             ("microsoft", "microsoft"),
+            ("surface ", "microsoft"),
             ("nintendo", "nintendo"),
             ("joy-con", "nintendo"),
             ("8bitdo", "8bitdo"),
             ("gamesir", "gamesir"),
             ("flydigi", "flydigi"),
             ("apple", "apple"),
+            ("magic keyboard", "apple"),
+            ("magic mouse", "apple"),
+            ("magic trackpad", "apple"),
+            ("airpods", "apple"),
             ("samsung", "samsung"),
             ("jbl", "jbl"),
             ("harman", "jbl"),
@@ -257,8 +279,10 @@ impl Brand {
 }
 
 /// Some drivers put a bus, chipset or generic Windows class in this field.
-/// Those labels say nothing about the peripheral's retail brand.
-fn credible_manufacturer(value: &str) -> Option<&str> {
+/// Those labels say nothing about the peripheral's retail brand. Windows
+/// translates its own class name, so "(Standart sistem aygıtları)" on a
+/// Turkish system is the same non-answer as "Standard system devices".
+pub(crate) fn credible_manufacturer(value: &str) -> Option<&str> {
     let value = value
         .trim()
         .trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']'));
@@ -268,7 +292,13 @@ fn credible_manufacturer(value: &str) -> Option<&str> {
         || value.chars().filter(|c| c.is_ascii_alphabetic()).count() < 3
         || value.contains('\\')
         || value.contains('#')
-        || lower.starts_with("standard ")
+        || lower.starts_with("standard")
+        || lower.starts_with("standart ")
+        || lower.contains("system devices")
+        || lower.contains("sistem ayg")
+        || lower.starts_with("dispositivos del sistema")
+        || lower.starts_with("dispositivi di sistema")
+        || lower.contains("riphériques système")
         || lower.starts_with("generic ")
         || lower.starts_with("usb ")
         || lower.starts_with("hid ")
@@ -295,6 +325,21 @@ fn credible_manufacturer(value: &str) -> Option<&str> {
         return None;
     }
     Some(value)
+}
+
+/// The manufacturer Windows reports for a Bluetooth device, unless it is the
+/// Bluetooth stack's own: Windows drives hands-free headsets itself and names
+/// Microsoft as their maker. A Microsoft device says so in its name.
+pub(crate) fn bluetooth_maker(manufacturer: String, name: &str) -> String {
+    let named = name.to_ascii_lowercase();
+    let microsoft_product = ["microsoft", "surface", "xbox"]
+        .iter()
+        .any(|word| named.contains(word));
+    if manufacturer.trim().eq_ignore_ascii_case("microsoft") && !microsoft_product {
+        String::new()
+    } else {
+        manufacturer
+    }
 }
 
 /// Words that describe the hardware, not who made it.
@@ -376,6 +421,33 @@ mod tests {
     }
 
     #[test]
+    fn the_bluetooth_stack_is_no_maker() {
+        assert_eq!(
+            super::bluetooth_maker("Microsoft".into(), "TF-Y01 Hands-Free AG"),
+            ""
+        );
+        assert_eq!(
+            super::bluetooth_maker("Microsoft".into(), "Surface Earbuds"),
+            "Microsoft"
+        );
+        assert_eq!(super::bluetooth_maker("Sony".into(), "WH-1000XM5"), "Sony");
+    }
+
+    #[test]
+    fn a_borrowed_vendor_id_needs_the_strings_to_agree() {
+        // From a device report: a keyboard receiver on Apple's vendor ID.
+        let clone = Brand::identify(0x05AC, "(Standart sistem aygıtları)", "F108Pro Dongle");
+        assert_eq!(clone.label(), "Device");
+        assert_eq!(
+            Brand::identify(0x05AC, "Apple Inc.", "Magic Keyboard").label(),
+            "Apple"
+        );
+        assert_eq!(Brand::identify(0x05AC, "", "Magic Mouse").label(), "Apple");
+        // Vendor IDs nobody borrows still win over the strings.
+        assert_eq!(Brand::identify(0x1532, "", "USB Receiver").label(), "Razer");
+    }
+
+    #[test]
     fn generic_oem_strings_do_not_invent_a_brand() {
         // Used to yield "4g" from the "4G" token and show it as the device name.
         for product in [
@@ -418,6 +490,11 @@ mod tests {
             "Generic",
             "Unknown Manufacturer",
             "Standard system devices",
+            "(Standart sistem aygıtları)",
+            "(Standardsystemgeräte)",
+            "(Dispositivos del sistema estándar)",
+            "(Стандартные системные устройства)",
+            "(Périphériques système standard)",
             "USB Composite Device",
             "Bluetooth Device",
             "Compx",

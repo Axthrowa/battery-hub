@@ -592,6 +592,12 @@ export function GeneralTab() {
           checked={settings.experimentalDevices}
           onChange={(value) => void update({ experimentalDevices: value })}
         />
+        <Toggle
+          label={t("autoLearnDevices")}
+          hint={t("autoLearnDevicesHint")}
+          checked={settings.autoLearnDevices}
+          onChange={(value) => void update({ autoLearnDevices: value })}
+        />
         <div className="mt-3 rounded-xl border border-white/10 bg-ink-800 p-3.5">
           <p className="text-sm text-neutral-200">{t("deviceReport")}</p>
           <p className="mt-1 text-xs text-neutral-500">{t("deviceReportHint")}</p>

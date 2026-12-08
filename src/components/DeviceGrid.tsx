@@ -9,7 +9,7 @@ import type { BatteryReading, DeviceReading } from "../lib/bridge";
 import { rememberCharge, type ChargeMemory } from "../lib/chargeMemory";
 import { formatDuration, remainingEstimate } from "../lib/chargeStats";
 import { levelRange } from "../lib/history";
-import { forgetAutoImage, markAutoImage, type DeviceColour } from "../lib/deviceImage";
+import { autoImage, forgetAutoImage, markAutoImage, type DeviceColour } from "../lib/deviceImage";
 import { hasDeviceSettings } from "../lib/capabilities";
 import { deviceIdentity } from "../lib/identity";
 import type { useCardImages } from "../lib/images";
@@ -121,6 +121,10 @@ export function DeviceGrid({
           const clearImageKey = stableCardImage
             ? artwork
             : legacyKeys.find((key) => cardImageFor(key)) ?? artwork;
+          // A level that misbehaves says why; a taught byte gone still keeps its own hint.
+          const doubts = (device.doubts ?? []).flatMap((doubt) =>
+            doubt === "jump" ? [t("doubtJump")] : doubt === "sourcesDisagree" ? [t("doubtSourcesDisagree")] : [],
+          );
           const samples = device.historyKey ? history[device.historyKey] : undefined;
           const range = samples ? levelRange(samples, Date.now() - TREND_DAYS * 86_400_000) : null;
           // Only while it is running on its own battery, and only from its own measured use.
@@ -150,9 +154,10 @@ export function DeviceGrid({
               onClearLogo={() => void clearLogo(clearLogoKey)}
               pickLogoLabel={t("pickLogo")}
               clearLogoLabel={t("removeLogo")}
-              unverifiedLabel={t("unverified")}
-              unverifiedHint={t("unverifiedHint")}
+              unverifiedLabel={doubts.length ? t("doubtful") : t("unverified")}
+              unverifiedHint={doubts.length ? doubts.join(" · ") : t("unverifiedHint")}
               image={cardImage}
+              imageAsBackdrop={!autoImage(clearImageKey)}
               onPickImage={(frame) => onPickCardImage(artwork, frame)}
               onClearImage={() => {
                 forgetAutoImage(clearImageKey);
@@ -162,8 +167,8 @@ export function DeviceGrid({
               clearImageLabel={t("removeCardImage")}
               colours={colours[artwork]}
               onPickColour={(colour) => {
-                void setCardImage(artwork, colour.image);
                 markAutoImage(artwork, colour.name);
+                void setCardImage(artwork, colour.image);
               }}
               colourLabel={t("cardColour")}
               batteryLevelLabel={t("batteryLevel")}

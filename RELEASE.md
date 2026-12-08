@@ -379,6 +379,16 @@ python scripts\hid-probe.py          # the Aula battery + uuid frame
 
 `catalog/device-locations.json` is signed with the updater key and attached to
 every release as `device-locations.json` + `.sig` (release workflow, x64 job).
-To publish new entries: add them after checking each shared report by hand,
-**raise `version` by one**, and release. The app refuses a lower version than
+To publish new entries, save the `battery-hub-learned-device-*.json` files from
+the Discord channel into one folder and run
+
+```bash
+python scripts/build_locations.py path/to/shared            # review only
+python scripts/build_locations.py path/to/shared --write    # add and raise version
+```
+
+An entry is proposed only when at least 3 different senders shared the same
+location and 3 in 4 of the senders for that device agree; a device already in
+the catalog is never changed. Read the printed review, check the diff, and
+release. The app refuses a lower version than
 the one it already has, and any field it does not know.

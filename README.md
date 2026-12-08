@@ -370,7 +370,9 @@ from its row (**Share**), in builds that know the report relay. The exact
 JSON that will be sent is shown first: the confirmed location
 (`VID:PID:usage page:report ID:byte offset`, interface, usage, maximum) and
 the name you gave the device. No serial number, device path or reading is
-included, and nothing is sent until you press **Send**.
+included, and nothing is sent until you press **Send**. The relay adds a
+sender tag (a keyed hash of the sending address, which cannot be turned back
+into it) so that one person sharing the same device again counts once.
 
 ## Local API and command line
 
@@ -437,6 +439,10 @@ therefore needs a token.
 - `low` means below the device's own `lowThreshold`, the same test the toast
   uses.
 - `estimatedMinutesLeft` is an estimate from the device's own measured use.
+- `confidence` (0-100) is how far `percent` can be believed, from what the
+  level does: a fall too steep for a device off the cable, or two sources that
+  disagree, lowers it. Below 50 the card says so, and `low`, the toast and the
+  tray ignore that level.
   It is `null` until enough use has been measured, and while the device
   charges.
 - `lowest` is the lowest `percent` of all devices, or `null`.

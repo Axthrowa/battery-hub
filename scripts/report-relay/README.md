@@ -29,12 +29,21 @@ These checks are a filter, not authentication. Nothing a public binary carries
 can prove that a request came from it. They keep the channel from being flooded
 and keep the message from being anything other than a device list.
 
+A learned device is forwarded with a `sender` tag: the first 6 bytes of
+HMAC-SHA256(`SENDER_SALT`, client IP). The same address always gives the same
+tag, and without the salt the tag cannot be matched back to an address. A
+client that sends its own `sender` is refused. `scripts/build_locations.py`
+counts distinct tags, so changing the salt makes every earlier sender look new:
+set it once. Without `SENDER_SALT` no tag is added and the script skips those
+records.
+
 ## Deploy
 
 ```bash
 cd scripts/report-relay
 npx wrangler login
 npx wrangler secret put DISCORD_WEBHOOK     # paste the webhook URL
+npx wrangler secret put SENDER_SALT         # any long random text; keep it
 npx wrangler deploy                          # prints https://battery-hub-report-relay.<you>.workers.dev
 ```
 

@@ -318,6 +318,8 @@ pub fn run() {
             commands::set_poll_seconds,
             commands::set_notification_sound,
             commands::set_experimental_devices,
+            commands::assistant_status,
+            commands::assistant_retry,
             report::create_device_report,
             report::send_device_report,
             report::device_report_can_send,

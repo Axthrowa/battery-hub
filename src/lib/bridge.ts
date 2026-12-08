@@ -54,6 +54,10 @@ export interface DeviceReading {
   taught: boolean;
   /** That byte has since stopped moving — shown, but not as a measurement. */
   unverified: boolean;
+  /** 0-100, how far the level can be believed; below 50 `unverified` is set. */
+  confidence?: number | null;
+  /** Why it is doubted: "jump", "sourcesDisagree", "stale" (a taught byte gone still). */
+  doubts?: string[];
   /** How far the reading can be trusted; see `devices/trust.rs`. */
   trust?: DeviceTrust;
   /** Which kind of source produced this: 40 vendor, 30 descriptor, 20 taught, 10 generic. */
@@ -153,6 +157,22 @@ export interface MouseChange {
 /** Settings for vendors whose protocol is documented but untested here. */
 export const setExperimentalDevices = (enabled: boolean) =>
   safeInvoke<void>("set_experimental_devices", { enabled });
+
+/** What the passive learner is doing for one device it watches. */
+export interface Learning {
+  vendorId: number;
+  productId: number;
+  watching: number;
+  falls: number;
+  charged: boolean;
+  hoursWatched: number;
+  hoursNeeded: number;
+  stopped: boolean;
+}
+
+export const assistantStatus = () => safeInvoke<Learning[]>("assistant_status");
+export const assistantRetry = (vendorId: number, productId: number) =>
+  safeInvoke<void>("assistant_retry", { vendorId, productId });
 
 /** Writes the device report to the desktop; resolves to its path. */
 export const createDeviceReport = () => invoke<string>("create_device_report");
