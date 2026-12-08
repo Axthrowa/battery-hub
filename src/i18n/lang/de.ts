@@ -114,6 +114,7 @@ const de: Record<keyof typeof tr, string> = {
   assistantLearning: "Lernt",
   assistantLearningDetail: "{{bytes}} Bytes beobachtet · Abfälle {{falls}}/2 · Laden {{charged}} · {{hours}}/{{needed}} h",
   assistantStopped: "Lernen angehalten",
+  assistantRetry: "Erneut versuchen",
   assistantStoppedHint: "Das Gerät brach zweimal direkt nach einem Lesen ab; es wird nicht mehr angefasst.",
   assistantNoCandidate: "Kein Akku-Byte gefunden",
   assistantNoCandidateHint: "Kein Byte in den Berichten dieses Geräts verhält sich wie ein Akku. Ein Gerätebericht hilft, Unterstützung hinzuzufügen.",

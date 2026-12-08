@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useDialog } from "../hooks/useDialog";
-import { assistantStatus, createDeviceReport, type DeviceReading, type Learning } from "../lib/bridge";
+import { assistantRetry, assistantStatus, createDeviceReport, type DeviceReading, type Learning } from "../lib/bridge";
 import { deviceIdentity } from "../lib/identity";
 
 interface AssistantModalProps {
@@ -60,6 +60,8 @@ export function AssistantModal({ open, onClose, devices }: AssistantModalProps) 
   const [report, setReport] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const [asked, setAsked] = useState(0);
+
   useEffect(() => {
     if (!open) return;
     let alive = true;
@@ -70,7 +72,7 @@ export function AssistantModal({ open, onClose, devices }: AssistantModalProps) 
       alive = false;
       window.clearInterval(timer);
     };
-  }, [open]);
+  }, [open, asked]);
   useEffect(() => {
     if (!open) setReport(null);
   }, [open]);
@@ -138,6 +140,17 @@ export function AssistantModal({ open, onClose, devices }: AssistantModalProps) 
                   <span className="assistant-state">{state}</span>
                 </div>
                 {detail ? <p className="assistant-detail">{detail}</p> : null}
+                {learnt?.stopped && !(device.ok && device.percent != null) ? (
+                  <button
+                    type="button"
+                    className="assistant-report mt-2"
+                    onClick={() =>
+                      void assistantRetry(learnt.vendorId, learnt.productId).then(() => setAsked((n) => n + 1))
+                    }
+                  >
+                    {t("assistantRetry")}
+                  </button>
+                ) : null}
               </li>
             );
           })}

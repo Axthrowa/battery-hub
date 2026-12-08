@@ -171,6 +171,8 @@ export interface Learning {
 }
 
 export const assistantStatus = () => safeInvoke<Learning[]>("assistant_status");
+export const assistantRetry = (vendorId: number, productId: number) =>
+  safeInvoke<void>("assistant_retry", { vendorId, productId });
 
 /** Writes the device report to the desktop; resolves to its path. */
 export const createDeviceReport = () => invoke<string>("create_device_report");

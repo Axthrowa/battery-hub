@@ -112,6 +112,7 @@ const tr = {
   assistantLearning: "Öğreniyor",
   assistantLearningDetail: "{{bytes}} bayt izleniyor · düşüş {{falls}}/2 · şarj {{charged}} · {{hours}}/{{needed}} saat",
   assistantStopped: "Öğrenme durduruldu",
+  assistantRetry: "Yeniden dene",
   assistantStoppedHint: "Cihaz okumanın hemen ardından iki kez bağlantıyı kopardı; artık ona dokunulmuyor.",
   assistantNoCandidate: "Pil baytı bulunamadı",
   assistantNoCandidateHint: "Bu cihazın raporlarındaki hiçbir bayt pil gibi davranmıyor. Cihaz raporu destek eklenmesine yardım eder.",

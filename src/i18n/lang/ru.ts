@@ -114,6 +114,7 @@ const ru: Record<keyof typeof tr, string> = {
   assistantLearning: "Изучает",
   assistantLearningDetail: "Наблюдается байтов: {{bytes}} · падения {{falls}}/2 · зарядка {{charged}} · {{hours}}/{{needed}} ч",
   assistantStopped: "Изучение остановлено",
+  assistantRetry: "Повторить",
   assistantStoppedHint: "Устройство дважды отключилось сразу после чтения; его больше не трогают.",
   assistantNoCandidate: "Байт заряда не найден",
   assistantNoCandidateHint: "Ни один байт в отчётах устройства не ведёт себя как батарея. Отчёт об устройстве поможет добавить поддержку.",

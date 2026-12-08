@@ -27,6 +27,7 @@
     "allow-set-notification-sound",
     "allow-set-experimental-devices",
     "allow-assistant-status",
+    "allow-assistant-retry",
     "allow-create-device-report",
     "allow-send-device-report",
     "allow-device-report-can-send",

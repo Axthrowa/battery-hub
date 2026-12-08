@@ -114,6 +114,7 @@ const es: Record<keyof typeof tr, string> = {
   assistantLearning: "Aprendiendo",
   assistantLearningDetail: "{{bytes}} bytes observados · bajadas {{falls}}/2 · carga {{charged}} · {{hours}}/{{needed}} h",
   assistantStopped: "Aprendizaje detenido",
+  assistantRetry: "Reintentar",
   assistantStoppedHint: "El dispositivo se desconectó dos veces justo después de una lectura; ya no se toca.",
   assistantNoCandidate: "No se encontró el byte de batería",
   assistantNoCandidateHint: "Ningún byte de los informes de este dispositivo se comporta como una batería. Un informe del dispositivo ayuda a añadir soporte.",

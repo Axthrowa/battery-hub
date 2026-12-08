@@ -432,6 +432,15 @@ pub struct Learning {
     pub stopped: bool,
 }
 
+/// Watch a stopped device again, after the user asked. One more drop-off
+/// right after a read stops it again.
+pub fn retry(vendor_id: u16, product_id: u16) {
+    let mut learner = lock();
+    learner.strikes.retain(|(id, _)| *id != (vendor_id, product_id));
+    learner.strike((vendor_id, product_id));
+    save(&learner);
+}
+
 /// Progress per watched device.
 pub fn status(now_ms: u64) -> Vec<Learning> {
     let learner = lock();
