@@ -340,7 +340,12 @@ pub(crate) fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mu
         .into_iter()
         .filter(|key| !shared.alerts.locked().hides(key))
         .collect();
-    notify_full_charge(app, shared, snapshot, &finished);
+    let toasted: Vec<String> = finished
+        .iter()
+        .filter(|key| !shared.alerts.locked().mutes(key))
+        .cloned()
+        .collect();
+    notify_full_charge(app, shared, snapshot, &toasted);
     for device in &snapshot.devices {
         let Some(key) = device.history_key.as_ref() else { continue };
         let completed = finished.contains(key);
@@ -356,7 +361,9 @@ pub(crate) fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mu
     }
     if shared.alerts.locked().notify_eighty {
         for device in shown {
-            notify_eighty(app, shared, device);
+            if !crate::notify::is_muted(shared, device, &snapshot.devices) {
+                notify_eighty(app, shared, device);
+            }
         }
     }
 }

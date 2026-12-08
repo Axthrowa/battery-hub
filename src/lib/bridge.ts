@@ -324,6 +324,7 @@ export interface AlertSettings {
   pushReminder: boolean;
   /** Card identity to history key; these devices stay out of the tray and its alerts. */
   hiddenDevices: Record<string, string>;
+  mutedDevices: string[];
   deviceSounds: Record<string, string>;
   quietFrom: number | null;
   quietTo: number | null;

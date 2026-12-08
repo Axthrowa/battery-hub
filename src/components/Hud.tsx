@@ -9,6 +9,9 @@ import { deviceIdentity } from "../lib/identity";
 import { arrangeCards } from "../lib/deviceOrder";
 import { useSettings } from "../context/SettingsContext";
 import { levelColor } from "./BatteryRing";
+import { brandAccent } from "./BrandLogo";
+import { DeviceArtwork } from "./DeviceArtwork";
+import { useCardImages } from "../lib/images";
 
 const WIDTH = 210;
 
@@ -16,11 +19,13 @@ function shownDevices(snapshot: DeviceSnapshot | null): DeviceReading[] {
   return snapshot?.devices.filter((device) => device.ok) ?? [];
 }
 
-/** The mini HUD window: one compact line per device, draggable anywhere. */
+/** The mini HUD window: one compact line per device, its picture in place of its name, draggable anywhere. */
 export function Hud() {
   const { settings } = useSettings();
   const [devices, setDevices] = useState<DeviceReading[]>([]);
   const [opacity, setOpacity] = useState(85);
+  // Read from the dashboard's localStorage mirror: the HUD has no store permission.
+  const { cardImageFor } = useCardImages();
   const box = useRef<HTMLDivElement>(null);
   const shown = arrangeCards(devices, deviceIdentity, settings.pinnedDevices, settings.hiddenDevices).shown;
 
@@ -63,8 +68,15 @@ export function Hud() {
               style={{ "--level-color": color } as CSSProperties}
               title={name}
             >
-              <span className="hud-name" data-tauri-drag-region>
-                {name}
+              <span className="hud-picture" data-tauri-drag-region>
+                <DeviceArtwork
+                  kind={device.kind}
+                  image={device.image}
+                  catalogImage={device.catalogImage}
+                  photo={cardImageFor(deviceIdentity(device))}
+                  accent={brandAccent(device.brand)}
+                  title={name}
+                />
               </span>
               <span className="hud-bar" data-tauri-drag-region aria-hidden>
                 <span style={{ width: `${device.percent ?? 0}%` }} />

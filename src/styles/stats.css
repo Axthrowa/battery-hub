@@ -209,3 +209,19 @@
 .update-progress > span { display: block; height: 100%; border-radius: inherit; background: var(--color-accent); transition: width 300ms ease; }
 .close-link { color: var(--ui-muted); text-decoration: underline dotted; cursor: pointer; }
 .close-link:hover { color: var(--color-accent); }
+
+.stats-months { width: 100%; border-collapse: collapse; font-size: 12px; }
+.stats-months thead th { padding: 0 0 6px; color: var(--ui-subtle); font-size: 11px; font-weight: 600; text-align: left; }
+.stats-months tbody tr + tr { border-top: 1px solid color-mix(in srgb, var(--ui-text) 8%, transparent); }
+.stats-months tbody th, .stats-months td { padding: 7px 0; vertical-align: middle; }
+.stats-months tbody th { padding-right: 10px; color: var(--ui-text); font-weight: 600; text-align: left; white-space: nowrap; }
+.stats-months td:last-child { width: 1%; padding-left: 10px; text-align: right; white-space: nowrap; }
+.stats-month-range { display: grid; gap: 3px; }
+.stats-month-track { position: relative; display: block; height: 6px; border-radius: 999px; background: color-mix(in srgb, var(--ui-text) 9%, transparent); }
+.stats-month-track > span { position: absolute; top: 0; bottom: 0; border-radius: inherit; }
+.stats-month-values { color: var(--ui-subtle); font-size: 11px; font-variant-numeric: tabular-nums; }
+.stats-month-health { padding: 2px 7px; border-radius: 999px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.stats-month-health[data-tone="good"] { background: color-mix(in srgb, #34d399 18%, transparent); color: #34d399; }
+.stats-month-health[data-tone="fair"] { background: color-mix(in srgb, #f0a33a 18%, transparent); color: #f0a33a; }
+.stats-month-health[data-tone="poor"] { background: color-mix(in srgb, #ef7777 18%, transparent); color: #ef7777; }
+.stats-month-none { color: var(--ui-subtle); font-size: 11px; }

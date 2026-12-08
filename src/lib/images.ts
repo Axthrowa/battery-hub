@@ -142,7 +142,9 @@ export function fittedCrop(
  */
 export function keepsCardBackground(file: { type: string; name: string } | string | null | undefined): boolean {
   if (!file) return false;
-  if (typeof file === "string") return file.startsWith("data:image/png") || file.startsWith("data:image/webp");
+  if (typeof file === "string") {
+    return file.startsWith("data:image/png") || file.startsWith("data:image/webp") || /\.(png|webp)$/i.test(file);
+  }
   return file.type === "image/png" || file.name.toLowerCase().endsWith(".png");
 }
 

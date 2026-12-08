@@ -1,6 +1,7 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import { useEffect, useState } from "react";
 import type { DeviceKind } from "../lib/bridge";
+import { keepsCardBackground } from "../lib/images";
 
 interface DeviceArtworkProps {
   kind: DeviceKind;
@@ -109,7 +110,10 @@ export function DeviceArtwork({
 
   useEffect(() => setFailedSources([]), [catalogImage, image, photo]);
   const windowsThumb = kind === "device" ? image : null;
-  const sources = [photo, catalogImage, windowsThumb].filter((source): source is string => !!source);
+  // A PNG of the device's own first, then the catalogue cutout: a photo cropped
+  // to the wide card is mostly backdrop at this size.
+  const ownCutout = keepsCardBackground(photo) ? photo : null;
+  const sources = [ownCutout, catalogImage, photo, windowsThumb].filter((source): source is string => !!source);
   const activeImage = sources.find((source) => !failedSources.includes(source));
 
   const frameClass =

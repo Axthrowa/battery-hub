@@ -103,6 +103,8 @@ export interface Settings {
   /** Cards kept out of sight, card identity to history key: the tray leaves
    *  them out of its icon and its alerts too. */
   hiddenDevices: Record<string, string>;
+  /** History keys whose toasts and phone alerts are off. */
+  mutedDevices: string[];
   /** By history key: a Windows sound name or "silent". */
   deviceSounds: Record<string, string>;
   /** Quiet hours, minutes after midnight; both null when off. */
@@ -168,6 +170,7 @@ const DEFAULTS: Settings = {
   gameProfiles: DEFAULT_GAME_PROFILES,
   pinnedDevices: [],
   hiddenDevices: {},
+  mutedDevices: [],
   deviceSounds: {},
   quietFrom: null,
   quietTo: null,
@@ -351,6 +354,9 @@ function sanitize(raw: unknown): Settings {
     gameProfiles: sanitizeGameProfiles(value.gameProfiles),
     pinnedDevices: sanitizePinned(value.pinnedDevices),
     hiddenDevices: stringMap(value.hiddenDevices),
+    mutedDevices: Array.isArray(value.mutedDevices)
+      ? value.mutedDevices.filter((key: unknown): key is string => typeof key === "string" && key.length > 0).slice(0, 256)
+      : [],
     deviceSounds: stringMap(value.deviceSounds),
     quietFrom: minuteOfDay(value.quietFrom),
     quietTo: minuteOfDay(value.quietTo),
@@ -487,6 +493,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       pushFull: settings.pushFull,
       pushReminder: settings.pushReminder,
       hiddenDevices: settings.hiddenDevices,
+      mutedDevices: settings.mutedDevices,
       deviceSounds: settings.deviceSounds,
       quietFrom: settings.quietFrom,
       quietTo: settings.quietTo,
@@ -515,6 +522,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     settings.pushFull,
     settings.pushReminder,
     settings.hiddenDevices,
+    settings.mutedDevices,
     settings.deviceSounds,
     settings.quietFrom,
     settings.quietTo,
