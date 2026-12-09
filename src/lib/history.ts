@@ -16,6 +16,9 @@ export interface TrendRun {
   /** SVG path data. */
   d: string;
   charging: boolean;
+  /** First and last x of the run, to close an area under it. */
+  x0: number;
+  x1: number;
 }
 
 /**
@@ -56,6 +59,8 @@ export function trendRuns(
   }
   return runs.map((run) => ({
     charging: run.charging,
+    x0: run.points[0][0],
+    x1: run.points[run.points.length - 1][0],
     d:
       run.points.length === 1
         ? `M${run.points[0][0].toFixed(1)} ${run.points[0][1].toFixed(1)}h0.01`

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
-import { ACCENTS, BACKGROUNDS } from "../../i18n/resources";
-import type { Background } from "../../i18n/resources";
+import { ACCENTS, BACKGROUNDS, PALETTES } from "../../i18n/resources";
+import type { Background, Palette } from "../../i18n/resources";
 import { useSettings } from "../../context/SettingsContext";
 
 import type { InterfaceTheme, Theme } from "../../context/SettingsContext";
@@ -32,9 +32,11 @@ const INTERFACE_THEMES = [
   { id: "mosaic", labelKey: "uiMosaic", hintKey: "uiMosaicHint" },
   { id: "signal", labelKey: "uiSignal", hintKey: "uiSignalHint" },
   { id: "folio", labelKey: "uiFolio", hintKey: "uiFolioHint" },
+  { id: "neon", labelKey: "uiNeon", hintKey: "uiNeonHint" },
+  { id: "zen", labelKey: "uiZen", hintKey: "uiZenHint" },
 ] as const satisfies ReadonlyArray<{
   id: InterfaceTheme;
-  labelKey: "uiClassic" | "uiGlass" | "uiStudio" | "uiCompact" | "uiMosaic" | "uiSignal" | "uiFolio";
+  labelKey: "uiClassic" | "uiGlass" | "uiStudio" | "uiCompact" | "uiMosaic" | "uiSignal" | "uiFolio" | "uiNeon" | "uiZen";
   hintKey:
     | "uiClassicHint"
     | "uiGlassHint"
@@ -42,8 +44,20 @@ const INTERFACE_THEMES = [
     | "uiCompactHint"
     | "uiMosaicHint"
     | "uiSignalHint"
-    | "uiFolioHint";
+    | "uiFolioHint"
+    | "uiNeonHint"
+    | "uiZenHint";
 }>;
+
+const PALETTE_LABEL: Record<Palette, `palette${Capitalize<Palette>}`> = {
+  default: "paletteDefault",
+  midnight: "paletteMidnight",
+  ember: "paletteEmber",
+  forest: "paletteForest",
+  sakura: "paletteSakura",
+  nord: "paletteNord",
+  synthwave: "paletteSynthwave",
+};
 
 export function AppearanceTab() {
   const { t } = useTranslation();
@@ -61,6 +75,44 @@ export function AppearanceTab() {
               {t(item.labelKey)}
             </Choice>
           ))}
+        </div>
+      </Section>
+
+      <Section title={t("palette")} hint={t("paletteHint")}>
+        <div className="grid grid-cols-4 gap-2">
+          {PALETTES.map((item) => {
+            const active = settings.palette === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={active}
+                // A theme brings its own accent; the swatches below still change it.
+                onClick={() => void update({ palette: item.id, accent: item.accent })}
+                className={`overflow-hidden rounded-xl border text-center transition ${
+                  active ? "border-accent/60 bg-accent/10" : "border-white/10 bg-ink-800 hover:border-white/25"
+                }`}
+              >
+                <span
+                  className="palette-preview"
+                  aria-hidden="true"
+                  style={
+                    {
+                      "--p-from": item.swatch[0],
+                      "--p-to": item.swatch[1],
+                      "--p-accent": item.accent,
+                    } as CSSProperties
+                  }
+                >
+                  <span />
+                  <span />
+                </span>
+                <span className={`block py-1.5 text-[11px] ${active ? "text-accent" : "text-neutral-400"}`}>
+                  {t(PALETTE_LABEL[item.id])}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </Section>
 

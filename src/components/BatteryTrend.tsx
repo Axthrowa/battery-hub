@@ -1,6 +1,9 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
+import { useId } from "react";
 import { HOURLY_GAP_MS, hourly, trendRuns, type HistorySample } from "../lib/history";
 import { intlLocale } from "../i18n/locales";
+import type { ChartStyle } from "../i18n/resources";
+import { levelColor } from "./BatteryRing";
 
 const DAY_MS = 86_400_000;
 /** Blue for time on the cable: apart from every level colour (green, amber, red). */
@@ -47,6 +50,22 @@ const BOTTOM = 16;
 const PLOT_W = W - LEFT - 4;
 const PLOT_H = H - BOTTOM - 4;
 
+/** Lowest, highest and mean level of each day in the window; null for a day without readings. */
+export function dailyRanges(samples: HistorySample[], from: number, days: number) {
+  const out: ({ min: number; max: number; mean: number } | null)[] = Array.from({ length: days }, () => null);
+  const sums = new Array<number>(days).fill(0);
+  const counts = new Array<number>(days).fill(0);
+  for (const [seconds, level] of samples) {
+    const day = Math.floor((seconds * 1000 - from) / DAY_MS);
+    if (day < 0 || day >= days) continue;
+    const range = out[day];
+    out[day] = range ? { ...range, min: Math.min(range.min, level), max: Math.max(range.max, level) } : { min: level, max: level, mean: level };
+    sums[day] += level;
+    counts[day] += 1;
+  }
+  return out.map((range, day) => (range ? { ...range, mean: Math.round(sums[day] / counts[day]) } : null));
+}
+
 /** The detailed view: level over time with 0/50/100 lines, day ticks and the warning level. */
 export function BatteryChart({
   samples,
@@ -55,6 +74,8 @@ export function BatteryChart({
   threshold,
   locale,
   label,
+  variant = "line",
+  dayRangeLabel,
 }: {
   samples: HistorySample[];
   days: number;
@@ -62,7 +83,12 @@ export function BatteryChart({
   threshold: number;
   locale: string;
   label: string;
+  /** Line, line over a filled area, or one bar per day from its lowest to its highest level. */
+  variant?: ChartStyle;
+  /** The hover text of a day's bar. */
+  dayRangeLabel?: (day: string, min: number, max: number) => string;
 }) {
+  const fill = useId();
   const now = Date.now();
   const from = now - days * DAY_MS;
   const runs = trendRuns(samples, from, now, PLOT_W, PLOT_H);
@@ -96,19 +122,59 @@ export function BatteryChart({
           </text>
         );
       })}
-      <g transform={`translate(${LEFT} 4)`}>
-        {runs.map((run, index) => (
-          <path
-            key={index}
-            d={run.d}
-            fill="none"
-            stroke={run.charging ? CHARGING_COLOR : color}
-            strokeWidth={1.6}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        ))}
-      </g>
+      {variant === "bars" ? (
+        <g transform={`translate(${LEFT} 4)`}>
+          {dailyRanges(samples, from, days).map((range, day) => {
+            if (!range) return null;
+            const slot = PLOT_W / days;
+            const width = Math.max(2, slot * 0.62);
+            const top = PLOT_H - (range.max / 100) * PLOT_H;
+            const height = Math.max(2, ((range.max - range.min) / 100) * PLOT_H);
+            const dayName = dayLabel.format(from + day * DAY_MS);
+            return (
+              <rect
+                key={day}
+                x={day * slot + (slot - width) / 2}
+                y={top}
+                width={width}
+                height={height}
+                rx={Math.min(3, width / 2)}
+                fill={levelColor(range.mean, true)}
+                fillOpacity={0.85}
+              >
+                <title>{dayRangeLabel ? dayRangeLabel(dayName, range.min, range.max) : `${dayName}: ${range.min}–${range.max}%`}</title>
+              </rect>
+            );
+          })}
+        </g>
+      ) : (
+        <g transform={`translate(${LEFT} 4)`}>
+          {variant === "area" ? (
+            <defs>
+              <linearGradient id={fill} x1="0" x2="0" y1="0" y2="1">
+                <stop offset="0%" stopColor={color} stopOpacity={0.34} />
+                <stop offset="100%" stopColor={color} stopOpacity={0.02} />
+              </linearGradient>
+            </defs>
+          ) : null}
+          {variant === "area"
+            ? runs.map((run, index) => (
+                <path key={`a${index}`} d={`${run.d}L${run.x1.toFixed(1)} ${PLOT_H}L${run.x0.toFixed(1)} ${PLOT_H}Z`} fill={`url(#${fill})`} stroke="none" />
+              ))
+            : null}
+          {runs.map((run, index) => (
+            <path
+              key={index}
+              d={run.d}
+              fill="none"
+              stroke={run.charging ? CHARGING_COLOR : color}
+              strokeWidth={variant === "area" ? 1.8 : 1.6}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ))}
+        </g>
+      )}
     </svg>
   );
 }

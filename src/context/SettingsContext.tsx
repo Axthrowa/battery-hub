@@ -10,8 +10,8 @@ import {
 } from "react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { BACKGROUNDS, DEFAULT_ACCENT, DEFAULT_BACKGROUND } from "../i18n/resources";
-import type { Background, Locale } from "../i18n/resources";
+import { BACKGROUNDS, CHART_STYLES, DEFAULT_ACCENT, DEFAULT_BACKGROUND, PALETTES } from "../i18n/resources";
+import type { Background, ChartStyle, Locale, Palette } from "../i18n/resources";
 import { WEBHOOK_EVENTS } from "../lib/bridge";
 import type { PushChannel, TrayIcons, WebhookEvent, WebhookTrigger } from "../lib/bridge";
 import { loadLanguage } from "../i18n";
@@ -42,7 +42,9 @@ export type InterfaceTheme =
   | "compact"
   | "mosaic"
   | "signal"
-  | "folio";
+  | "folio"
+  | "neon"
+  | "zen";
 
 export interface Settings {
   locale: Locale;
@@ -50,6 +52,10 @@ export interface Settings {
   autostart: boolean;
   theme: Theme;
   interfaceTheme: InterfaceTheme;
+  /** The colour theme, from `PALETTES`. */
+  palette: Palette;
+  /** How the statistics window draws the history. */
+  chartStyle: ChartStyle;
   /** Panels see-through like the glass style, in whichever style is chosen. */
   translucent: boolean;
   /** The always-on-top mini HUD window and its opacity (30–100). */
@@ -139,6 +145,8 @@ const DEFAULTS: Settings = {
   autostart: false,
   theme: "dark",
   interfaceTheme: "classic",
+  palette: "default",
+  chartStyle: "line",
   translucent: false,
   hudEnabled: false,
   hudOpacity: 85,
@@ -201,6 +209,7 @@ function paint(settings: Settings) {
   root.dataset.theme =
     settings.theme === "system" ? (prefersDark() ? "dark" : "light") : settings.theme;
   root.dataset.ui = settings.interfaceTheme;
+  root.dataset.palette = settings.palette;
   root.dataset.translucent = String(settings.translucent);
   root.dataset.deviceColumns = String(settings.deviceColumns);
   // A picture wins over the chosen ground; without one the ground stands.
@@ -303,9 +312,15 @@ function sanitize(raw: unknown): Settings {
       value.interfaceTheme === "compact" ||
       value.interfaceTheme === "mosaic" ||
       value.interfaceTheme === "signal" ||
-      value.interfaceTheme === "folio"
+      value.interfaceTheme === "folio" ||
+      value.interfaceTheme === "neon" ||
+      value.interfaceTheme === "zen"
         ? value.interfaceTheme
         : DEFAULTS.interfaceTheme,
+    palette: PALETTES.some((item) => item.id === value.palette) ? (value.palette as Palette) : DEFAULTS.palette,
+    chartStyle: CHART_STYLES.includes(value.chartStyle as ChartStyle)
+      ? (value.chartStyle as ChartStyle)
+      : DEFAULTS.chartStyle,
     translucent: value.translucent === true,
     hudEnabled: value.hudEnabled === true,
     hudOpacity:
