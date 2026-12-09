@@ -15,7 +15,7 @@ html.is-hud, html.is-hud body, html.is-hud #root { background: transparent !impo
   user-select: none;
 }
 .hud-empty { margin: 4px 6px; color: #8b9bb4; font-size: 12px; }
-.hud-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 6px; min-height: 32px; padding: 2px 4px; }
+.hud-row { display: grid; grid-template-columns: 40px 46px minmax(0, 1fr); align-items: center; gap: 6px; min-height: 32px; padding: 2px 4px; }
 .hud-picture { display: block; height: 28px; overflow: hidden; }
 /* The picture lets drags through to the row, which moves the window. */
 /* Every interface style sizes .device-artwork for the cards; the HUD row keeps its own. */
@@ -26,6 +26,22 @@ html.is-hud, html.is-hud body, html.is-hud #root { background: transparent !impo
   border-radius: 8px;
   pointer-events: none;
 }
-.hud-bar { height: 4px; overflow: hidden; border-radius: 999px; background: rgba(206, 226, 246, 0.14); }
-.hud-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--level-color); }
+/* Two copies of the app icon, laid on its side with the terminal to the
+   right: a dark empty battery, and the coloured one cut so only the level
+   shows. In the picture the fill runs from 84% (empty) up to 17% (full). */
+.hud-battery { position: relative; display: block; width: 46px; height: 22px; overflow: hidden; pointer-events: none; }
+.hud-battery img {
+  position: absolute;
+  top: -12px;
+  left: 0;
+  width: 46px;
+  height: 46px;
+  object-fit: contain;
+  transform: rotate(90deg);
+}
+.hud-battery img:first-child { filter: grayscale(1) brightness(0.4); opacity: 0.8; }
+.hud-battery img:last-child { clip-path: inset(calc(84% - var(--level) * 0.67%) 0 0 0); }
+.hud-battery[data-tone="fair"] img:last-child { filter: hue-rotate(-75deg) saturate(1.3); }
+.hud-battery[data-tone="poor"] img:last-child { filter: hue-rotate(-115deg) saturate(1.6); }
+.hud-battery[data-tone="none"] img:last-child { display: none; }
 .hud-level { min-width: 38px; color: var(--level-color); font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums; text-align: right; }

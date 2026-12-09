@@ -6,13 +6,33 @@
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::PathBuf;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The tray app runs for days — keep the diagnostics log from growing forever.
 const LOG_MAX_BYTES: u64 = 1024 * 1024;
 
 static CONSOLE_READY: AtomicBool = AtomicBool::new(false);
+/// A line repeated within this long is not written again: every poll used to
+/// log the same "device off" lines, a steady trickle of disk writes.
+const REPEAT_QUIET: Duration = Duration::from_secs(30 * 60);
+static RECENT: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+
+/// True when `line` was written less than `REPEAT_QUIET` ago.
+fn repeated(line: &str, now: Instant) -> bool {
+    let mut guard = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+    let recent = guard.get_or_insert_with(HashMap::new);
+    if recent.get(line).is_some_and(|at| now.duration_since(*at) < REPEAT_QUIET) {
+        return true;
+    }
+    if recent.len() >= 512 {
+        recent.retain(|_, at| now.duration_since(*at) < REPEAT_QUIET);
+    }
+    recent.insert(line.to_string(), now);
+    false
+}
 static SCAN_COUNT: AtomicU64 = AtomicU64::new(0);
 
 fn timestamp() -> String {
@@ -45,6 +65,9 @@ fn debug_console_enabled() -> bool {
 fn emit(line: &str) {
     if debug_console_enabled() {
         println!("{line}");
+    }
+    if repeated(line, Instant::now()) {
+        return;
     }
     if let Some(path) = log_path() {
         let oversized = std::fs::metadata(&path)
@@ -191,5 +214,19 @@ mod tests {
             r"\?\HID#VID_1532&PID_0527&MI_03&Col04#…"
         );
         assert_eq!(super::masked_path("no-hash"), "…");
+    }
+}
+
+#[cfg(test)]
+mod repeat_tests {
+    use super::*;
+
+    #[test]
+    fn a_line_repeated_soon_is_skipped_and_written_again_later() {
+        let start = Instant::now();
+        assert!(!repeated("[test] unique-line-1", start));
+        assert!(repeated("[test] unique-line-1", start + Duration::from_secs(5)));
+        assert!(!repeated("[test] unique-line-2", start));
+        assert!(!repeated("[test] unique-line-1", start + REPEAT_QUIET + Duration::from_secs(1)));
     }
 }

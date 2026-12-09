@@ -237,8 +237,10 @@ fn launched_for_dongle() -> bool {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// wry's own WebView2 defaults (no mini menu, no SmartScreen, autoplay for
 /// alert sounds), spelled out because passing any arguments replaces them.
-const WEBVIEW_ARGS: &str =
-    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
+/// Then less memory and disk: every window (dashboard, HUD, tray card) shares
+/// one renderer instead of one each, no spare renderer waits in memory, and
+/// Edge's usage metrics are not written to disk.
+const WEBVIEW_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,SpareRendererForSitePerProcess,PersistentHistograms --renderer-process-limit=1 --autoplay-policy=no-user-gesture-required";
 
 /// Browser arguments for every window. Arguments passed through the API win
 /// over `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`, so msedgedriver could never
