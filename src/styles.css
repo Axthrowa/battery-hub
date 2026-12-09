@@ -3,6 +3,7 @@
 
 /* Order matters: later files override earlier ones. */
 @import "./styles/theme.css";
+@import "./styles/palettes.css";
 @import "./styles/base.css";
 @import "./styles/components.css";
 @import "./styles/stats.css";
@@ -10,3 +11,4 @@
 @import "./styles/dialogs.css";
 @import "./styles/accessibility.css";
 @import "./styles/hud.css";
+@import "./styles/update-card.css";

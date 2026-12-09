@@ -1,0 +1,203 @@
+/* Copyright (c) 2026 AxthrowA. All rights reserved. */
+/* Colour themes: each one recolours the whole app, in dark and in light.
+   They come after the interface styles in theme.css, so a chosen theme
+   wins over a style's own colours; the style keeps its layout and material.
+   Every text token clears 4.5:1 on its surfaces (checked when written). */
+
+:root[data-palette="midnight"]:not([data-theme="light"]) {
+  --color-ink-950: #0a0918;
+  --color-ink-900: #121027;
+  --color-ink-850: #1a1735;
+  --color-ink-800: #232044;
+  --color-ink-700: #302c58;
+  --ui-text: #f1eefc;
+  --ui-muted: #b0a9d6;
+  --ui-subtle: #8f89b8;
+  --ui-surface: #17152f;
+  --ui-raised: #201d3d;
+  --ui-line: rgba(196, 181, 253, 0.16);
+  --bh-canvas-near: #1d1940;
+  --bh-canvas-mid: #0c0a1c;
+  --bh-canvas-far: #16123a;
+  --bh-track: #37326a;
+}
+
+:root[data-palette="midnight"][data-theme="light"] {
+  --color-ink-900: #f6f4ff;
+  --color-ink-850: #efebff;
+  --color-ink-800: #e4defc;
+  --color-ink-700: #d4ccf5;
+  --ui-surface: #fbfaff;
+  --ui-raised: #f0edff;
+  --ui-line: rgba(76, 52, 160, 0.18);
+  --bh-canvas-near: #ece8ff;
+  --bh-canvas-mid: #e0d9fb;
+  --bh-canvas-far: #f8f6ff;
+  --bh-track: #cfc6f2;
+}
+
+:root[data-palette="ember"]:not([data-theme="light"]) {
+  --color-ink-950: #0f0907;
+  --color-ink-900: #1a100c;
+  --color-ink-850: #241612;
+  --color-ink-800: #2f1d17;
+  --color-ink-700: #402820;
+  --ui-text: #fbf1ea;
+  --ui-muted: #c7ab9c;
+  --ui-subtle: #a08676;
+  --ui-surface: #1f1410;
+  --ui-raised: #2a1b15;
+  --ui-line: rgba(255, 196, 160, 0.15);
+  --bh-canvas-near: #3a1d12;
+  --bh-canvas-mid: #140b08;
+  --bh-canvas-far: #2a160f;
+  --bh-track: #553226;
+}
+
+:root[data-palette="ember"][data-theme="light"] {
+  --color-ink-900: #fff8f3;
+  --color-ink-850: #fdefe5;
+  --color-ink-800: #f8e2d3;
+  --color-ink-700: #eed0bb;
+  --ui-surface: #fffaf6;
+  --ui-raised: #fbede3;
+  --ui-line: rgba(150, 70, 20, 0.18);
+  --bh-canvas-near: #fdebdd;
+  --bh-canvas-mid: #f6dccb;
+  --bh-canvas-far: #fff8f2;
+  --bh-track: #ebcbb5;
+}
+
+:root[data-palette="forest"]:not([data-theme="light"]) {
+  --color-ink-950: #070d0a;
+  --color-ink-900: #0d1712;
+  --color-ink-850: #13201a;
+  --color-ink-800: #1a2b22;
+  --color-ink-700: #24392e;
+  --ui-text: #edf7f1;
+  --ui-muted: #a3bdb0;
+  --ui-subtle: #7f998b;
+  --ui-surface: #111d17;
+  --ui-raised: #182a21;
+  --ui-line: rgba(167, 243, 208, 0.14);
+  --bh-canvas-near: #16301f;
+  --bh-canvas-mid: #08110c;
+  --bh-canvas-far: #11251a;
+  --bh-track: #2a4535;
+}
+
+:root[data-palette="forest"][data-theme="light"] {
+  --color-ink-900: #f4fbf6;
+  --color-ink-850: #e9f6ee;
+  --color-ink-800: #dbefe2;
+  --color-ink-700: #c8e3d1;
+  --ui-surface: #f9fdfa;
+  --ui-raised: #ebf6ef;
+  --ui-line: rgba(22, 101, 52, 0.18);
+  --bh-canvas-near: #e6f4ea;
+  --bh-canvas-mid: #d6ebdd;
+  --bh-canvas-far: #f5fbf7;
+  --bh-track: #c3dfcc;
+}
+
+:root[data-palette="sakura"]:not([data-theme="light"]) {
+  --color-ink-950: #110a0e;
+  --color-ink-900: #1b1117;
+  --color-ink-850: #251820;
+  --color-ink-800: #31202b;
+  --color-ink-700: #432c3a;
+  --ui-text: #fcf0f6;
+  --ui-muted: #caa9bb;
+  --ui-subtle: #a28597;
+  --ui-surface: #1f141b;
+  --ui-raised: #2b1c26;
+  --ui-line: rgba(251, 207, 232, 0.15);
+  --bh-canvas-near: #3a1a2c;
+  --bh-canvas-mid: #150b11;
+  --bh-canvas-far: #2a1422;
+  --bh-track: #573247;
+}
+
+:root[data-palette="sakura"][data-theme="light"] {
+  --color-ink-900: #fff6fa;
+  --color-ink-850: #fdecf3;
+  --color-ink-800: #f9dfea;
+  --color-ink-700: #f0cadb;
+  --ui-surface: #fffafc;
+  --ui-raised: #fcedf4;
+  --ui-line: rgba(157, 23, 77, 0.16);
+  --bh-canvas-near: #fde8f1;
+  --bh-canvas-mid: #f7d9e6;
+  --bh-canvas-far: #fff7fb;
+  --bh-track: #efc8d9;
+}
+
+:root[data-palette="nord"]:not([data-theme="light"]) {
+  --color-ink-950: #22262f;
+  --color-ink-900: #2e3440;
+  --color-ink-850: #343b48;
+  --color-ink-800: #3b4252;
+  --color-ink-700: #434c5e;
+  --ui-text: #eceff4;
+  --ui-muted: #c3cad7;
+  --ui-subtle: #aab3c3;
+  --ui-surface: #313744;
+  --ui-raised: #3b4252;
+  --ui-line: rgba(216, 222, 233, 0.16);
+  --bh-canvas-near: #3b4252;
+  --bh-canvas-mid: #2a2f3a;
+  --bh-canvas-far: #353c4a;
+  --bh-track: #4c566a;
+}
+
+:root[data-palette="nord"][data-theme="light"] {
+  --color-ink-900: #f4f6f9;
+  --color-ink-850: #eceff4;
+  --color-ink-800: #e5e9f0;
+  --color-ink-700: #d8dee9;
+  --ui-surface: #f8f9fb;
+  --ui-raised: #eceff4;
+  --ui-line: rgba(46, 52, 64, 0.16);
+  --bh-canvas-near: #e9edf3;
+  --bh-canvas-mid: #dde3ec;
+  --bh-canvas-far: #f5f7fa;
+  --bh-track: #d0d7e3;
+}
+
+:root[data-palette="synthwave"]:not([data-theme="light"]) {
+  --color-ink-950: #0c0618;
+  --color-ink-900: #150b26;
+  --color-ink-850: #1d1033;
+  --color-ink-800: #271642;
+  --color-ink-700: #361f58;
+  --ui-text: #f7efff;
+  --ui-muted: #c2acdf;
+  --ui-subtle: #9a85bb;
+  --ui-surface: #1a0e2e;
+  --ui-raised: #24143d;
+  --ui-line: rgba(244, 114, 182, 0.2);
+  --bh-canvas-near: #3b0f4f;
+  --bh-canvas-mid: #0f071d;
+  --bh-canvas-far: #0f2a4a;
+  --bh-track: #45286a;
+}
+
+:root[data-palette="synthwave"][data-theme="light"] {
+  --color-ink-900: #fbf6ff;
+  --color-ink-850: #f4eaff;
+  --color-ink-800: #eadcfd;
+  --color-ink-700: #dcc6f8;
+  --ui-surface: #fdfaff;
+  --ui-raised: #f3e9ff;
+  --ui-line: rgba(126, 34, 206, 0.18);
+  --bh-canvas-near: #f3e6ff;
+  --bh-canvas-mid: #e5d6fb;
+  --bh-canvas-far: #e6f9fd;
+  --bh-track: #d9c4f4;
+}
+
+/* Glass keeps its see-through panels in every colour theme. */
+:root[data-ui="glass"][data-palette]:not([data-palette="default"]) {
+  --ui-surface: color-mix(in srgb, var(--color-ink-850) 38%, transparent);
+  --ui-raised: color-mix(in srgb, var(--color-ink-800) 30%, transparent);
+}

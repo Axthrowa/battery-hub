@@ -17,6 +17,27 @@ export const ACCENTS = [
 
 export const DEFAULT_ACCENT = ACCENTS[0].value;
 
+/**
+ * Colour themes. Each recolours the whole app (palettes.css) and brings its
+ * own accent, which the user can still change. `swatch` draws the tile.
+ */
+export const PALETTES = [
+  { id: "default", accent: DEFAULT_ACCENT, swatch: ["#16212e", "#0b1420"] },
+  { id: "midnight", accent: "#a78bfa", swatch: ["#232044", "#0c0a1c"] },
+  { id: "ember", accent: "#fb923c", swatch: ["#3a1d12", "#140b08"] },
+  { id: "forest", accent: "#4ade80", swatch: ["#16301f", "#08110c"] },
+  { id: "sakura", accent: "#f472b6", swatch: ["#3a1a2c", "#150b11"] },
+  { id: "nord", accent: "#88c0d0", swatch: ["#3b4252", "#2a2f3a"] },
+  { id: "synthwave", accent: "#22d3ee", swatch: ["#3b0f4f", "#0f2a4a"] },
+] as const;
+
+export type Palette = (typeof PALETTES)[number]["id"];
+
+/** How the statistics window draws the battery history. */
+export const CHART_STYLES = ["line", "area", "bars"] as const;
+
+export type ChartStyle = (typeof CHART_STYLES)[number];
+
 // Grounds are drawn entirely from the theme tokens (see styles.css), so the
 // list here is only the names; nothing about how they look lives in TypeScript.
 export const BACKGROUNDS = ["aurora", "mesh", "grid", "plain"] as const;

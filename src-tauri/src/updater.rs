@@ -42,7 +42,7 @@ pub const EVENT_UPDATE: &str = "update://status";
 /// Where a build that cannot update itself sends the user instead.
 pub const RELEASES_URL: &str = "https://github.com/Axthrowa/battery-hub-releases/releases/latest";
 /// Long enough after login for the first poll and the network to settle.
-const FIRST_CHECK_DELAY: Duration = Duration::from_secs(2 * 60);
+const FIRST_CHECK_DELAY: Duration = Duration::from_secs(30);
 /// How often the background check runs when it is switched on.
 pub const CHECK_EVERY_MS: u64 = 24 * 3_600_000;
 /// How often the loop wakes to see whether a check is due. Waking hourly
@@ -325,11 +325,16 @@ pub fn spawn_loop(
 ) {
     std::thread::spawn(move || {
         std::thread::sleep(FIRST_CHECK_DELAY);
+        // Every launch checks once, then once a day.
+        let mut launch = true;
         loop {
             let now = now_ms();
             let last = state.last_check_ms.load(Ordering::Relaxed);
+            let auto = state.auto_check.load(Ordering::Relaxed);
+            let due = (launch && auto) || check_due(auto, last, now);
+            launch = false;
             // Offline mode: not a failed check, just none until it is off.
-            if !crate::net::offline() && check_due(state.auto_check.load(Ordering::Relaxed), last, now) {
+            if !crate::net::offline() && due {
                 match tauri::async_runtime::block_on(check(&app, &state, now)) {
                     Ok(Some(found)) => {
                         let mut notified = state.notified_version.locked();

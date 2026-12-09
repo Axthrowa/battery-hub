@@ -112,15 +112,33 @@ export function summary(report) {
  * shows up as an exception on the first real report.
  */
 export function webhookUrl(raw) {
-  const value = typeof raw === "string" ? raw.trim() : "";
-  let url;
+  return webhookProblem(raw) ? null : parsedWebhook(raw).href;
+}
+
+function parsedWebhook(raw) {
+  // Quotes come along when the address is pasted from a quoted command line.
+  const value = typeof raw === "string" ? raw.trim().replace(/^["'<]+|["'>]+$/g, "").trim() : "";
   try {
-    url = new URL(value);
+    return new URL(value);
   } catch {
     return null;
   }
-  const discord = /^(?:canary\.|ptb\.)?discord(?:app)?\.com$/.test(url.hostname);
-  return url.protocol === "https:" && discord && url.pathname.startsWith("/api/webhooks/") ? url.href : null;
+}
+
+/**
+ * Why the secret is not a webhook address, or `null`. Names the part that is
+ * wrong and nothing of the value, so the answer can be shown to anyone.
+ */
+export function webhookProblem(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return "DISCORD_WEBHOOK is not set";
+  const url = parsedWebhook(raw);
+  if (!url) return "DISCORD_WEBHOOK is not an address";
+  if (url.protocol !== "https:") return "DISCORD_WEBHOOK is not https";
+  if (!/^(?:canary\.|ptb\.)?discord(?:app)?\.com$/.test(url.hostname)) return "DISCORD_WEBHOOK is not a discord.com address";
+  if (!/^\/api\/(?:v\d+\/)?webhooks\/\d+\/[\w-]+\/?$/.test(url.pathname)) {
+    return "DISCORD_WEBHOOK is not a webhook (expected /api/webhooks/<id>/<token>)";
+  }
+  return null;
 }
 
 async function forward(webhook, report, text) {
@@ -171,7 +189,7 @@ export default {
     if (url.pathname !== "/report") return json(404, { error: "not found" });
     if (request.method !== "POST") return json(405, { error: "method not allowed" });
     const webhook = webhookUrl(env.DISCORD_WEBHOOK);
-    if (!webhook) return json(503, { error: "relay not configured" });
+    if (!webhook) return json(503, { error: "relay not configured", reason: webhookProblem(env.DISCORD_WEBHOOK) });
 
     const type = request.headers.get("content-type") ?? "";
     if (!type.toLowerCase().startsWith("application/json")) {

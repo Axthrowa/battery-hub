@@ -10,6 +10,7 @@ import { formatRuntime, remainingEstimate } from "../lib/chargeStats";
 import { levelRange } from "../lib/history";
 import { levelColor } from "./BatteryRing";
 import { BatteryChart } from "./BatteryTrend";
+import { CHART_STYLES } from "../i18n/resources";
 import { TrustBadge } from "./TrustBadge";
 import { chargeProgress } from "../lib/chargePhase";
 import { intlLocale } from "../i18n/locales";
@@ -218,12 +219,26 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
             <h3 id="battery-history-title" className="stats-card-title">
               {t("historyTitle")}
             </h3>
-            <div className="stats-segment" role="group" aria-label={t("historyTitle")}>
-              {([7, 30] as const).map((span) => (
-                <button key={span} type="button" aria-pressed={days === span} onClick={() => setDays(span)}>
-                  {t("historyDays", { days: span })}
-                </button>
-              ))}
+            <div className="flex flex-wrap justify-end gap-1.5">
+              <div className="stats-segment" role="group" aria-label={t("chartStyle")}>
+                {CHART_STYLES.map((style) => (
+                  <button
+                    key={style}
+                    type="button"
+                    aria-pressed={settings.chartStyle === style}
+                    onClick={() => void update({ chartStyle: style })}
+                  >
+                    {t(style === "line" ? "chartLine" : style === "area" ? "chartArea" : "chartBars")}
+                  </button>
+                ))}
+              </div>
+              <div className="stats-segment" role="group" aria-label={t("historyTitle")}>
+                {([7, 30] as const).map((span) => (
+                  <button key={span} type="button" aria-pressed={days === span} onClick={() => setDays(span)}>
+                    {t("historyDays", { days: span })}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
           {samples.length > 1 ? (
@@ -233,6 +248,8 @@ export function ChargeStatsModal({ device, locale, onClose }: ChargeStatsModalPr
               color={color}
               threshold={threshold}
               locale={locale}
+              variant={settings.chartStyle}
+              dayRangeLabel={(day, min, max) => t("chartDayRange", { day, min, max })}
               label={range ? t("trendLabel", { days, min: range[0], max: range[1] }) : t("historyTitle")}
             />
           ) : (

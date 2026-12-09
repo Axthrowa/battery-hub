@@ -196,6 +196,9 @@ test("a secret that is not a Discord webhook reads as unconfigured", async () =>
   assert.equal(sent.length, 0);
   assert.equal(webhookUrl(`  ${WEBHOOK}\r\n`), WEBHOOK, "pasted whitespace is trimmed");
   assert.equal(webhookUrl("https://discordapp.com/api/webhooks/1/x"), "https://discordapp.com/api/webhooks/1/x");
+  assert.equal(webhookUrl(`"${WEBHOOK}"`), WEBHOOK, "pasted quotes are dropped");
+  assert.equal(webhookUrl("https://discord.com/api/v10/webhooks/1/secret"), "https://discord.com/api/v10/webhooks/1/secret");
+  assert.equal(webhookUrl("https://discord.com/api/webhooks/1"), null, "no token");
 });
 
 test("an unreachable Discord is a 502, not an exception", async () => {

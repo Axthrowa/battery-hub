@@ -7,7 +7,7 @@ const MIN = 60;
 describe("trendRuns", () => {
   it("maps time across and level up, 100% at the top", () => {
     const runs = trendRuns([[0, 100, 0], [10 * MIN, 0, 0]], 0, 10 * MIN * 1000, 100, 50);
-    expect(runs).toEqual([{ charging: false, d: "M0.0 0.0L100.0 50.0" }]);
+    expect(runs).toEqual([{ charging: false, d: "M0.0 0.0L100.0 50.0", x0: 0, x1: 100 }]);
   });
 
   it("breaks the line at a gap instead of drawing a slope across it", () => {
@@ -25,7 +25,7 @@ describe("trendRuns", () => {
 
   it("leaves out readings outside the window and draws a lone point as a dot", () => {
     const runs = trendRuns([[0, 50, 0], [7200, 40, 0]], 3_600_000, 10_800_000, 100, 100);
-    expect(runs).toEqual([{ charging: false, d: "M50.0 60.0h0.01" }]);
+    expect(runs).toEqual([{ charging: false, d: "M50.0 60.0h0.01", x0: 50, x1: 50 }]);
   });
 });
 
