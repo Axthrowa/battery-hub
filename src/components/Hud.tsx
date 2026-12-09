@@ -9,6 +9,7 @@ import { deviceIdentity } from "../lib/identity";
 import { arrangeCards } from "../lib/deviceOrder";
 import { useSettings } from "../context/SettingsContext";
 import { levelColor } from "./BatteryRing";
+import appIcon from "../../src-tauri/icons/128x128.png";
 import { brandAccent } from "./BrandLogo";
 import { DeviceArtwork } from "./DeviceArtwork";
 import { useCardImages } from "../lib/images";
@@ -78,8 +79,16 @@ export function Hud() {
                   title={name}
                 />
               </span>
-              <span className="hud-bar" data-tauri-drag-region aria-hidden>
-                <span style={{ width: `${device.percent ?? 0}%` }} />
+              {/* The app's own battery, coloured up to the level and grey above it. */}
+              <span
+                className="hud-battery"
+                data-tauri-drag-region
+                data-tone={device.percent == null ? "none" : device.percent >= 50 ? "good" : device.percent >= 20 ? "fair" : "poor"}
+                style={{ "--level": `${Math.min(100, Math.max(0, device.percent ?? 0))}` } as CSSProperties}
+                aria-hidden
+              >
+                <img src={appIcon} alt="" draggable={false} />
+                <img src={appIcon} alt="" draggable={false} />
               </span>
               <span className="hud-level" data-tauri-drag-region>
                 {device.charging && !device.full ? "⚡" : ""}

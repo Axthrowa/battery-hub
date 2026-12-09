@@ -1,6 +1,6 @@
 [package]
 name = "battery-hub"
-version = "0.5.2"
+version = "0.5.3"
 description = "Battery Hub — multi-brand wireless battery monitor (Razer, Logitech, Ajazz, Soundcore)"
 authors = ["AxthrowA"]
 publish = false
@@ -77,6 +77,10 @@ windows = { version = "0.61", features = [
 windows-collections = "0.2"
 # The COM interface macro (IPolicyConfig in audio.rs) names this crate directly.
 windows-core = "0.61"
+# The WebView2 interfaces wry already uses, to ask the HUD's WebView for less
+# memory. They are on windows-core 0.62, so that version comes in renamed.
+webview2-com = "0.39.1"
+windows-core-62 = { package = "windows-core", version = "0.62" }
 
 [profile.release]
 opt-level = "s"

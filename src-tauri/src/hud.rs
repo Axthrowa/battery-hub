@@ -77,8 +77,9 @@ pub(crate) fn apply(app: &AppHandle, config: HudConfig) {
             if let Some(place) = place {
                 builder = builder.position(f64::from(place.x), f64::from(place.y));
             }
-            if let Err(err) = builder.build() {
-                crate::devices::diagnostics::emit_line(&format!("[hud] could not open: {err}"));
+            match builder.build() {
+                Ok(window) => ask_for_little_memory(&window),
+                Err(err) => crate::devices::diagnostics::emit_line(&format!("[hud] could not open: {err}")),
             }
         }
         (false, Some(window)) => {
@@ -115,6 +116,28 @@ pub(crate) fn set_hud(app: AppHandle, config: HudConfig) {
 pub(crate) fn hud_config() -> HudConfig {
     current()
 }
+
+/// The HUD stays on screen for hours and only redraws a few rows: WebView2's
+/// low memory target lets it drop caches a busy page would keep.
+#[cfg(windows)]
+fn ask_for_little_memory(window: &tauri::WebviewWindow) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW};
+    use windows_core_62::Interface;
+    let _ = window.with_webview(|webview| {
+        // SAFETY: COM calls on the controller wry created, made on its own
+        // thread (with_webview runs there); a runtime without the interface
+        // (before WebView2 1.0.1774) just keeps its default.
+        unsafe {
+            let Ok(core) = webview.controller().CoreWebView2() else { return };
+            if let Ok(core) = core.cast::<ICoreWebView2_19>() {
+                let _ = core.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn ask_for_little_memory(_window: &tauri::WebviewWindow) {}
 
 #[cfg(test)]
 mod tests {
