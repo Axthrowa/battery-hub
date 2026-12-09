@@ -407,7 +407,7 @@ function writeLocal(settings: Settings) {
  * localStorage (one origin, one copy) and are not allowed to call anything
  * else (capabilities/tray-card.json, hud.json).
  */
-const OWNER = typeof window === "undefined" || (window.location.hash !== "#tray" && window.location.hash !== "#hud");
+const OWNER = typeof window === "undefined" || (window.location.hash !== "#tray" && window.location.hash !== "#hud" && window.location.hash !== "#update");
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslation();

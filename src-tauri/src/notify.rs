@@ -827,6 +827,10 @@ pub(crate) fn announce_update(app: &AppHandle, update: &updater::UpdateInfo) -> 
     if app.try_state::<Arc<Shared>>().is_some_and(|shared| gaming(&shared)) {
         return false;
     }
+    // The card shows the notes and installs; the toast is only its fallback.
+    if crate::update_card::show(app) {
+        return true;
+    }
     let lang = app
         .try_state::<Arc<Shared>>()
         .map(|shared| crate::i18n::Lang::of(&shared.locale.locked()))

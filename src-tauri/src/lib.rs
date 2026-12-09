@@ -32,6 +32,7 @@ mod shortcut;
 mod store;
 mod tray;
 mod tray_battery;
+mod update_card;
 mod updater;
 mod webhook;
 

@@ -1,0 +1,48 @@
+/* Copyright (c) 2026 AxthrowA. All rights reserved. */
+/* The update card window (index.html#update), see update_card.rs. */
+html.is-update, html.is-update body { overflow: hidden; }
+.update-card {
+  display: flex;
+  height: 100vh;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+}
+.update-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; cursor: move; }
+.update-card-kicker { margin: 0; color: var(--color-accent); font-size: 10px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; }
+.update-card-title { margin: 2px 0 0; font-size: 16px; font-weight: 750; }
+.update-card-current { margin: 1px 0 0; color: var(--ui-muted); font-size: 11px; }
+.update-card-close {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--ui-muted);
+  cursor: pointer;
+}
+.update-card-close:hover { background: var(--ui-raised); color: var(--ui-text); }
+.update-card-notes {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-line);
+  border-radius: 12px;
+  background: var(--ui-raised);
+}
+.update-card-notes h2 { margin: 0 0 6px; color: var(--ui-muted); font-size: 11px; font-weight: 700; }
+.update-card-notes ul { display: grid; gap: 5px; margin: 0; padding-left: 16px; font-size: 12px; line-height: 1.4; }
+.update-card-notes li::marker { color: var(--color-accent); }
+.update-card-notes p { margin: 0; color: var(--ui-muted); font-size: 12px; }
+.update-card-hint { margin: 0; color: var(--ui-muted); font-size: 11px; }
+.update-card-error { margin: 0; color: #ef7777; font-size: 11px; overflow-wrap: anywhere; }
+.update-card-actions { display: flex; gap: 8px; }
+.update-card-actions button { flex: 1; padding: 9px 12px; border-radius: 10px; font-size: 13px; font-weight: 700; cursor: pointer; }
+.update-card-later { border: 1px solid var(--ui-line); background: transparent; color: var(--ui-text); }
+.update-card-install { border: 1px solid transparent; background: var(--color-accent); color: var(--color-ink-950, #0b1118); }
+.update-card-install:disabled { cursor: default; opacity: 0.55; }
