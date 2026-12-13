@@ -16,7 +16,10 @@ use crate::{devices, now_ms, LockExt, Shared, EVENT_BATTERY, EVENT_DEVICES};
 
 pub(crate) const DEFAULT_POLL_SECONDS: u64 = 60;
 pub(crate) const MIN_POLL_SECONDS: u64 = 5;
-const WATCH_POLL_SECONDS: u64 = 10;
+/// In the tray a connected device is read once a minute: levels move slowly,
+/// and plugging or unplugging wakes the poll at once (see `device_watch`).
+/// Every poll starts a reader thread per brand, so 10 s cost ~2% of a core.
+const WATCH_POLL_SECONDS: u64 = 60;
 /// A visible dashboard should notice a cable/radio handoff without a click.
 /// Logitech HID++ reuses known endpoints; other readers retain their own
 /// protocol-safe retry and cache behavior on foreground polls.
@@ -211,10 +214,12 @@ mod tests {
     #[test]
     fn open_dashboard_polls_for_cable_handoffs_without_changing_tray_cadence() {
         assert_eq!(effective_poll_seconds(60, true, false, true, true), 5);
-        assert_eq!(effective_poll_seconds(60, false, false, true, true), 10);
+        assert_eq!(effective_poll_seconds(60, false, false, true, true), 60);
+        assert_eq!(effective_poll_seconds(3600, false, false, true, true), 60);
+        assert_eq!(effective_poll_seconds(30, false, false, true, true), 30);
         assert_eq!(effective_poll_seconds(60, false, true, true, true), 8);
         assert_eq!(effective_poll_seconds(10, true, false, true, true), 5);
-        assert_eq!(effective_poll_seconds(60, false, false, false, true), 10);
+        assert_eq!(effective_poll_seconds(60, false, false, false, true), 60);
         assert_eq!(effective_poll_seconds(60, false, false, false, false), 60);
     }
 }

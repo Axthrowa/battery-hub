@@ -83,7 +83,7 @@ fn listed_devices(app: &AppHandle) -> usize {
 }
 pub(crate) static TRAY_CARD_ARMED: AtomicBool = AtomicBool::new(false);
 /// How long a hidden card is kept so a second right-click opens instantly.
-const TRAY_CARD_LINGER: Duration = Duration::from_secs(15);
+const TRAY_CARD_LINGER: Duration = Duration::from_secs(120);
 
 /// Hide the card, then destroy it once it has stayed hidden a while. A hidden
 /// webview keeps the whole WebView2 process tree (a few hundred MB) resident,
@@ -100,6 +100,12 @@ pub(crate) fn hide_tray_card(app: &AppHandle) {
     std::thread::spawn(move || {
         std::thread::sleep(TRAY_CARD_LINGER);
         if TRAY_CARD_GENERATION.load(Ordering::Acquire) != generation {
+            return;
+        }
+        // With the HUD or the dashboard open, WebView2 runs anyway and the
+        // card shares its renderer: kept hidden it costs little, and the next
+        // right-click opens it at once instead of building a webview again.
+        if app.get_webview_window(crate::hud::HUD_LABEL).is_some() || app.get_webview_window("main").is_some() {
             return;
         }
         if let Some(window) = app.get_webview_window(TRAY_CARD_LABEL) {
@@ -235,7 +241,8 @@ pub(crate) fn show_tray_card(app: &AppHandle, position: PhysicalPosition<f64>) {
     .visible(true)
     .focused(true)
     .build();
-    if built.is_ok() {
+    if let Ok(window) = built {
+        crate::hud::ask_for_little_memory(&window);
         watch_tray_card(app);
     }
 }
