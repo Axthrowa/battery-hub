@@ -4,6 +4,8 @@
 html.is-hud, html.is-hud body, html.is-hud #root { background: transparent !important; }
 .hud {
   display: inline-grid;
+  /* Its own width, not the window's: the window is sized from it. */
+  width: max-content;
   gap: 2px;
   padding: 3px 2px;
   border: 1px solid rgba(206, 226, 246, calc(0.16 * var(--hud-opacity)));
@@ -55,4 +57,4 @@ html.is-hud, html.is-hud body, html.is-hud #root { background: transparent !impo
 .hud-battery[data-tone="fair"] img:last-child { filter: hue-rotate(-75deg) saturate(1.3); }
 .hud-battery[data-tone="poor"] img:last-child { filter: hue-rotate(-115deg) saturate(1.6); }
 .hud-battery[data-tone="none"] img:last-child { display: none; }
-.hud-level { min-width: 4ch; color: var(--level-color); font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums; text-align: left; }
+.hud-level { min-width: 4ch; white-space: nowrap; color: var(--level-color); font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums; text-align: left; }
