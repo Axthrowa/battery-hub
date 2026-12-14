@@ -14,7 +14,7 @@
 use super::hid;
 use super::hid_descriptor::{self as desc, BatteryField, BatteryLayout, ReportKind};
 use super::{Brand, DeviceReading};
-use hidapi::HidDevice;
+use super::hid::HidDevice;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};

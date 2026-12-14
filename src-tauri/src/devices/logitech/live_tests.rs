@@ -17,7 +17,7 @@ fn logitech_live_write() {
             .max_by_key(|d| device_score(d))
             .map(|d| d.path().to_owned())
             .unwrap();
-        let dev = api.open_path(&path).unwrap();
+        let dev = crate::devices::hid::HidDevice::from(api.open_path(&path).unwrap());
         let features = logitech_config::features(&dev, index);
         logitech_config::read_config(&dev, index, pid, &features)
     })

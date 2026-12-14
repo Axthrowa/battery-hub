@@ -11,7 +11,7 @@
 
 use super::hid::{self, RAZER_VID};
 use super::razer::{device_score, drain, write_report, IO, REPORT_ID, REPORT_LEN};
-use hidapi::HidDevice;
+use super::hid::HidDevice;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 

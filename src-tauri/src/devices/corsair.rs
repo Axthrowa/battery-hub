@@ -5,7 +5,8 @@
 
 use super::known::{self, flush, no_decode, receive, send, Exchange, Model, Outcome, READ_TIMEOUT_MS};
 use super::{DeviceKind, DeviceReading};
-use hidapi::{DeviceInfo, HidDevice};
+use hidapi::DeviceInfo;
+use super::hid::HidDevice;
 
 pub const CORSAIR_VID: u16 = 0x1B1C;
 

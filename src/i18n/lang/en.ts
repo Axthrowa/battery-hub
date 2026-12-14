@@ -165,13 +165,13 @@ const en: Record<keyof typeof tr, string> = {
     "Offers DPI/Hz settings for brands whose protocol is published but not yet tried on hardware in this app (Razer for now). If the device does not know the command, the change is refused.",
   deviceReport: "Device report",
   deviceReportHint:
-    "Writes device IDs and HID layouts to a file on your desktop so an unsupported device can be added. No command is sent to any device; serial numbers and device paths are left out. You can open the file before sending it.",
+    "Writes device IDs and HID layouts to a file on your desktop so an unsupported device can be added. No command is sent to any device; serial numbers, device paths and Bluetooth addresses are left out. It also lists Bluetooth devices, audio outputs, makers' apps that are running and the last frames Battery Hub exchanged with your devices. You can open the file before sending it.",
   deviceReportCreate: "Create report",
   deviceReportBusy: "Preparing…",
   deviceReportSaved: "Saved: {{path}}",
   deviceReportSend: "Send report",
   deviceReportConfirm:
-    "The report goes to the developer over Discord: device names, USB ids, HID layouts and battery states. It holds no serial numbers, device paths or personal information. Send it?",
+    "The report goes to the developer over Discord: device names, USB ids, HID layouts, battery states, Bluetooth devices, makers' apps that are running and the last frames exchanged with each device. It holds no serial numbers, device paths or personal information. Send it?",
   deviceReportConfirmYes: "Send",
   deviceReportCancel: "Cancel",
   deviceReportSent: "Report sent to the developer. Copy: {{path}}",

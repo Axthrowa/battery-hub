@@ -22,7 +22,7 @@
 //! bootloader opcodes; nothing in this module can produce them.
 
 use super::mouse::{MouseChange, MouseConfig};
-use hidapi::HidDevice;
+use super::hid::HidDevice;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -453,7 +453,7 @@ mod tests {
                 .map(|(path, pid)| {
                     let via_receiver = pid != 0x4026;
                     let config = api
-                        .open_path(&path)
+                        .open_path(&path).map(HidDevice::from)
                         .ok()
                         .and_then(|dev| read_config(&dev, via_receiver, pid));
                     (pid, via_receiver, config)

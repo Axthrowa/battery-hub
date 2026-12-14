@@ -7,9 +7,126 @@
 //!   AJAZZ 2.4G 8K                       VID=0x3151 PID=0x5007
 //!   soundcore Select 4 Go              (Bluetooth name match)
 
-use hidapi::{BusType, DeviceInfo, HidApi, HidDevice, HidResult};
+use hidapi::{BusType, DeviceInfo, HidApi, HidResult};
+use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+/// How many HID exchanges a device report carries: enough for a few polls
+/// of every reader, small enough to stay far under the relay's size limit.
+const TRACE_LEN: usize = 400;
+/// Bytes of each frame kept; every vendor frame we speak fits in 64.
+const TRACE_BYTES: usize = 64;
+
+/// One frame Battery Hub sent to or read from a device.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TraceEntry {
+    /// Milliseconds since the app started.
+    pub at_ms: u64,
+    /// `vid:pid usagePage`, e.g. `046d:c54d ff00`.
+    pub device: String,
+    pub op: &'static str,
+    pub data: String,
+    /// `ok`, or the error hidapi gave.
+    pub result: String,
+}
+
+fn trace_log() -> &'static Mutex<VecDeque<TraceEntry>> {
+    static LOG: OnceLock<Mutex<VecDeque<TraceEntry>>> = OnceLock::new();
+    LOG.get_or_init(|| Mutex::new(VecDeque::with_capacity(TRACE_LEN)))
+}
+
+fn started() -> Instant {
+    static AT: OnceLock<Instant> = OnceLock::new();
+    *AT.get_or_init(Instant::now)
+}
+
+/// The latest HID exchanges, oldest first, for the device report.
+pub fn trace() -> Vec<TraceEntry> {
+    trace_log().lock().map(|log| log.iter().cloned().collect()).unwrap_or_default()
+}
+
+/// A HID device whose frames are recorded for the device report, so a report
+/// shows what each reader asked and what came back. Everything else goes
+/// straight to hidapi through `Deref`.
+pub struct HidDevice {
+    inner: hidapi::HidDevice,
+    tag: String,
+}
+
+impl From<hidapi::HidDevice> for HidDevice {
+    fn from(inner: hidapi::HidDevice) -> Self {
+        let tag = inner
+            .get_device_info()
+            .map(|i| format!("{:04x}:{:04x} {:04x}", i.vendor_id(), i.product_id(), i.usage_page()))
+            .unwrap_or_else(|_| "?".into());
+        Self { inner, tag }
+    }
+}
+
+impl std::ops::Deref for HidDevice {
+    type Target = hidapi::HidDevice;
+    fn deref(&self) -> &hidapi::HidDevice {
+        &self.inner
+    }
+}
+
+impl HidDevice {
+    fn record<T>(&self, op: &'static str, data: &[u8], result: &HidResult<T>) {
+        let entry = TraceEntry {
+            at_ms: started().elapsed().as_millis() as u64,
+            device: self.tag.clone(),
+            op,
+            data: data.iter().take(TRACE_BYTES).map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "),
+            result: match result {
+                Ok(_) => "ok".into(),
+                Err(e) => e.to_string(),
+            },
+        };
+        if let Ok(mut log) = trace_log().lock() {
+            if log.len() == TRACE_LEN {
+                log.pop_front();
+            }
+            log.push_back(entry);
+        }
+    }
+
+    pub fn write(&self, data: &[u8]) -> HidResult<usize> {
+        let result = self.inner.write(data);
+        self.record("write", data, &result);
+        result
+    }
+
+    pub fn send_feature_report(&self, data: &[u8]) -> HidResult<()> {
+        let result = self.inner.send_feature_report(data);
+        self.record("setFeature", data, &result);
+        result
+    }
+
+    pub fn get_feature_report(&self, buf: &mut [u8]) -> HidResult<usize> {
+        let result = self.inner.get_feature_report(buf);
+        let n = *result.as_ref().unwrap_or(&0);
+        self.record("getFeature", &buf[..n.min(buf.len())], &result);
+        result
+    }
+
+    pub fn read_timeout(&self, buf: &mut [u8], timeout: i32) -> HidResult<usize> {
+        let result = self.inner.read_timeout(buf, timeout);
+        self.record_read(buf, &result);
+        result
+    }
+
+    /// Empty reads are timeouts while waiting for a reply; recording them
+    /// would push the frames that matter out of the log.
+    fn record_read(&self, buf: &[u8], result: &HidResult<usize>) {
+        match result {
+            Ok(0) => {}
+            Ok(n) => self.record("read", &buf[..(*n).min(buf.len())], result),
+            Err(_) => self.record("read", &[], result),
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------
 // RAZER — BlackShark V2 HyperSpeed (dongle + optional wired)
@@ -182,7 +299,7 @@ pub fn open(path: &std::ffi::CStr) -> Result<HidDevice, String> {
         *guard = Some(HidApi::new().map_err(|e| format!("HID init failed: {e}"))?);
     }
     let api = guard.as_ref().ok_or("HID init failed")?;
-    api.open_path(path).map_err(|e| e.to_string())
+    api.open_path(path).map(HidDevice::from).map_err(|e| e.to_string())
 }
 
 fn refresh_device_list(api: &mut HidApi) -> HidResult<()> {

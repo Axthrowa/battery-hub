@@ -183,7 +183,199 @@ Bu markalar ürün resmi kataloğuna eklendi ama pilleri henüz okunmuyor. Değe
 - **Sorunlu olanlar:** Bazı modeller (örnek: Bose QC35) pili yalnızca üreticiye özel servisle verir. Bunlar için soundcore'daki gibi telefon uygulamasının RFCOMM/GATT protokolü çözülmeli.
 - **Ayarlar:** EQ, ANC gibi ayarlar telefon uygulamasıyla cihazın belleğine yazılır. Bilgisayardan ayar yazmak bu belgenin kapsamı dışında.
 
-## 6. Güvenlik kuralları (kodda uygulanan)
+## 6. Bu PC'deki üretici yazılımlarından çıkarılanlar (Aralık 2026)
+
+Razer kulaklık ayarlarında kullanılan yöntem (üreticinin kendi yazılımının dosyalarını okumak, sonra bağlı cihazda yalnızca okuma sorgusuyla doğrulamak) bu PC'deki diğer yazılımlara uygulandı.
+
+**Kurulu olanlar:**
+
+- Logitech G HUB `2026.8.1032159`
+- Razer Synapse `4.0.896`
+
+**Kurulu olmayanlar:** SteelSeries GG (kurulum dosyası indirilip açıldı, aşağıda), Corsair iCUE, HyperX NGENUITY, Ajazz ve Aula sürücüleri, soundcore. Chrome ve Brave'in service worker önbelleklerinde Ajazz/Aula WebHID yapılandırıcısı da yok. Bu markalar için yeni bilgi çıkarılamadı. Aşağıdaki "Kurulu olmayan markalar" bölümü yalnızca açık kaynaktan bilinenleri özetler.
+
+**Bağlı cihazlar:**
+
+| Cihaz | USB kimliği | Kodda |
+|---|---|---|
+| Logitech PRO X 2 SUPERSTRIKE, LIGHTSPEED alıcısı | `046D:C54D`, fare `40BD`, kabloda `C0A8` | Evet |
+| Razer BlackShark V2 HyperSpeed | `1532:0565` | Evet |
+| Ajazz AJ159 APEX | `3151:5007` | Evet |
+
+### Logitech G HUB
+
+**Nerede ne var:**
+
+| Yer | İçerik |
+|---|---|
+| `C:\Program Files\LGHUB\lghub_agent.exe` | Cihazla konuşan arka plan ajanı (C++, ~100 MB). HID++ özellik sınıflarının adları RTTI string'lerinde açık okunuyor (`Feature2202ExtendedAdjustableDPI` gibi) |
+| `C:\Program Files\LGHUB\resources\app.asar` | Electron arayüzü. Cihaza doğrudan dokunmaz, ajanla konuşur |
+| `C:\ProgramData\LGHUB\depots\894860\core\data\devices\*.json` | Model tanımları: `modelId`, arayüz kimlikleri (`046d_c094` gibi), `capabilities`. 79 dosyanın 66'sı şifreli (`!!` başlıklı, `key-id`); 88 model düz JSON |
+| `C:\ProgramData\LGHUB\depots\894860\<uuid>\` | Bağlı cihazın paketi: `default_configurations.json`, `defaults_override.json` (fabrika DPI tablosu, yoklama hızı, analog ön ayarları), `metadata.json` (resim, tuş konumları, CID'ler), `battery\battery.xml` (güç modeli) |
+| `C:\Program Files\LGHUB\data\*eq_presets.json` | Kulaklık EQ ön ayarları |
+| `%LOCALAPPDATA%\LGHUB\settings.db` | SQLite. `data` tablosunda tek satır, tüm ayarlar tek bir JSON blob |
+
+**Taşıma:** HID++ 2.0. Alıcının vendor koleksiyonu `0xFF00`.
+
+- Kısa rapor `0x10`: 7 bayt.
+- Uzun rapor `0x11`: 20 bayt, `[11, cihaz, özellik indeksi, fonksiyon<<4 | swid, parametreler…]`.
+- Hata cevabı: özellik indeksi `0xFF`.
+- Sağlama toplamı yok.
+- Özellik indeksi cihazdan sorulur: root `0x0000` fn0 `getFeature(id)`.
+- Yeni kulaklıklar (PRO X 2 LIGHTSPEED, G522, ASTRO A50 gen 5) **Centurion** adlı ikinci bir protokolle konuşur. Kendi root'u (`0x0000 CenturionRoot`) ve özellik kümesi (`0x0001`) vardır. `0x0003 CentPPBridge` alıcıdan kulaklığa köprüdür. Bu protokol `logitech_headset.rs`'de pil için zaten var.
+
+**Doğrulama:** Bağlı farede root `getFeature(0x0001)` ve FeatureSet `getCount` / `getFeatureID` ile özellik tablosu okundu. Yalnızca okuma yapıldı, ayar yazılmadı. Alıcının 1. yuvasında 35 özellik var, gizli/mühendislik olanlar hariç:
+
+| İndeks | Özellik | Anlamı | Battery Hub'da |
+|---|---|---|---|
+| `0x01` | `0x0001` FeatureSet | Özellik listesi | Kullanılıyor |
+| `0x02` | `0x0003` FirmwareInfo | Firmware sürümü | Kullanılıyor |
+| `0x03` | `0x0005` DeviceNameType | Model adı | — |
+| `0x04` | `0x1D4B` WirelessStatus | Yeniden bağlanma olayı | Yok |
+| `0x05` | `0x0020` ConfigChange | Yapılandırma değişti çerezi | Yok |
+| `0x06` | `0x1004` UnifiedBattery v5 | Pil | Kullanılıyor |
+| `0x07`, `0x08` | `0x2250` AnalysisMode, `0x2251` | Sensör analiz modu | Yok |
+| `0x09` | `0x2202` ExtendedAdjustableDPI | DPI | Kullanılıyor |
+| `0x0A` | `0x8090` ModeStatus v3 | Mod durumu | Yok |
+| `0x0B` | `0x80E0` BunnyHopping | Tuş tekrarı/zıplama | Yok |
+| `0x0C` | `0x1B0C` AnalogButtons v1 | Analog tuşlar (HITS) | Kullanılıyor |
+| `0x0D` | `0x8061` ExtendedAdjustableReportRate | Yoklama hızı | Kullanılıyor |
+| `0x0E` | `0x8100` OnboardProfiles | Onboard/host modu | Kullanılıyor |
+| `0x0F` | `0x8110` MouseButtonSpy | Tuş olaylarını yakalama | Yok |
+| `0x10` | `0x1500` ForcePairing | Eşleştirme | Yok (yazma) |
+| `0x21` | `0x1602` | Kimlik doğrulama | Yok |
+
+**Ayarlar nereye kaydediliyor:**
+
+- **G HUB profilleri (host modu):** `settings.db` içindeki JSON'da `cards` dizisi. Her kart bir ayar kümesidir: `MOUSE_SETTINGS_ADVANCED`, `MOUSE_SENSITIVITY`, `ANALOG_PRESET`, `ANALOG_CONFIGURATION`, `BUNNY_HOPPING`, `EQUALIZER`, `PRO_EQUALIZER`, `CENTURION_EQUALIZER`.
+  - Bu PC'deki özel DPI kartı: `reportRate.value` 1000 (kablo) ve `wirelessRate` 4000 ayrı tutuluyor. Bu, `0x8061`'in bağlantı başına ayrı hız tutmasıyla uyumlu.
+  - `advancedDpiTable` beş kademeli; her kademe `dpiX`/`dpiY` ve `lod` (kaldırma mesafesi) taşıyor.
+  - Analog ön ayar kartı tuş başına değer tutar (CID `80` sol, `81` sağ): `actuationPointValues`, `rapidTriggerValues`, `clickHapticsValues`.
+- **Cihaz:** G HUB onboard moddaysa `0x8100` ile profili cihaza yazar. Değilse ajan çalıştığı sürece host modunda uygular.
+  - `devices/<model>/persistent_data.onboardMode` bu PC'de boş, yani fare G HUB'ın host modunda.
+  - Battery Hub da yazmadan önce host moduna geçer (bkz. bölüm 3).
+- **Pil:** G HUB son yüzdeyi ve uyarı düzeyini de saklar: `battery/<slot>/percentage`, `battery/<slot>/warning`, düzeyler `GREAT` vb.
+
+**Güç modeli (`battery.xml`):** G HUB kalan süreyi bir güç modeliyle tahmin ediyor. PRO X 2 SUPERSTRIKE için:
+
+- Pil kapasitesi 1.06 Wh, nominal 3.8 V.
+- Her bloğun milivat cinsinden tüketimi yazılı:
+  - Sensör: 500 Hz'de 1.867, 8 kHz'de 10.156
+  - MCU (nRF52): 1 kHz'de 2.853, 8 kHz'de 6.111
+  - Analog tuşlar: 1 kHz'de 0.608, üstünde 1.216
+  - Haptik: seviye 1–5 için 0.116–0.821
+  - Kablosuz yoklama aralığı: 8 ms'de 1.753, 0.125 ms'de 36.393
+
+Bu tablo, kullanıcının seçtiği yoklama hızına ve haptik seviyesine göre "kalan saat" hesabı için doğrudan kullanılabilir. Dosya yalnızca G HUB'ın indirdiği cihazlar için var.
+
+**Ajanda tanımlı, kodda olmayan özellikler (aday):** Ajan, her özellik için metot adlarını taşıyor. Metot adları RTTI'den okundu. **Fonksiyon numaraları string'lerde yok**; bunlar ya Solaar gibi açık kaynaktan alınmalı ya da tersine mühendislikle doğrulanmalı.
+
+- **Fare ve klavye (HID++ 2.0):**
+  - `0x80E0` BunnyHopping: G HUB varsayılanı `{enabled: true, timeout: 100}`.
+  - `0x8090` ModeStatus.
+  - `0x2250` AnalysisMode.
+  - `0x2110`/`0x2111` SmartShift, `0x2121` HiResWheel: MX serisi.
+  - `0x1814` ChangeHost, `0x1815` HostsInfos: çok cihazlı klavye/fare.
+  - `0x8070`/`0x8071` RGB efektleri, `0x8080`/`0x8081` tuş başına ışık, `0x1981`/`0x1982`/`0x1983` klavye arka ışığı.
+  - `0x40A0`–`0x40A3` Fn tersine çevirme, `0x4521`/`0x4522` tuş kapatma (Game Mode).
+  - `0x1B08` AnalogKeys: klavyede rapid trigger, `getRapidTriggerState`/`setRapidTriggerState`.
+  - `0x8103` GlobalDeviceSettings: güç kapatma ve güç tasarrufu zaman aşımı, ekran parlaklığı (`PowerOffTimeoutCapability`, `PowerSavingTimeoutCapability`). Okuma `readGlobalDeviceSettingsTag`, yazma `writeGlobalDeviceSettingsTag`.
+- **Eski kulaklıklar (HID++ 2.0, G533–G935, G733):**
+  - `0x8300` Sidetone
+  - `0x8310` Equalizer: 10 bant, `eq_presets.json`
+  - `0x8305` BassTone
+  - `0x8320` JackDetection
+  - `0x8330`–`0x8370` mikrofon ayarları
+  - G733 tanımında `powerOffTimer: true` ve `audio.hasEq: true`.
+- **Centurion kulaklıklar:**
+
+  | Özellik | Metotlar |
+  |---|---|
+  | `0x0604` HeadsetAudioSidetone | `getSidetoneLevel`, `getSidetoneLevelSettings`, `setSidetoneLevel` |
+  | `0x0605` HeadsetAudioANC | `getANCMode`, `setANCMode`, `get/setANCButtonCustomization` |
+  | `0x020D` AdvancedParaEQ | `getEQInfos`, `getActiveEQ`, `setActiveEQ`, `getCustomEQ`, `setCustomEQ`, `getEQDefaults`. 5 bant, `centurion_eq_presets.json` |
+  | `0x0636` OnboardEQ | `getEQInfos`, `getEQParameters`, `setEQParameters` |
+  | `0x0108` AutoSleep | `getSleepTimer`, `setSleepTimer`, `getSleepState` |
+  | `0x0601` HeadsetMicMute | `getMicMuteState`, `setMicMuteState`, `get/setMicLedSupport` |
+  | `0x0611` HeadsetMicGain | `getInfo`, `getMicGain`, `setMicGain` |
+  | `0x060B` HeadsetTones | `getToneEnabledState`, `setToneEnabledState`, sonification kümeleri |
+  | `0x0618` HeadsetBatterySaverMode | `getEcoModeState`, `setEcoModeState` |
+  | `0x0631` DoNotDisturb | `getDoNotDisturbState`, `setDoNotDisturbState` |
+  | `0x0110` LEDBrightness | `getLEDBrightness`, `setLEDBrightness` |
+  | `0x0104` BatterySOC | `getBatteryStatus`, `getVoltageInfo`. Pil için kodda var |
+
+**Işık için ikinci yol:** G HUB `driver_logi_lamparray` sürücüsünü kuruyor. Alıcı Windows'ta `LAMPARRAY` alt cihazları olarak görünüyor (`USB\VID_046D&PID_C54D&LAMPARRAY\…_SLOT00`–`06`). Yani Logitech ışığı, üreticiye özel komut gerekmeden Windows'un Dynamic Lighting API'siyle (`Windows.Devices.Lights.LampArray`) okunup yazılabilir.
+
+### Razer Synapse 4
+
+- Synapse yalnızca bağlı cihazın modülünü indiriyor. Bu PC'nin önbelleğinde yalnızca kulaklığın `AudioMxicDevice` modülü var.
+  - Önbellek: `%LOCALAPPDATA%\Razer\RazerAppEngine\User Data\Default\Service Worker\CacheStorage`, 284 MB, 5003 dosya.
+  - Fare ve klavye protokolü yok, çünkü Razer fare bağlı değil.
+- Kulaklık bölümü (bölüm 4, Razer) güncel; yeni bir şey çıkmadı.
+- Fare ayarları için kaynak yine OpenRazer.
+- Razer fare bağlandığında aynı önbellekte fare modülü aranmalı. Hedef: pil sınıfı `0x07` komut `0x80`, uyku zamanlayıcısı, düşük pil eşiği.
+
+### Ajazz, Aula, soundcore
+
+- **Ajazz, Aula:** PC'de sürücü yok. Bölüm 4'teki protokoller, cihazların kendi cevaplarından ve web yapılandırıcısından çıkarılmıştı; değişiklik yok.
+- **soundcore:** Yalnızca telefon uygulaması var; protokol bölüm 4'te. EQ ve ışık gibi ayarlar telefon uygulamasının RFCOMM komutlarıdır. Bilgisayarda üreticinin kaynağı olmadığı için bu yöntemle çıkarılamaz. Açık kaynak kaynak: OpenSCQ30 projesi, ama o kulaklıkları kapsar; Select 4 Go gibi hoparlörler için ayrıca doğrulanmalı.
+
+### SteelSeries GG (indirilen kurulum, çalıştırılmadı)
+
+`SteelSeriesGG125.0.0Setup.exe` (438 MB, engine.steelseriescdn.com) 7-Zip ile açıldı. Kurulum çalıştırılmadı.
+
+| Yer | İçerik |
+|---|---|
+| `apps\engine\SteelSeriesEngine.exe` | Cihazla konuşan motor (Go, 17 MB). `crypto/aes`, `aes.CTR`, `decryptionKey` string'leri var |
+| `apps\engine\deviceSpecifications\*.edevice` | 489 model tanımı: 130 Arctis/Nova kulaklık, 106 fare, 56 Apex klavye. Kablosuz modellerde alıcı ve cihaz ayrı dosya (`_rx`, `_tx`). Her dosya `-----BEGIN DESCRIPTOR-----` arasında base64. Çözülünce yüksek entropili, yani şifreli. **Komut baytları bu dosyalarda.** Şifre çözülmedi: üreticinin şifrelemesini aşmak bu çalışmanın kapsamı dışında |
+| `apps\engine\firmware\<sayı>\version.json` | Firmware paketleri. Klasör adı `VID << 16 \| PID` ondalık sayısıdır: `272109860` = `1038:1124` |
+| `SteelSeries.GG.DeviceIO.dll` | .NET, yalnızca genel HID/SetupAPI taşıması; cihaza özel komut yok |
+| `apps\engine\driver\` | Windows sürücü kurulumu (DIFx) |
+
+Motorun string'lerinden çıkan, kodda işe yarayacak bilgiler:
+
+- **Pil üç biçimde bildiriliyor:**
+  - `SingleBatteryStatus`: tek pil.
+  - `PrimaryAndBackupBatteryStatus`: Arctis Nova Pro Wireless'ın değiştirilebilir iki pili, takılı ve yedek.
+  - `LeftRightCaseBatteryStatus`: GameBuds, iki kulak ve kutu.
+  
+  Battery Hub'ın Nova Pro ve GameBuds okuyucuları bu üç durumu ayrı ayrı göstermeli.
+- **Ayarlar:** ChatMix (`SetDeviceChatMixStatus`, `GetCurrentChatMixValuesForDevice`), ekolayzer (`equalizer_data`), DPI (`xdpi`/`ydpi`), yoklama hızı profilleri, "Smart DPI" (oyuna göre DPI).
+- **Sonuç:** Komut baytları için kaynak yine HeadsetControl'dür. GG'nin dosyalarından okunabilen tek açık veri model listesi ve USB kimlikleridir.
+
+### Logitech G HUB kurulum dosyası
+
+`lghub_installer.exe` (71 MB, download01.logi.com) tek bir önyükleyici. Cihaz tanımları kurulumdan sonra depolardan iniyor. Kurulu G HUB'da bulunandan fazlası yok.
+
+### İndirilemeyenler
+
+- **Corsair iCUE:** Yalnızca küçük bir çevrimiçi yükleyici var; modüller ancak yükleyici çalışınca iniyor. Çalıştırılmadı.
+- **HyperX NGENUITY:** Yalnızca Microsoft Store'da; açılabilecek bir kurulum dosyası yok.
+
+### Kurulu olmayan markalar (yazılımdan doğrulanmadı)
+
+Bu üç marka için kaynak HeadsetControl'dür. Bayt düzenleri oradan, model model alınmalı.
+
+| Marka | Okunabilen ayarlar (HeadsetControl'e göre) | Kalıcılık |
+|---|---|---|
+| SteelSeries Arctis / Nova (GG) | Sidetone, otomatik kapanma (dakika), EQ ön ayarı ve özel EQ, mikrofon LED parlaklığı, mikrofon sesi | Bazı modellerde ayrı bir "kaydet" komutu gerekir; modele göre doğrulanmalı |
+| Corsair Void / HS (iCUE) | Sidetone, ışık açık/kapalı. iCUE ayarları kendi profilinde tutar | Yazılım çalışırken |
+| HyperX Cloud (NGENUITY) | Çoğu modelde yalnızca pil; bazılarında otomatik kapanma | Modele göre |
+
+Bu yazılımlar PC'ye kurulursa aynı yöntem uygulanmalı: kurulum klasöründeki JS/JSON dosyaları ve ajanın string'leri okunmalı.
+
+### Battery Hub'a eklenebilecekler, öncelik sırasıyla
+
+1. **Logitech kalan süre tahmini (`battery.xml`):** Yalnızca dosya okuma, cihaza dokunmaz. G HUB'ın güç modeli ve kullanıcının yoklama hızı ile haptik seviyesinden "kalan saat" hesaplanır. Bu PC'deki fare için hazır. Modeli olmayan cihazda gösterilmez.
+2. **Centurion kulaklık ayarları (PRO X 2 LIGHTSPEED, G522, A50 gen 5):** Sidetone (`0x0604`), otomatik uyku (`0x0108`), mikrofon sessiz (`0x0601`), EQ (`0x020D`, 5 bant). Çerçeve kodda var, bu yüzden Razer kulaklık ekranına en çok benzeyen iş bu. Önce fonksiyon numaraları bir cihazda okuma ile doğrulanmalı.
+3. **HID++ eski kulaklıklar (G733 vb.):** Sidetone (`0x8300`), 10 bant EQ (`0x8310`), güç kapatma zamanlayıcısı. Kulaklık yolu kodda var.
+4. **Logitech `0x8103` GlobalDeviceSettings:** Yeni farelerde ve kulaklıklarda güç kapatma ve güç tasarrufu zaman aşımı. Tag tabanlı okuma/yazma; biçim çözülmeli.
+5. **Logitech `0x80E0` BunnyHopping:** Bu PC'deki farede var. G HUB'da tek anahtar ve zaman aşımı. Protokol çözülmeli.
+6. **Işık:** Önce Windows Dynamic Lighting (LampArray); bu, üreticiden bağımsız standart yoldur. Logitech `0x8070`/`0x8071` ancak ondan sonra.
+7. **Razer fare pili ve uyku zamanlayıcısı:** Bir Razer fare bağlanınca Synapse önbelleğinden doğrulanmalı.
+8. **SteelSeries / Corsair / HyperX ayarları:** Donanım ve yazılım olmadan HeadsetControl'e göre yazılabilir, ama doğrulanmadan "doğrulanmadı" olarak gösterilmeli.
+
+## 7. Güvenlik kuralları (kodda uygulanan)
 
 - Yalnızca bilinen bir modele, o modelin kendi arayüzünde, kendi sorgusu gönderilir. Tanımadığı cihaza bir şey gönderilmez.
 - Pil için yalnızca okuma sorguları gönderilir.
@@ -205,4 +397,7 @@ Bu markalar ürün resmi kataloğuna eklendi ama pilleri henüz okunmuyor. Değe
 - [TechPowerUp: Scyrox V8 yazılımı](https://techpowerup.com/review/scyrox-v8/7.html): ayarların anında onboard belleğe yazılması
 - [Keychron Launcher](https://www.keychron.com/blogs/news/keychron-launcher-review), [Keychron QMK](https://github.com/CalcProgrammer1/keychron_qmk)
 - [Linux çekirdeği: pil raporlayan fareler yoklanmalı](https://lkml.iu.edu/hypermail/linux/kernel/1804.0/01465.html)
+- [Solaar HID++ özellik listesi](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/hidpp20_constants.py)
+- [OpenSCQ30](https://github.com/Oppzippy/OpenSCQ30): soundcore kulaklık protokolü
+- [Windows Dynamic Lighting / LampArray](https://learn.microsoft.com/en-us/uwp/api/windows.devices.lights.lamparray)
 - [Peripheral Instinct (WWW'25)](https://misc0110.net/web/files/peripheralinstinct_www25.pdf): WebHID ile klavye/fare yeniden programlama riski

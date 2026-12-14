@@ -11,7 +11,7 @@
 
 use super::hid::{self, RAZER_VID};
 use super::mouse::{self, MouseChange, MouseConfig};
-use hidapi::HidDevice;
+use super::hid::HidDevice;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::thread;
@@ -168,7 +168,7 @@ pub fn apply(product_id: u16, change: &MouseChange) -> Result<MouseConfig, Strin
             .collect();
         // The control endpoint is whichever collection answers the GET.
         for path in paths {
-            let Ok(dev) = api.open_path(&path) else {
+            let Ok(dev) = api.open_path(&path).map(HidDevice::from) else {
                 continue;
             };
             let Some(current) = read_config(&dev, product_id) else {

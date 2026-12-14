@@ -5,7 +5,8 @@
 
 use super::known::{self, flush, no_decode, receive, send, Model, Outcome};
 use super::{DeviceKind, DeviceReading};
-use hidapi::{DeviceInfo, HidDevice};
+use hidapi::DeviceInfo;
+use super::hid::HidDevice;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 

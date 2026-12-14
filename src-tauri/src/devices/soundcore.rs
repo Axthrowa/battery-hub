@@ -384,7 +384,44 @@ mod winbt {
     }
 
     pub fn diagnose_all() -> Vec<String> {
-        let mut lines = Vec::new();
+        let Some(devices) = bluetooth_devices() else {
+            return vec!["  [BT] SetupDiGetClassDevsW failed".into()];
+        };
+        let mut lines: Vec<String> = devices
+            .iter()
+            .enumerate()
+            .map(|(i, d)| {
+                let bat_s = d.battery.map(|p| format!("battery={p}%")).unwrap_or_else(|| "battery=(none)".into());
+                let blob = format!("{} {}", d.name, d.hardware_id).to_ascii_lowercase();
+                let match_hint = if is_soundcore_name(&d.name) || blob.contains("soundcore") {
+                    " ★ SOUNDCORE-HINT MATCH"
+                } else {
+                    ""
+                };
+                format!(
+                    "  [BT {:03}] name=\"{}\" | {bat_s} | enum={} | hwid={}{match_hint}",
+                    i + 1,
+                    d.name,
+                    d.enumerator,
+                    d.hardware_id
+                )
+            })
+            .collect();
+        lines.push(format!("  [BT] total listed: {}", devices.len()));
+        lines
+    }
+
+    /// One Bluetooth device as Windows lists it, with the battery it reports.
+    pub struct BtDevice {
+        pub name: String,
+        pub enumerator: String,
+        pub hardware_id: String,
+        pub battery: Option<u8>,
+    }
+
+    /// Every present Bluetooth device, or `None` when Windows gave no list.
+    pub fn bluetooth_devices() -> Option<Vec<BtDevice>> {
+        let mut out = Vec::new();
         // SAFETY: each set is checked with `invalid` before use and owned by a guard that destroys it; every buffer is passed with its real length.
         unsafe {
             let set = SetupDiGetClassDevsW(
@@ -404,12 +441,10 @@ mod winbt {
                 set
             };
             if invalid(set) {
-                lines.push("  [BT] SetupDiGetClassDevsW failed".into());
-                return lines;
+                return None;
             }
             let set = DeviceSet(set);
             let mut index = 0u32;
-            let mut n = 0u32;
             loop {
                 let mut data: SpDevinfoData = zeroed();
                 data.cb_size = size_of::<SpDevinfoData>() as u32;
@@ -437,24 +472,12 @@ mod winbt {
                 if !keep {
                     continue;
                 }
-                n += 1;
-                let bat = read_battery_prop(set.0, &data, &DEVPKEY_BLUETOOTH_BATTERY)
+                let battery = read_battery_prop(set.0, &data, &DEVPKEY_BLUETOOTH_BATTERY)
                     .or_else(|| read_battery_prop(set.0, &data, &DEVPKEY_AEP_BATTERY));
-                let bat_s = bat
-                    .map(|p| format!("battery={p}%"))
-                    .unwrap_or_else(|| "battery=(none)".into());
-                let match_hint = if is_soundcore_name(&friendly) || blob.contains("soundcore") {
-                    " ★ SOUNDCORE-HINT MATCH"
-                } else {
-                    ""
-                };
-                lines.push(format!(
-                    "  [BT {n:03}] name=\"{friendly}\" | {bat_s} | enum={enumerator} | hwid={hwid}{match_hint}"
-                ));
+                out.push(BtDevice { name: friendly, enumerator, hardware_id: hwid, battery });
             }
-            lines.push(format!("  [BT] total listed: {n}"));
         }
-        lines
+        Some(out)
     }
 }
 
@@ -467,6 +490,9 @@ pub fn read() -> Vec<DeviceReading> {
 pub fn diagnose_all() -> Vec<String> {
     winbt::diagnose_all()
 }
+
+#[cfg(windows)]
+pub use winbt::bluetooth_devices;
 
 #[cfg(not(windows))]
 pub fn read() -> Vec<DeviceReading> {
