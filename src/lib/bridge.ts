@@ -190,6 +190,24 @@ export const deviceReportCanSend = () => invoke<boolean>("device_report_can_send
 export const setMouseSetting = (target: string, change: MouseChange) =>
   invoke<MouseConfig>("set_mouse_setting", { target, change });
 
+/** What a Razer BlackShark V2 HyperSpeed keeps in its own firmware. */
+export interface RazerHeadsetSettings {
+  eqEnabled: boolean;
+  /** 0 Razer's tuning, 7 game, 8 music, 9 movie, 255 custom. */
+  eqPreset: number;
+  /** Ten bands of the custom preset, -5..5 dB. */
+  eqBands: number[];
+  sidetone: boolean;
+  /** 0..15. */
+  sidetoneLevel: number;
+  /** 0 never. */
+  autoOffMinutes: number;
+}
+
+export const razerHeadsetSettings = () => invoke<RazerHeadsetSettings>("razer_headset_settings");
+export const setRazerHeadsetSettings = (settings: RazerHeadsetSettings) =>
+  invoke<RazerHeadsetSettings>("set_razer_headset_settings", { settings });
+
 export interface DeviceSnapshot {
   devices: DeviceReading[];
   online: DeviceReading[];

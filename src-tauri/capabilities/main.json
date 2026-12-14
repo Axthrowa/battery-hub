@@ -23,6 +23,8 @@
     "allow-last-devices",
     "allow-refresh-now",
     "allow-set-mouse-setting",
+    "allow-razer-headset-settings",
+    "allow-set-razer-headset-settings",
     "allow-set-poll-seconds",
     "allow-set-notification-sound",
     "allow-set-experimental-devices",

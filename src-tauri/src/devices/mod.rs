@@ -26,6 +26,7 @@ mod logitech_headset;
 mod mouse;
 mod razer;
 mod razer_config;
+pub mod razer_headset;
 pub mod report;
 pub mod soundcore;
 #[cfg(windows)]

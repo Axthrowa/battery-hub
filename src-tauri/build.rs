@@ -41,6 +41,8 @@ const APP_COMMANDS: &[&str] = &[
     "last_devices",
     "refresh_now",
     "set_mouse_setting",
+    "razer_headset_settings",
+    "set_razer_headset_settings",
     "set_poll_seconds",
     "set_notification_sound",
     "set_experimental_devices",

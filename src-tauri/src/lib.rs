@@ -318,6 +318,8 @@ pub fn run() {
             commands::last_devices,
             commands::refresh_now,
             commands::set_mouse_setting,
+            commands::razer_headset_settings,
+            commands::set_razer_headset_settings,
             commands::set_poll_seconds,
             commands::set_notification_sound,
             commands::set_experimental_devices,

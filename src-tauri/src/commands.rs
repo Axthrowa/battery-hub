@@ -93,6 +93,22 @@ pub(crate) fn set_mouse_setting(
     Ok(config)
 }
 
+/// What the Razer BlackShark V2 HyperSpeed holds: equalizer, sidetone, auto off.
+#[tauri::command(async)]
+pub(crate) fn razer_headset_settings() -> Result<devices::razer_headset::HeadsetSettings, String> {
+    devices::razer_headset::read()
+}
+
+/// Write the headset's settings; the reply is read back from it.
+#[tauri::command(async)]
+pub(crate) fn set_razer_headset_settings(
+    settings: devices::razer_headset::HeadsetSettings,
+) -> Result<devices::razer_headset::HeadsetSettings, String> {
+    let applied = devices::razer_headset::apply(&settings)?;
+    devices::diagnostics::emit_line(&format!("[razer headset] set {applied:?}"));
+    Ok(applied)
+}
+
 /// Put a mouse's new settings into the published snapshot at once, so every
 /// window shows them without waiting for the next poll.
 pub(crate) fn publish_mouse_config(app: &AppHandle, state: &Shared, config: devices::MouseConfig) {

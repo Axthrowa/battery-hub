@@ -355,6 +355,17 @@ select optgroup {
   color: var(--ui-text);
 }
 .mouse-settings { display: grid; gap: 14px; }
+.eq-bands { display: grid; grid-template-columns: repeat(10, 1fr); gap: 2px; }
+.eq-band {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  color: var(--ui-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.eq-band input { writing-mode: vertical-lr; direction: rtl; height: 96px; width: 18px; accent-color: var(--color-accent); }
+.eq-band output { color: var(--ui-text); font-weight: 680; }
 .mouse-settings h3 {
   margin: 0 0 7px;
   color: var(--ui-muted);
