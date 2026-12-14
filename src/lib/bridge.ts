@@ -380,7 +380,14 @@ export interface AudioOutput {
 export const audioOutputs = (name: string, brand: string) =>
   invoke<{ outputs: AudioOutput[]; matched: string | null }>("audio_outputs", { name, brand });
 /** Opens, closes or re-tints the always-on-top HUD. */
-export const setHud = (config: { enabled: boolean; opacity: number }) => safeInvoke<void>("set_hud", { config });
+/** The mini HUD: on/off, opacity in percent, background as 0xRRGGBB. */
+export interface HudConfig {
+  enabled: boolean;
+  opacity: number;
+  color: number;
+}
+
+export const setHud = (config: HudConfig) => safeInvoke<void>("set_hud", { config });
 /** Game profiles go to the tray at once; it applies them with the window closed. */
 export const setGameProfiles = (settings: GameProfiles) => safeInvoke<void>("set_game_profiles", { settings });
 export const gameProfileStatus = () => safeInvoke<GameStatus>("game_profile_status");

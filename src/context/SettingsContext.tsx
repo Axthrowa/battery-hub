@@ -61,6 +61,8 @@ export interface Settings {
   /** The always-on-top mini HUD window and its opacity (30–100). */
   hudEnabled: boolean;
   hudOpacity: number;
+  /** The HUD's background, #rrggbb. */
+  hudColor: string;
   deviceColumns: 1 | 2;
   /** Hex from `ACCENTS`, or any colour previously stored. */
   accent: string;
@@ -150,6 +152,7 @@ const DEFAULTS: Settings = {
   translucent: false,
   hudEnabled: false,
   hudOpacity: 85,
+  hudColor: "#080d14",
   deviceColumns: 2,
   accent: DEFAULT_ACCENT,
   background: DEFAULT_BACKGROUND,
@@ -323,6 +326,7 @@ function sanitize(raw: unknown): Settings {
       : DEFAULTS.chartStyle,
     translucent: value.translucent === true,
     hudEnabled: value.hudEnabled === true,
+    hudColor: typeof value.hudColor === "string" && /^#[0-9a-fA-F]{6}$/.test(value.hudColor) ? value.hudColor : "#080d14",
     hudOpacity:
       typeof value.hudOpacity === "number" && Number.isFinite(value.hudOpacity)
         ? Math.min(100, Math.max(30, Math.round(value.hudOpacity)))
@@ -570,8 +574,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   // this provider but must not open or close windows themselves.
   useEffect(() => {
     if (!ready || window.location.hash) return;
-    void setHud({ enabled: settings.hudEnabled, opacity: settings.hudOpacity });
-  }, [ready, settings.hudEnabled, settings.hudOpacity]);
+    void setHud({ enabled: settings.hudEnabled, opacity: settings.hudOpacity, color: parseInt(settings.hudColor.slice(1), 16) });
+  }, [ready, settings.hudEnabled, settings.hudOpacity, settings.hudColor]);
 
   // Painted before `ready` too, so the first frame is not the wrong theme.
   useEffect(() => {

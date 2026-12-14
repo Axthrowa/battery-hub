@@ -59,6 +59,7 @@ const de: Record<keyof typeof tr, string> = {
   hudEnabled: "Mini-HUD immer im Vordergrund",
   hudEnabledHint: "Kleines Fenster in einer Ecke mit dem Akku jedes Geräts; überallhin ziehbar. Auch über randlosen Vollbildspielen sichtbar.",
   hudOpacity: "HUD-Deckkraft",
+  hudColor: "HUD-Hintergrundfarbe",
   updateDownloading: "Wird geladen… {{percent}} %",
   updateCheckFailedShort: "Prüfung fehlgeschlagen",
   updateUpToDateShort: "Aktuell",

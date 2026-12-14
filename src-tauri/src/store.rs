@@ -116,6 +116,12 @@ pub(crate) fn stored_hud_config(app: &AppHandle) -> crate::hud::HudConfig {
             .and_then(|v| v.as_u64())
             .map(|o| crate::hud::clamp_opacity(o.min(255) as u8))
             .unwrap_or(85),
+        color: value
+            .as_ref()
+            .and_then(|v| v.get("hudColor"))
+            .and_then(|v| v.as_str())
+            .and_then(|hex| u32::from_str_radix(hex.trim_start_matches('#'), 16).ok())
+            .unwrap_or(crate::hud::DEFAULT_COLOR),
     }
 }
 

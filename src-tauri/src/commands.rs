@@ -349,19 +349,30 @@ pub(crate) fn system_sounds() -> Vec<String> {
 
 #[tauri::command]
 pub(crate) async fn lookup_device_image(app: AppHandle, brand: String, model: String) -> Result<Option<String>, String> {
-    // The product database bundled with the app answers first, offline.
-    if let Some(path) = image_db::bundled_path(&brand, &model) {
-        if let Some(uri) = app
-            .asset_resolver()
-            .get(path)
-            .and_then(|asset| image_db::bundled_uri(&asset.bytes))
-        {
-            return Ok(Some(uri));
+    // The product database bundled with the app answers first: a cut-out
+    // that ships with the app, or the maker's picture of that exact product.
+    if let Some(found) = image_db::bundled_picture(&brand, &model) {
+        let app = app.clone();
+        let brand = brand.clone();
+        let uri = tauri::async_runtime::spawn_blocking(move || colour_picture(&app, &brand, found))
+            .await
+            .map_err(|err| err.to_string())?;
+        if uri.is_some() {
+            return Ok(uri);
         }
     }
     tauri::async_runtime::spawn_blocking(move || image_db::product(&brand, &model))
         .await
         .map_err(|err| err.to_string())
+}
+
+/// A catalogue picture as a data URI: read from the app's assets, or
+/// fetched from the maker's site (and kept) the first time.
+fn colour_picture(app: &AppHandle, brand: &str, found: image_db::Picture) -> Option<String> {
+    match found {
+        image_db::Picture::Asset(path) => image_db::bundled_uri(&app.asset_resolver().get(path)?.bytes),
+        image_db::Picture::Remote { url, cache_as } => image_db::catalog_download(brand, &cache_as, &url),
+    }
 }
 
 /// One colour of a model in the bundled product database.
@@ -374,14 +385,22 @@ pub(crate) struct DeviceColour {
 /// The colours a model comes in, each with its picture, so a card can show
 /// the user's own one. Empty when the database knows a single colour.
 #[tauri::command]
-pub(crate) fn device_colours(app: AppHandle, brand: String, model: String) -> Vec<DeviceColour> {
-    image_db::bundled_colours(&brand, &model)
+pub(crate) async fn device_colours(app: AppHandle, brand: String, model: String) -> Vec<DeviceColour> {
+    // Each colour may be a download: all of them at once, kept in order.
+    let jobs: Vec<_> = image_db::bundled_colours(&brand, &model)
         .into_iter()
-        .filter_map(|(name, path)| {
-            let image = image_db::bundled_uri(&app.asset_resolver().get(path)?.bytes)?;
-            Some(DeviceColour { name, image })
+        .map(|(name, found)| {
+            let (app, brand) = (app.clone(), brand.clone());
+            (name, tauri::async_runtime::spawn_blocking(move || colour_picture(&app, &brand, found)))
         })
-        .collect()
+        .collect();
+    let mut colours = Vec::new();
+    for (name, job) in jobs {
+        if let Ok(Some(image)) = job.await {
+            colours.push(DeviceColour { name, image });
+        }
+    }
+    colours
 }
 
 #[tauri::command]

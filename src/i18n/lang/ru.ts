@@ -59,6 +59,7 @@ const ru: Record<keyof typeof tr, string> = {
   hudEnabled: "Мини-HUD поверх окон",
   hudEnabledHint: "Маленькое окно в углу с зарядом каждого устройства; перетащите куда угодно. Видно и поверх игр в безрамочном режиме.",
   hudOpacity: "Непрозрачность HUD",
+  hudColor: "Цвет фона HUD",
   updateDownloading: "Загрузка… {{percent}}%",
   updateCheckFailedShort: "Не удалось проверить",
   updateUpToDateShort: "Актуально",

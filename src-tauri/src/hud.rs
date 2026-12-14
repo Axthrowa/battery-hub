@@ -3,7 +3,7 @@
 //! glance at while playing (borderless window games) or working. It can be
 //! dragged anywhere and remembers where; its opacity is a setting.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 use std::sync::Mutex;
 
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
@@ -17,6 +17,9 @@ const MARGIN: f64 = 24.0;
 
 /// Opacity in percent, 30–100.
 static OPACITY: AtomicU8 = AtomicU8::new(85);
+/// The HUD's background, 0xRRGGBB.
+pub(crate) const DEFAULT_COLOR: u32 = 0x08_0d_14;
+static COLOR: AtomicU32 = AtomicU32::new(DEFAULT_COLOR);
 /// Where the HUD was last dragged, not yet written down. A drag fires dozens
 /// of moves a second; the spot is saved once, when the HUD or the app closes.
 static MOVED_TO: Mutex<Option<PhysicalPosition<i32>>> = Mutex::new(None);
@@ -26,6 +29,13 @@ static MOVED_TO: Mutex<Option<PhysicalPosition<i32>>> = Mutex::new(None);
 pub(crate) struct HudConfig {
     pub(crate) enabled: bool,
     pub(crate) opacity: u8,
+    /// Background colour, 0xRRGGBB.
+    #[serde(default = "default_color")]
+    pub(crate) color: u32,
+}
+
+fn default_color() -> u32 {
+    DEFAULT_COLOR
 }
 
 pub(crate) fn clamp_opacity(opacity: u8) -> u8 {
@@ -55,6 +65,7 @@ fn default_position(app: &AppHandle) -> Option<PhysicalPosition<i32>> {
 /// Open or close the HUD to match the setting.
 pub(crate) fn apply(app: &AppHandle, config: HudConfig) {
     OPACITY.store(clamp_opacity(config.opacity), Ordering::Relaxed);
+    COLOR.store(config.color & 0xff_ff_ff, Ordering::Relaxed);
     let existing = app.get_webview_window(HUD_LABEL);
     match (config.enabled, existing) {
         (true, Some(window)) => {
@@ -91,7 +102,7 @@ pub(crate) fn apply(app: &AppHandle, config: HudConfig) {
 }
 
 pub(crate) fn current() -> HudConfig {
-    HudConfig { enabled: true, opacity: OPACITY.load(Ordering::Relaxed) }
+    HudConfig { enabled: true, opacity: OPACITY.load(Ordering::Relaxed), color: COLOR.load(Ordering::Relaxed) }
 }
 
 /// Remember where the HUD was dragged to; `save_position` writes it.
@@ -120,7 +131,7 @@ pub(crate) fn hud_config() -> HudConfig {
 /// The HUD stays on screen for hours and only redraws a few rows: WebView2's
 /// low memory target lets it drop caches a busy page would keep.
 #[cfg(windows)]
-fn ask_for_little_memory(window: &tauri::WebviewWindow) {
+pub(crate) fn ask_for_little_memory(window: &tauri::WebviewWindow) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW};
     use windows_core_62::Interface;
     let _ = window.with_webview(|webview| {
@@ -137,7 +148,7 @@ fn ask_for_little_memory(window: &tauri::WebviewWindow) {
 }
 
 #[cfg(not(windows))]
-fn ask_for_little_memory(_window: &tauri::WebviewWindow) {}
+pub(crate) fn ask_for_little_memory(_window: &tauri::WebviewWindow) {}
 
 #[cfg(test)]
 mod tests {

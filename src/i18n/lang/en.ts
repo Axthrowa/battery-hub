@@ -59,6 +59,7 @@ const en: Record<keyof typeof tr, string> = {
   hudEnabled: "Always-on-top mini HUD",
   hudEnabledHint: "A small window in a corner showing every device's battery; drag it anywhere. Shows over borderless full-screen games too.",
   hudOpacity: "HUD opacity",
+  hudColor: "HUD background colour",
   updateDownloading: "Downloading… {{percent}}%",
   updateCheckFailedShort: "Check failed",
   updateUpToDateShort: "Up to date",

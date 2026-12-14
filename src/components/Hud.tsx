@@ -4,7 +4,7 @@ import type { CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { EVENT_DEVICES, isTauri, lastDevices, levelNumber, onEvent } from "../lib/bridge";
-import type { DeviceReading, DeviceSnapshot } from "../lib/bridge";
+import type { DeviceReading, DeviceSnapshot, HudConfig } from "../lib/bridge";
 import { deviceIdentity } from "../lib/identity";
 import { arrangeCards } from "../lib/deviceOrder";
 import { useSettings } from "../context/SettingsContext";
@@ -13,8 +13,6 @@ import appIcon from "../../src-tauri/icons/128x128.png";
 import { brandAccent } from "./BrandLogo";
 import { DeviceArtwork } from "./DeviceArtwork";
 import { useCardImages } from "../lib/images";
-
-const WIDTH = 210;
 
 function shownDevices(snapshot: DeviceSnapshot | null): DeviceReading[] {
   return snapshot?.devices.filter((device) => device.ok) ?? [];
@@ -25,6 +23,7 @@ export function Hud() {
   const { settings } = useSettings();
   const [devices, setDevices] = useState<DeviceReading[]>([]);
   const [opacity, setOpacity] = useState(85);
+  const [color, setColor] = useState(0x080d14);
   // Read from the dashboard's localStorage mirror: the HUD has no store permission.
   const { cardImageFor } = useCardImages();
   const box = useRef<HTMLDivElement>(null);
@@ -36,23 +35,44 @@ export function Hud() {
     }
     void lastDevices().then((snapshot) => setDevices(shownDevices(snapshot)));
     const offDevices = onEvent<DeviceSnapshot>(EVENT_DEVICES, (snapshot) => setDevices(shownDevices(snapshot)));
-    const offConfig = onEvent<{ opacity: number }>("hud://config", (config) => setOpacity(config.opacity));
-    if (isTauri) void invoke<{ opacity: number }>("hud_config").then((config) => setOpacity(config.opacity));
+    const apply = (config: HudConfig) => {
+      setOpacity(config.opacity);
+      setColor(config.color);
+    };
+    const offConfig = onEvent<HudConfig>("hud://config", apply);
+    if (isTauri) void invoke<HudConfig>("hud_config").then(apply);
     return () => {
       void offDevices.then((stop) => stop());
       void offConfig.then((stop) => stop());
     };
   }, []);
 
-  // The window fits its list, so nothing is cut off and nothing is empty.
+  // The window fits its list both ways, so nothing is cut off and there is
+  // no empty strip beside the levels. Resized only when the size changed.
+  const size = useRef("");
   useLayoutEffect(() => {
     if (!isTauri || !box.current) return;
-    const height = Math.ceil(box.current.getBoundingClientRect().height);
-    void getCurrentWindow().setSize(new LogicalSize(WIDTH, Math.max(40, height)));
-  }, [shown.length]);
+    const rect = box.current.getBoundingClientRect();
+    const width = Math.ceil(rect.width);
+    const height = Math.max(40, Math.ceil(rect.height));
+    if (size.current === `${width}x${height}`) return;
+    size.current = `${width}x${height}`;
+    void getCurrentWindow().setSize(new LogicalSize(width, height));
+  });
+
+  const [red, green, blue] = [(color >> 16) & 255, (color >> 8) & 255, color & 255];
+  const background = `${red}, ${green}, ${blue}`;
+  // A light background gets dark text.
+  const light = 0.299 * red + 0.587 * green + 0.114 * blue > 150;
 
   return (
-    <div ref={box} className="hud" data-tauri-drag-region style={{ "--hud-opacity": opacity / 100 } as CSSProperties}>
+    <div
+      ref={box}
+      className="hud"
+      data-light={light || undefined}
+      data-tauri-drag-region
+      style={{ "--hud-opacity": opacity / 100, "--hud-bg": background } as CSSProperties}
+    >
       {shown.length === 0 ? (
         <p className="hud-empty" data-tauri-drag-region>
           —

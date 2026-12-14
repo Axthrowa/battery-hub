@@ -57,6 +57,7 @@ const tr = {
   hudEnabled: "Her zaman üstte mini HUD",
   hudEnabledHint: "Ekranın köşesinde cihazların pilini gösteren küçük pencere; sürükleyip istediğin yere koy. Pencereli tam ekran oyunlarda da görünür.",
   hudOpacity: "HUD saydamlığı",
+  hudColor: "HUD arka plan rengi",
   updateDownloading: "İndiriliyor… %{{percent}}",
   updateCheckFailedShort: "Denetlenemedi",
   updateUpToDateShort: "Güncel",

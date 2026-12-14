@@ -41,6 +41,8 @@ export function ImageCropModal({ file, target, onDone }: ImageCropModalProps) {
 
   useEffect(() => {
     const objectUrl = URL.createObjectURL(file);
+    // Only ever a blob: address of the picked file, never other text.
+    if (!/^blob:[\w:/.%-]+$/.test(objectUrl)) return () => URL.revokeObjectURL(objectUrl);
     setUrl(objectUrl);
     const image = new Image();
     image.onload = () => {

@@ -59,6 +59,9 @@ const PALETTE_LABEL: Record<Palette, `palette${Capitalize<Palette>}`> = {
   synthwave: "paletteSynthwave",
 };
 
+/** HUD backgrounds offered beside the free colour picker. */
+const HUD_COLORS = ["#080d14", "#000000", "#1e1b4b", "#14291f", "#2a1410", "#f3f4f6"];
+
 export function AppearanceTab() {
   const { t } = useTranslation();
   const { settings, update } = useSettings();
@@ -189,6 +192,37 @@ export function AppearanceTab() {
               />
               <span className="w-9 text-right tabular-nums">%{settings.hudOpacity}</span>
             </label>
+          ) : null}
+          {settings.hudEnabled ? (
+            <div className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-white/5 bg-ink-800/60 px-3 py-2 text-xs text-neutral-300">
+              <span>{t("hudColor")}</span>
+              <div className="flex items-center gap-1.5" role="group" aria-label={t("hudColor")}>
+                {HUD_COLORS.map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-label={value}
+                    aria-pressed={settings.hudColor === value}
+                    onClick={() => void update({ hudColor: value })}
+                    className={`h-6 w-6 rounded-full ring-1 transition ${
+                      settings.hudColor === value ? "ring-2 ring-neutral-100" : "ring-white/20 hover:ring-white/50"
+                    }`}
+                    style={{ backgroundColor: value }}
+                  />
+                ))}
+                <input
+                  type="color"
+                  value={settings.hudColor}
+                  onChange={(event) => {
+                    // Only the number goes on: the input's raw text never reaches settings.
+                    const rgb = parseInt(event.target.value.slice(1), 16);
+                    if (Number.isInteger(rgb)) void update({ hudColor: `#${rgb.toString(16).padStart(6, "0")}` });
+                  }}
+                  aria-label={t("customColor")}
+                  className="h-6 w-6 cursor-pointer rounded-full border-0 bg-transparent p-0"
+                />
+              </div>
+            </div>
           ) : null}
         </div>
       </Section>

@@ -64,6 +64,16 @@ fn data_uri(bytes: &[u8]) -> Option<String> {
     Some(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 
+/// One picture from an address the product database names, as a data URI.
+/// Only https, only when the network may be used, and no bigger than
+/// `MAX_BYTES`.
+pub fn download(url: &str) -> Option<String> {
+    if !url.starts_with("https://") {
+        return None;
+    }
+    download_image(&client()?, url)
+}
+
 fn https_image(value: Option<&str>) -> Option<String> {
     let url = value?;
     if url.starts_with("https://") {

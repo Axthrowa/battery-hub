@@ -1,17 +1,21 @@
 # Copyright (c) 2026 AxthrowA. All rights reserved.
-"""Build the bundled product picture database.
+"""Build the product picture database.
 
-For every brand Battery Hub reads, list that brand's current wireless mice,
+For every brand in CATALOGS, list that brand's current wireless mice,
 keyboards, headsets, earbuds, speakers and controllers from its own store,
-take each product's pictures (one per colour) from the brand's own site,
-cut a plain light background away, convert to WebP and write:
+and pick each product's best picture (one per colour) on the brand's own
+site: a studio shot of the product alone, at the angle of the reference
+pictures in scripts/reference. The pictures stay on the maker's site; the
+app fetches one the first time a card needs it. Written:
 
-    public/products/<brand>/<product>[--<colour>].webp
     public/product-images.json
-        [{brand, name, file, source, colors: [{name, file}]}]
+        [{brand, name, image, source, colors: [{name, image}]}]
 
-`file` is the default picture (black where there is one); `colors` lists
-every colour the store shows, when there are two or more.
+`image` is the default picture's address (black where there is one);
+`colors` lists every colour the store shows, when there are two or more.
+Only the user's own cut-outs (OVERRIDES) ship with the app, as
+public/products/<brand>/<product>[--<colour>].webp, named by `file`, which
+wins over `image`.
 
 Run from the repository root:  python scripts/build-product-db.py [brand ...]
 `--dedupe` only folds identical pictures together, without fetching anything.
@@ -21,7 +25,6 @@ bypassed.
 
 from __future__ import annotations
 
-import hashlib
 import io
 import json
 import re
@@ -64,13 +67,16 @@ COLOUR = re.compile(rf"\b({COLOUR_WORDS})\b", re.I)
 
 def http(url: str, data: bytes | None = None, headers: dict | None = None, timeout: int = 30) -> bytes | None:
     request = urllib.request.Request(url, data=data, headers={"User-Agent": UA, **(headers or {})})
-    for attempt in range(3):
+    for attempt in range(5):
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 return response.read()
         except urllib.error.HTTPError as err:
-            if err.code == 429 and attempt < 2:
-                time.sleep(5 * (attempt + 1))
+            # Shopify limits a whole address across every store it hosts and
+            # says how long to wait.
+            if err.code == 429 and attempt < 4:
+                wait = err.headers.get("Retry-After", "")
+                time.sleep(min(90, int(wait) if wait.isdigit() else 10 * (attempt + 1)))
                 continue
             return None
         except Exception:
@@ -334,12 +340,14 @@ def dominant_rgb(picture: Image.Image) -> tuple[int, int, int] | None:
 
 
 class Shot:
-    """One processed picture: the encoded cut-out, its colour and its score."""
+    """One processed picture: the encoded cut-out, its colour, its score and
+    the address it came from."""
 
     def __init__(self, data: bytes, quality: tuple, rgb):
         self.data = data
         self.quality = quality
         self.rgb = rgb
+        self.url = ""
 
 
 def process(image_bytes: bytes, keep_all: bool = False, kind: str = "") -> Shot | None:
@@ -721,6 +729,19 @@ CATALOGS = {
     "ajazz": shopify("ajazzbrand.com", "Ajazz"),
     "mchose": shopify("www.mchose.store", "MCHOSE"),
     "soundcore": shopify("us.soundcore.com", "soundcore"),
+    "redragon": shopify("www.redragonshop.com", "Redragon"),
+    "fantech": shopify("fantechworld.com", "Fantech"),
+    "ninjutso": shopify("ninjutso.com", "Ninjutso"),
+    "finalmouse": shopify("finalmouse.com", "Finalmouse"),
+    "jlab": shopify("www.jlab.com", "JLab"),
+    "skullcandy": shopify("www.skullcandy.com", "Skullcandy"),
+    "epomaker": shopify("www.epomaker.com", "Epomaker"),
+    "scyrox": shopify("www.scyrox.com", "Scyrox"),
+    "atk": shopify("atk.store", "ATK"),
+    "shokz": shopify("www.shokz.com", "Shokz"),
+    "lofree": shopify("www.lofree.co", "Lofree"),
+    "ducky": shopify("www.ducky.global", "Ducky"),
+    "soundpeats": shopify("www.soundpeats.com", "SoundPEATS"),
 }
 
 
@@ -781,8 +802,14 @@ def build(brand: str) -> list[dict]:
 
         def shot(url: str) -> Shot | None:
             if url not in shots:
-                body = http(sized(url)) or http(url)
-                shots[url] = process(body, keep_all, kind) if body else None
+                address = sized(url)
+                body = http(address)
+                if not body:
+                    address, body = url, http(url)
+                found = process(body, keep_all, kind) if body else None
+                if found:
+                    found.url = "https:" + address if address.startswith("//") else address
+                shots[url] = found
             return shots[url]
 
         labels = [label for label, _ in product["pictures"]]
@@ -820,15 +847,8 @@ def build(brand: str) -> list[dict]:
         # Only studio shots of the product: a colour (or a whole product)
         # the store shows only in an advert, a screenshot or on its box is
         # left to the card's own artwork rather than shown that way.
-        chosen = [(label, found) for label, found in chosen if found.quality[0]]
-        written = []
-        for label, found in chosen:
-            file = f"products/{brand}/{key}" + (f"--{slug(label)}" if label else "") + ".webp"
-            target = ROOT / "public" / file
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(found.data)
-            written.append((label, "/" + file, found.data))
-        return key, written
+        chosen = [(label, found) for label, found in chosen if found.quality[0] and found.url.startswith("https://")]
+        return key, [(label, found.url, found.data) for label, found in chosen]
 
     with ThreadPoolExecutor(4) as pool:
         results = list(pool.map(fetch, list(products)))
@@ -842,18 +862,13 @@ def build(brand: str) -> list[dict]:
 
     entries = []
     for key, written in results:
-        found = []
-        for label, file, data in written:
-            if data in placeholder:
-                (ROOT / "public" / file.lstrip("/")).unlink(missing_ok=True)
-            else:
-                found.append((label, file))
+        found = [(label, url) for label, url, data in written if data not in placeholder]
         if not found:
             continue
         product = products[key]
-        default = next((f for c, f in found if c and "black" in c.lower()), found[0][1])
-        entry = {"brand": brand, "name": product["name"], "file": default, "source": product["page"]}
-        named = [{"name": c, "file": f} for c, f in found if c]
+        default = next((u for c, u in found if c and "black" in c.lower()), found[0][1])
+        entry = {"brand": brand, "name": product["name"], "image": default, "source": product["page"]}
+        named = [{"name": c, "image": u} for c, u in found if c]
         if len(named) >= 2:
             entry["colors"] = named
         entries.append(entry)
@@ -871,59 +886,70 @@ OVERRIDES = [
     ("razer", ["blackshark", "v2", "hyperspeed"], "Black", "headset-razer-blackshark-v2-hyperspeed-black.png"),
     ("soundcore", ["select", "4", "go"], "Midnight Black", "speaker-soundcore-select-4-go-black.png"),
     ("aula", ["f75", "gasket"], None, "keyboard-aula-f75.png"),
+    # The pictures the user's own app shows today: each product's default.
+    ("ajazz", ["aj159", "apex"], None, "cards/ajazzaj159apex.png"),
+    ("aula", ["f75"], None, "cards/aulaf75.png", "AULA F75"),
+    ("logitech", ["pro", "x2", "superstrike"], None, "cards/logitechprox2superstrike.png"),
+    ("razer", ["blackshark", "v2", "hyperspeed"], None, "cards/razerblacksharkv2hyperspeed.png"),
+    ("soundcore", ["select", "4", "go"], None, "cards/soundcoreselect4go.png"),
 ]
 
 
 def apply_references(brand: str, entries: list[dict]) -> None:
-    for owner, words, colour, file in OVERRIDES:
+    for owner, words, colour, file, *keep in OVERRIDES:
         if owner != brand or not (REFERENCE_DIR / file).exists():
             continue
         matching = [e for e in entries if all(w in re.split(r"[^a-z0-9]+", e["name"].lower()) for w in words)]
+        if not matching and keep:
+            # The user owns it, but the store no longer sells it.
+            matching = [{"brand": brand, "name": keep[0], "source": ""}]
+            entries.append(matching[0])
         if not matching:
             continue
         entry = min(matching, key=lambda e: len(e["name"]))
-        target = entry["file"]
+        holder = entry
         if colour:
-            target = next((c["file"] for c in entry.get("colors", []) if c["name"].lower() == colour.lower()), target)
+            holder = next((c for c in entry.get("colors", []) if c["name"].lower() == colour.lower()), entry)
         picture = _crop(Image.open(REFERENCE_DIR / file).convert("RGBA"))
         if picture is None:
             continue
         picture.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
-        (ROOT / "public" / target.lstrip("/")).write_bytes(_encode(picture))
+        target = f"products/{brand}/{product_key(brand, entry['name'])}" + (f"--{slug(colour)}" if colour else "") + ".webp"
+        (ROOT / "public" / target).parent.mkdir(parents=True, exist_ok=True)
+        (ROOT / "public" / target).write_bytes(_encode(picture))
+        holder["file"] = "/" + target
         print(f"{brand:12} reference picture for {entry['name'][:40]} ({colour or 'default'})", flush=True)
 
 
+def picture_of(item: dict) -> str:
+    """What a product or colour shows: its bundled file, else its address."""
+    return item.get("file") or item.get("image") or ""
+
+
 def dedupe(index: list[dict]) -> int:
-    """Fold byte-identical pictures into one file. A colour whose picture is
-    the same as another colour of that product shows nothing new and is
-    dropped; the same picture under two products is kept once and shared.
-    Returns the number of files removed."""
-    first: dict[str, str] = {}
-
-    def canonical(file: str) -> str:
-        digest = hashlib.sha1((ROOT / "public" / file.lstrip("/")).read_bytes()).hexdigest()
-        return first.setdefault(digest, file)
-
+    """A colour showing the same picture as another colour of that product
+    shows nothing new and is dropped. Bundled files no entry names are
+    removed. Returns the number of files removed."""
     for entry in index:
-        entry["file"] = canonical(entry["file"])
         seen: set[str] = set()
         colours = []
         for colour in entry.get("colors", []):
-            colour["file"] = canonical(colour["file"])
-            if colour["file"] not in seen:
-                seen.add(colour["file"])
+            if picture_of(colour) and picture_of(colour) not in seen:
+                seen.add(picture_of(colour))
                 colours.append(colour)
         if len(colours) >= 2:
             entry["colors"] = colours
-            if entry["file"] not in seen:
-                entry["file"] = colours[0]["file"]
         else:
             entry.pop("colors", None)
+            # A single colour left: it is the product's picture.
             if colours:
-                entry["file"] = colours[0]["file"]
-    kept = {e["file"] for e in index} | {c["file"] for e in index for c in e.get("colors", [])}
+                for field in ("file", "image"):
+                    entry.pop(field, None)
+                    if colours[0].get(field):
+                        entry[field] = colours[0][field]
+    kept = {e.get("file") for e in index} | {c.get("file") for e in index for c in e.get("colors", [])}
     removed = 0
-    for path in OUT_DIR.rglob("*.webp"):
+    for path in OUT_DIR.rglob("*.webp") if OUT_DIR.exists() else []:
         if "/" + path.relative_to(ROOT / "public").as_posix() not in kept:
             path.unlink()
             removed += 1
@@ -957,10 +983,10 @@ def main():
     removed = dedupe(index)
     save(index)
     if removed:
-        print(f"{removed} duplicate pictures removed")
-    files = {e["file"] for e in index} | {c["file"] for e in index for c in e.get("colors", [])}
-    total = sum((ROOT / "public" / f.lstrip("/")).stat().st_size for f in files)
-    print(f"{len(index)} products, {len(files)} pictures, {total / 1_000_000:.1f} MB")
+        print(f"{removed} unused bundled pictures removed")
+    pictures = {picture_of(e) for e in index} | {picture_of(c) for e in index for c in e.get("colors", [])}
+    bundled = {p for p in pictures if p.startswith("/products/")}
+    print(f"{len(index)} products, {len(pictures)} pictures ({len(bundled)} bundled)")
 
 
 if __name__ == "__main__":

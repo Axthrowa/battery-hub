@@ -59,6 +59,7 @@ const es: Record<keyof typeof tr, string> = {
   hudEnabled: "Mini HUD siempre visible",
   hudEnabledHint: "Una ventana pequeña en una esquina con la batería de cada dispositivo; arrástrala donde quieras. También se ve sobre juegos en pantalla completa sin bordes.",
   hudOpacity: "Opacidad del HUD",
+  hudColor: "Color de fondo del HUD",
   updateDownloading: "Descargando… {{percent}} %",
   updateCheckFailedShort: "No se pudo comprobar",
   updateUpToDateShort: "Actualizado",
