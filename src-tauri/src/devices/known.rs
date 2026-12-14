@@ -14,7 +14,8 @@
 
 use super::hid;
 use super::{Brand, DeviceKind, DeviceReading, RANK_VENDOR};
-use hidapi::{DeviceInfo, HidDevice};
+use hidapi::DeviceInfo;
+use super::hid::HidDevice;
 
 /// What a reply said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

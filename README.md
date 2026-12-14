@@ -601,7 +601,10 @@ download page instead.
 
 **Settings → General → Device report** saves a JSON report of what Battery Hub
 saw: device names, USB ids and HID layouts, with no serial numbers, device
-paths or Bluetooth addresses. In builds that know the report relay, the button
+paths or Bluetooth addresses. It also lists Bluetooth devices (addresses
+masked), audio outputs, makers' companion apps that are running, and the last
+400 HID frames Battery Hub exchanged with your devices, so a device that does
+not answer shows what it was asked and what came back. In builds that know the report relay, the button
 can also send the report to the developer once you confirm. The relay is a
 small Cloudflare Worker (`scripts/report-relay/`) that keeps the Discord
 webhook to itself, checks each report's shape and size, and rate-limits

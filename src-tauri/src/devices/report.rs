@@ -79,6 +79,109 @@ fn seen(snapshot: Option<&DeviceSnapshot>) -> Vec<Value> {
         .collect()
 }
 
+/// Bluetooth addresses sit in hardware IDs as 12 hex digits
+/// (`BTHLE\Dev_a1b2c3d4e5f6`) and must not leave the PC. A UUID's last
+/// group is also 12 digits but follows a dash, and is kept: it names the
+/// service, not the device.
+fn mask_addresses(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut run = String::new();
+    let mut after_dash = false;
+    let flush = |run: &mut String, after_dash: bool, out: &mut String| {
+        out.push_str(if run.len() == 12 && !after_dash { "…" } else { run });
+        run.clear();
+    };
+    for c in text.chars() {
+        if c.is_ascii_hexdigit() {
+            run.push(c);
+            continue;
+        }
+        flush(&mut run, after_dash, &mut out);
+        after_dash = c == '-';
+        out.push(c);
+    }
+    flush(&mut run, after_dash, &mut out);
+    out
+}
+
+/// Every Bluetooth device Windows lists, with the battery it reports there.
+fn bluetooth() -> Vec<Value> {
+    #[cfg(windows)]
+    {
+        super::soundcore::bluetooth_devices()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|d| {
+                json!({
+                    "name": d.name,
+                    "enumerator": d.enumerator,
+                    "hardwareId": mask_addresses(&d.hardware_id),
+                    "battery": d.battery,
+                })
+            })
+            .collect()
+    }
+    #[cfg(not(windows))]
+    Vec::new()
+}
+
+fn audio_outputs() -> Vec<Value> {
+    crate::audio::outputs()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|o| json!({ "name": o.name, "default": o.default }))
+        .collect()
+}
+
+/// Makers' companion apps that talk to the same hardware; one running beside
+/// Battery Hub explains a device that answers late or not at all.
+const VENDOR_APPS: [&str; 14] = [
+    "lghub", "logi", "razer", "synapse", "steelseries", "icue", "corsair", "ngenuity", "hyperx", "armoury",
+    "soundcore", "ajazz", "aula", "wooting",
+];
+
+fn vendor_apps() -> Vec<String> {
+    let mut names: Vec<String> = process_names()
+        .into_iter()
+        .filter(|name| {
+            let lower = name.to_ascii_lowercase();
+            VENDOR_APPS.iter().any(|v| lower.contains(v))
+        })
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+#[cfg(windows)]
+fn process_names() -> Vec<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    let mut names = Vec::new();
+    // SAFETY: the snapshot handle is checked and closed once; `entry.dwSize` is set as the API requires; `szExeFile` is read only up to its NUL.
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return names;
+        };
+        let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        while more {
+            let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
+            names.push(String::from_utf16_lossy(&entry.szExeFile[..len]));
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    names
+}
+
+#[cfg(not(windows))]
+fn process_names() -> Vec<String> {
+    Vec::new()
+}
+
 pub fn build(snapshot: Option<&DeviceSnapshot>, app_version: &str) -> Value {
     json!({
         "kind": "battery-hub-device-report",
@@ -88,6 +191,10 @@ pub fn build(snapshot: Option<&DeviceSnapshot>, app_version: &str) -> Value {
         "experimentalDevices": super::experimental(),
         "seen": seen(snapshot),
         "hid": hid_inventory(),
+        "bluetooth": bluetooth(),
+        "audioOutputs": audio_outputs(),
+        "vendorApps": vendor_apps(),
+        "hidTrace": hid::trace(),
     })
 }
 
@@ -109,6 +216,25 @@ mod tests {
         }
         let text = serde_json::to_string(&report).unwrap();
         assert!(!text.to_ascii_lowercase().contains("serial"), "no serial numbers");
+
+        // The same battery reads a poll makes, so the trace has frames in it.
+        let _ = (super::super::logitech::read_all(), super::super::ajazz::read_all());
+        let report = build(None, "test");
+        println!("bluetooth: {}", report["bluetooth"]);
+        println!("audio: {}  vendor apps: {}", report["audioOutputs"], report["vendorApps"]);
+        let trace = report["hidTrace"].as_array().unwrap();
+        println!("{} traced frames", trace.len());
+        for entry in trace.iter().take(6) {
+            println!("  {entry}");
+        }
+        println!("{} bytes", serde_json::to_string(&report).unwrap().len());
+    }
+
+    #[test]
+    fn addresses_are_masked_but_service_uuids_kept() {
+        assert_eq!(mask_addresses("BTHLE\\Dev_a1b2c3d4e5f6"), "BTHLE\\Dev_…");
+        let uuid = "BTHENUM\\{0000110b-0000-1000-8000-00805f9b34fb}_VID&0001005d";
+        assert_eq!(mask_addresses(uuid), uuid);
     }
 
     #[test]

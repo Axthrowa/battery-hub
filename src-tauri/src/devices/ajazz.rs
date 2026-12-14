@@ -14,7 +14,8 @@ use super::ajazz_config;
 use super::mouse::{self, MouseChange, MouseConfig};
 use super::hid::{self, AJAZZ_VIDS};
 use super::{Brand, DeviceReading};
-use hidapi::{DeviceInfo, HidDevice};
+use hidapi::DeviceInfo;
+use super::hid::HidDevice;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::ffi::CString;
@@ -100,7 +101,7 @@ pub fn apply(product_id: u16, change: &MouseChange) -> Result<MouseConfig, Strin
             .max_by_key(|d| device_score(d))
             .map(|d| d.path().to_owned())
             .ok_or("the mouse is not connected")?;
-        let dev = api.open_path(&path).map_err(|e| e.to_string())?;
+        let dev = api.open_path(&path).map(HidDevice::from).map_err(|e| e.to_string())?;
         let via_receiver = via_receiver(product_id);
         // A rate change makes the mouse re-link to its receiver, which takes a
         // few seconds; a second change right after it waits that out.
@@ -455,7 +456,7 @@ mod tests {
                 .max_by_key(|d| device_score(d))
                 .map(|d| d.path().to_owned())
                 .unwrap();
-            ajazz_config::read_config(&api.open_path(&path).unwrap(), true, pid)
+            ajazz_config::read_config(&HidDevice::from(api.open_path(&path).unwrap()), true, pid)
         })
         .unwrap()
         .expect("mouse asleep?");

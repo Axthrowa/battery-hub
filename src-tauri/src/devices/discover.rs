@@ -10,7 +10,7 @@
 use super::hid;
 use super::hid_descriptor;
 use super::learned::{self, LearnedDevice};
-use hidapi::HidDevice;
+use super::hid::HidDevice;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::thread;
@@ -205,7 +205,7 @@ fn sweep(answered: &HashSet<(u16, u16)>) -> Vec<Probe> {
             if is_system_battery(manufacturer, &product) {
                 continue;
             }
-            let Ok(dev) = api.open_path(info.path()) else {
+            let Ok(dev) = api.open_path(info.path()).map(HidDevice::from) else {
                 continue;
             };
 

@@ -56,16 +56,25 @@ export function Hud() {
 
   // The window fits its list both ways, so nothing is cut off and there is
   // no empty strip beside the levels. Resized only when the size changed.
+  // Watched rather than measured per render: the charging bolt's emoji font
+  // loads late and widens the row after React is done with it.
   const size = useRef("");
   useLayoutEffect(() => {
-    if (!isTauri || !box.current) return;
-    const rect = box.current.getBoundingClientRect();
-    const width = Math.ceil(rect.width);
-    const height = Math.max(40, Math.ceil(rect.height));
-    if (size.current === `${width}x${height}`) return;
-    size.current = `${width}x${height}`;
-    void getCurrentWindow().setSize(new LogicalSize(width, height));
-  });
+    const node = box.current;
+    if (!isTauri || !node) return;
+    const fit = () => {
+      const rect = node.getBoundingClientRect();
+      const width = Math.ceil(rect.width);
+      const height = Math.max(40, Math.ceil(rect.height));
+      if (size.current === `${width}x${height}`) return;
+      size.current = `${width}x${height}`;
+      void getCurrentWindow().setSize(new LogicalSize(width, height));
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   const [red, green, blue] = [(color >> 16) & 255, (color >> 8) & 255, color & 255];
   const background = `${red}, ${green}, ${blue}`;

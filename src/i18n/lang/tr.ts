@@ -163,13 +163,13 @@ const tr = {
     "Protokolü yayımlanmış ama bu uygulamada donanımda denenmemiş markalarda (şimdilik Razer) DPI/Hz ayarlarını açar. Cihaz komutu tanımazsa değişiklik reddedilir.",
   deviceReport: "Cihaz raporu",
   deviceReportHint:
-    "Ayarları desteklenmeyen bir cihazın eklenebilmesi için cihaz kimliklerini ve HID yapılarını masaüstüne bir dosyaya yazar. Cihaza hiçbir komut gönderilmez; seri numarası ve cihaz yolları dosyaya girmez. Göndermeden önce dosyayı açıp bakabilirsin.",
+    "Ayarları desteklenmeyen bir cihazın eklenebilmesi için cihaz kimliklerini ve HID yapılarını masaüstüne bir dosyaya yazar. Cihaza hiçbir komut gönderilmez; seri numarası, cihaz yolları ve Bluetooth adresleri dosyaya girmez. Bluetooth cihazları, ses çıkışları, çalışan üretici uygulamaları ve Battery Hub'ın cihazlarla son alışverişi de dosyaya yazılır. Göndermeden önce dosyayı açıp bakabilirsin.",
   deviceReportCreate: "Rapor oluştur",
   deviceReportBusy: "Hazırlanıyor…",
   deviceReportSaved: "Kaydedildi: {{path}}",
   deviceReportSend: "Raporu gönder",
   deviceReportConfirm:
-    "Rapor geliştiriciye Discord üzerinden gönderilecek: cihaz adları, USB kimlikleri, HID yapıları ve pil durumları. Seri numarası, cihaz yolu ya da kişisel bilgi içermez. Gönderilsin mi?",
+    "Rapor geliştiriciye Discord üzerinden gönderilecek: cihaz adları, USB kimlikleri, HID yapıları, pil durumları, Bluetooth cihazları, çalışan üretici uygulamaları ve her cihazla son alışveriş. Seri numarası, cihaz yolu ya da kişisel bilgi içermez. Gönderilsin mi?",
   deviceReportConfirmYes: "Gönder",
   deviceReportCancel: "Vazgeç",
   deviceReportSent: "Rapor geliştiriciye gönderildi. Kopyası: {{path}}",

@@ -13,7 +13,7 @@
 
 use super::logitech::{drain, read_matching_as, write_msg, LONG_ID, LONG_LEN};
 use super::mouse::{compress, AnalogButton, AnalogChange, MouseChange, MouseConfig};
-use hidapi::HidDevice;
+use super::hid::HidDevice;
 
 const FEAT_FEATURE_SET: u16 = 0x0001;
 /// Device Firmware Information: entity count, then each entity's firmware.

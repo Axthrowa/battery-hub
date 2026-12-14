@@ -22,7 +22,8 @@
 use super::diagnostics;
 use super::hid;
 use super::{Brand, DeviceKind, DeviceReading, RANK_VENDOR};
-use hidapi::{DeviceInfo, HidDevice};
+use hidapi::DeviceInfo;
+use super::hid::HidDevice;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::thread;

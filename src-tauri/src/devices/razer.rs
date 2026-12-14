@@ -3,7 +3,8 @@
 
 use super::hid::{self, RAZER_PID_DONGLE, RAZER_PID_WIRED, RAZER_VID};
 use super::{Brand, DeviceReading};
-use hidapi::{DeviceInfo, HidDevice};
+use hidapi::DeviceInfo;
+use super::hid::HidDevice;
 use std::cmp::Reverse;
 use std::ffi::CString;
 use std::sync::atomic::{AtomicU32, Ordering};

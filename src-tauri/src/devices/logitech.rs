@@ -13,7 +13,8 @@ use super::mouse::{self, MouseChange, MouseConfig};
 #[cfg(test)]
 use super::mouse::AnalogChange;
 use super::{Brand, DeviceReading};
-use hidapi::{DeviceInfo, HidDevice};
+use hidapi::DeviceInfo;
+use super::hid::HidDevice;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
@@ -543,7 +544,7 @@ pub fn apply(product_id: u16, index: u8, change: &MouseChange) -> Result<MouseCo
             .max_by_key(|d| device_score(d))
             .map(|d| d.path().to_owned())
             .ok_or("the mouse is not connected")?;
-        let dev = api.open_path(&path).map_err(|e| e.to_string())?;
+        let dev = api.open_path(&path).map(HidDevice::from).map_err(|e| e.to_string())?;
         let features = features_for(&dev, product_id, index);
         let current = logitech_config::read_config(&dev, index, product_id, &features)
             .ok_or("the mouse did not answer; is it awake?")?;

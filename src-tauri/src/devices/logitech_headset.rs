@@ -16,7 +16,8 @@
 
 use super::known::{self, flush, no_decode, receive, send, Model, Outcome};
 use super::{DeviceKind, DeviceReading};
-use hidapi::{DeviceInfo, HidDevice};
+use hidapi::DeviceInfo;
+use super::hid::HidDevice;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
