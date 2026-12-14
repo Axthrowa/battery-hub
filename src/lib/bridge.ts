@@ -190,23 +190,34 @@ export const deviceReportCanSend = () => invoke<boolean>("device_report_can_send
 export const setMouseSetting = (target: string, change: MouseChange) =>
   invoke<MouseConfig>("set_mouse_setting", { target, change });
 
-/** What a Razer BlackShark V2 HyperSpeed keeps in its own firmware. */
+/** What a Razer headset keeps in its own firmware; null for what it lacks. */
 export interface RazerHeadsetSettings {
-  eqEnabled: boolean;
-  /** 0 Razer's tuning, 7 game, 8 music, 9 movie, 255 custom. */
-  eqPreset: number;
+  eqEnabled: boolean | null;
+  /** 0 Razer's tuning, 7 game, 8 music, 9 movie, 250-254 esports, 255 custom. */
+  eqPreset: number | null;
   /** Ten bands of the custom preset, -5..5 dB. */
-  eqBands: number[];
-  sidetone: boolean;
+  eqBands: number[] | null;
+  sidetone: boolean | null;
   /** 0..15. */
-  sidetoneLevel: number;
+  sidetoneLevel: number | null;
   /** 0 never. */
-  autoOffMinutes: number;
+  autoOffMinutes: number | null;
+  doNotDisturb: boolean | null;
+  /** 0 off, 1..10 cancelling, 255 ambient. */
+  anc: number | null;
+  micMuted: boolean | null;
+  /** 0 off, 1 low, 2 high. */
+  micSensitivity: number | null;
+  /** 0 default, 1 boost, 2 broadcast, 3 conference. */
+  micPreset: number | null;
+  /** 0 off, otherwise the dongle light's mode. */
+  dongleLight: number | null;
 }
 
-export const razerHeadsetSettings = () => invoke<RazerHeadsetSettings>("razer_headset_settings");
-export const setRazerHeadsetSettings = (settings: RazerHeadsetSettings) =>
-  invoke<RazerHeadsetSettings>("set_razer_headset_settings", { settings });
+export const razerHeadsetSettings = (productId: number) =>
+  invoke<RazerHeadsetSettings>("razer_headset_settings", { productId });
+export const setRazerHeadsetSettings = (productId: number, settings: RazerHeadsetSettings) =>
+  invoke<RazerHeadsetSettings>("set_razer_headset_settings", { productId, settings });
 
 export interface DeviceSnapshot {
   devices: DeviceReading[];

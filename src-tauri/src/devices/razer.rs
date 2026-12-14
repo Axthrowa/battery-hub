@@ -291,10 +291,10 @@ pub fn read_all() -> Vec<DeviceReading> {
                 continue;
             };
 
-            // 1. Try headset / BlackShark protocol if PID matches or product mentions BlackShark
+            // 1. Razer's headset protocol, for the BlackShark ids and any other headset by name.
             if *pid == RAZER_PID_DONGLE
                 || *pid == RAZER_PID_WIRED
-                || product.to_ascii_lowercase().contains("blackshark")
+                || crate::devices::DeviceKind::from_name(product) == crate::devices::DeviceKind::Headset
             {
                 if let Some(ok) = try_open(&dev, *pid, product) {
                     if !out.iter().any(|d: &DeviceReading| d.product == ok.product) {

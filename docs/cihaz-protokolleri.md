@@ -86,6 +86,14 @@ Oyun profilleri (`game_profile/`): bir oyun açılınca farenin önceki ayarlar�
   - Komutlar: `0x21` pil, `0x2A` şarj, `0x20` bağlantı.
   - Bayt 62 XOR sağlama toplamı.
   - Cevaplar yalnızca `0xFF14` vendor sayfasında gelir.
+- **Kulaklık ayarları (`razer_headset.rs`):** Synapse 4'ün `AudioMxicDevice` protokolü, aynı çerçeve. Okuma `cmd`, yazma çoğunlukla `cmd | 0x80`. Durum `0x02` tamam, `0x05` desteklenmiyor; uygulama her ayarı sorar, yalnızca cevaplananları gösterir.
+  - `0x1E/0x9E` donanım EQ açık, `0x13/0x93` EQ ön ayarı (0 varsayılan, 7 oyun, 8 müzik, 9 film, 250–254 e-spor, 255 özel).
+  - `0x15/0x95` özel EQ'nun 10 bandı. Yazarken 0..10 (5 düz), okurken −5..5 dB. Yazma yalnızca özel ön ayar seçiliyken kabul edilir (cihazda ölçüldü).
+  - `0x18/0x98` sidetone, `0x19/0x99` sidetone seviyesi 0..15, `0x2C/0xAC` otomatik kapanma (dakika, 0 kapalı), `0x27/0xA7` rahatsız etme.
+  - `0x12/0x92` ANC (0 kapalı, 1..10, 255 ortam), `0x55/0xE9` mikrofon sessiz, `0x56/0xD6` mikrofon hassasiyeti (kapalı/düşük/yüksek), `0x16/0x96` mikrofon ön ayarı.
+  - `0x66/0xE6` dongle ışığı; sınıf baytı `0x00` (alıcının kendi komutu).
+  - BlackShark V2 HyperSpeed: EQ, sidetone, otomatik kapanma, rahatsız etme, mikrofon sessiz ve dongle ışığı destekli; ANC, mikrofon hassasiyeti/ön ayarı ve e-spor ön ayarları desteklenmiyor.
+  - Synapse açıkken donanım EQ'sunu kapatıp THX'i yazılımda çalıştırır.
 - **Fareler:** Ayarlar OpenRazer protokolüyle yazılır (yukarıdaki tablo). Fare pili henüz bu yoldan okunmuyor; OpenRazer pil için sınıf `0x07`, komut `0x80` kullanır (aday).
 - **Sürücü:** Razer Synapse. Ayarlar onboard belleğe veya Synapse profiline yazılır.
 

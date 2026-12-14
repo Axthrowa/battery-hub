@@ -219,7 +219,6 @@ function MouseSection({ config }: { config: MouseConfig }) {
 }
 
 const RAZER_VID = 0x1532;
-const BLACKSHARK_PIDS = [0x0565, 0x056e];
 const EQ_PRESETS = [
   [0, "eqPresetDefault"],
   [7, "eqPresetGame"],
@@ -227,24 +226,74 @@ const EQ_PRESETS = [
   [9, "eqPresetMovie"],
   [255, "eqPresetCustom"],
 ] as const;
+const ESPORTS_PRESETS = [
+  [250, "Apex Legends"],
+  [251, "CS2"],
+  [252, "Valorant"],
+  [253, "Fortnite"],
+  [254, "Call of Duty"],
+] as const;
 const EQ_FREQS = ["31", "63", "125", "250", "500", "1K", "2K", "4K", "8K", "16K"];
 const AUTO_OFF = [0, 5, 10, 15, 30, 45, 60];
+const MIC_PRESETS = [
+  [0, "micPresetDefault"],
+  [1, "micPresetBoost"],
+  [2, "micPresetBroadcast"],
+  [3, "micPresetConference"],
+] as const;
+const MIC_SENSITIVITY = ["off", "micLow", "micHigh"] as const;
 
-export function isRazerBlackShark(device: Pick<DeviceReading, "vendorId" | "productId">): boolean {
-  return device.vendorId === RAZER_VID && BLACKSHARK_PIDS.includes(device.productId);
+function ChoiceRow<T extends number>({
+  label,
+  value,
+  choices,
+  disabled,
+  refused,
+  onPick,
+}: {
+  label: string;
+  value: T;
+  choices: readonly (readonly [T, string])[];
+  disabled?: boolean;
+  refused?: ReadonlySet<number>;
+  onPick: (value: T) => void;
+}) {
+  return (
+    <div className="mouse-choice-row" role="radiogroup" aria-label={label}>
+      {choices.map(([choice, text]) => (
+        <button
+          key={choice}
+          type="button"
+          role="radio"
+          aria-checked={value === choice}
+          className={value === choice ? "is-active" : undefined}
+          disabled={disabled || refused?.has(choice)}
+          onClick={() => onPick(choice)}
+        >
+          {text}
+        </button>
+      ))}
+    </div>
+  );
 }
 
-/** Equalizer, sidetone and auto off, read from the headset when the window opens. */
-function RazerHeadsetSection() {
+/**
+ * What a Razer headset keeps in its own firmware, read when the window opens.
+ * The headset is asked for every setting Synapse knows; only those it answered
+ * are drawn.
+ */
+function RazerHeadsetSection({ productId }: { productId: number }) {
   const { t } = useTranslation();
   const [held, setHeld] = useState<RazerHeadsetSettings | null>(null);
   const [draft, setDraft] = useState<RazerHeadsetSettings | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  // Presets this headset turned down, so they are not offered again.
+  const [refused, setRefused] = useState<ReadonlySet<number>>(new Set());
 
   useEffect(() => {
     let live = true;
-    razerHeadsetSettings()
+    razerHeadsetSettings(productId)
       .then((read) => {
         if (!live) return;
         setHeld(read);
@@ -254,7 +303,7 @@ function RazerHeadsetSection() {
     return () => {
       live = false;
     };
-  }, [t]);
+  }, [productId, t]);
 
   if (!draft || !held) {
     return (
@@ -269,50 +318,72 @@ function RazerHeadsetSection() {
 
   const change = (patch: Partial<RazerHeadsetSettings>) => setDraft({ ...draft, ...patch });
   const dirty = JSON.stringify(draft) !== JSON.stringify(held);
-  const custom = draft.eqPreset === 255;
-  const autoOff = AUTO_OFF.includes(draft.autoOffMinutes) ? AUTO_OFF : [...AUTO_OFF, draft.autoOffMinutes].sort((a, b) => a - b);
+  const eqOff = draft.eqEnabled === false;
+  const autoOff =
+    draft.autoOffMinutes == null || AUTO_OFF.includes(draft.autoOffMinutes)
+      ? AUTO_OFF
+      : [...AUTO_OFF, draft.autoOffMinutes].sort((a, b) => a - b);
+  const translated = <T extends number>(choices: readonly (readonly [T, string])[]) =>
+    choices.map(([value, key]) => [value, t(key)] as const);
 
   const apply = async () => {
     setBusy(true);
     setMessage(null);
     try {
-      const written = await setRazerHeadsetSettings(draft);
+      const written = await setRazerHeadsetSettings(productId, draft);
       setHeld(written);
       setDraft(written);
       setMessage({ ok: true, text: t("headsetApplied") });
     } catch (error) {
-      setMessage({ ok: false, text: `${t("mouseFailed")} ${String(error)}` });
+      if (draft.eqPreset != null && draft.eqPreset !== held.eqPreset && String(error).includes("0x93")) {
+        setRefused(new Set([...refused, draft.eqPreset]));
+        setDraft({ ...draft, eqPreset: held.eqPreset });
+        setMessage({ ok: false, text: t("headsetPresetRefused") });
+      } else {
+        setMessage({ ok: false, text: `${t("mouseFailed")} ${String(error)}` });
+      }
     } finally {
       setBusy(false);
     }
   };
 
+  const toggle = (key: keyof RazerHeadsetSettings, label: string, hint?: string) =>
+    typeof draft[key] === "boolean" ? (
+      <label className="device-settings-toggle">
+        <input type="checkbox" checked={draft[key] as boolean} onChange={(event) => change({ [key]: event.target.checked })} />
+        <span>
+          {label}
+          {hint ? <small>{hint}</small> : null}
+        </span>
+      </label>
+    ) : null;
+
   return (
     <section className="device-settings-section mouse-settings">
       <h3>{t("headsetTitle")}</h3>
-      <label className="device-settings-toggle">
-        <input type="checkbox" checked={draft.eqEnabled} onChange={(event) => change({ eqEnabled: event.target.checked })} />
-        <span>
-          {t("headsetEq")}
-          <small>{t("headsetEqHint")}</small>
-        </span>
-      </label>
-      <div className="mouse-choice-row" role="radiogroup" aria-label={t("headsetEqPreset")}>
-        {EQ_PRESETS.map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            role="radio"
-            aria-checked={draft.eqPreset === value}
-            className={draft.eqPreset === value ? "is-active" : undefined}
-            disabled={!draft.eqEnabled}
-            onClick={() => change({ eqPreset: value })}
-          >
-            {t(label)}
-          </button>
-        ))}
-      </div>
-      {custom ? (
+
+      {toggle("eqEnabled", t("headsetEq"), t("headsetEqHint"))}
+      {draft.eqPreset != null ? (
+        <>
+          <ChoiceRow
+            label={t("headsetEqPreset")}
+            value={draft.eqPreset}
+            choices={translated(EQ_PRESETS)}
+            disabled={eqOff}
+            refused={refused}
+            onPick={(eqPreset) => change({ eqPreset })}
+          />
+          <ChoiceRow
+            label={t("headsetEsports")}
+            value={draft.eqPreset}
+            choices={ESPORTS_PRESETS}
+            disabled={eqOff}
+            refused={refused}
+            onPick={(eqPreset) => change({ eqPreset })}
+          />
+        </>
+      ) : null}
+      {draft.eqPreset === 255 && draft.eqBands ? (
         <div className="eq-bands">
           {draft.eqBands.map((level, band) => (
             <label key={band} className="eq-band">
@@ -323,10 +394,10 @@ function RazerHeadsetSection() {
                 max={5}
                 step={1}
                 value={level}
-                disabled={!draft.eqEnabled}
+                disabled={eqOff}
                 aria-label={`${EQ_FREQS[band]} Hz`}
                 onChange={(event) =>
-                  change({ eqBands: draft.eqBands.map((v, i) => (i === band ? Number(event.target.value) : v)) })
+                  change({ eqBands: draft.eqBands?.map((v, i) => (i === band ? Number(event.target.value) : v)) })
                 }
               />
               <span>{EQ_FREQS[band]}</span>
@@ -335,37 +406,90 @@ function RazerHeadsetSection() {
         </div>
       ) : null}
 
-      <label className="device-settings-toggle">
-        <input type="checkbox" checked={draft.sidetone} onChange={(event) => change({ sidetone: event.target.checked })} />
-        <span>
-          {t("headsetSidetone")}
-          <small>{t("headsetSidetoneHint")}</small>
-        </span>
-      </label>
-      <label className="mouse-slider">
-        <span>{t("headsetSidetoneLevel")}</span>
-        <input
-          type="range"
-          min={0}
-          max={15}
-          step={1}
-          value={draft.sidetoneLevel}
-          disabled={!draft.sidetone}
-          onChange={(event) => change({ sidetoneLevel: Number(event.target.value) })}
-        />
-        <output>{`${draft.sidetoneLevel}/15`}</output>
-      </label>
+      {draft.anc != null ? (
+        <label className="mouse-slider">
+          <span>{t("headsetAnc")}</span>
+          <select value={draft.anc} onChange={(event) => change({ anc: Number(event.target.value) })}>
+            <option value={0}>{t("off")}</option>
+            {Array.from({ length: 10 }, (_, i) => i + 1).map((level) => (
+              <option key={level} value={level}>
+                {t("headsetAncLevel", { level })}
+              </option>
+            ))}
+            <option value={255}>{t("headsetAncAmbient")}</option>
+          </select>
+        </label>
+      ) : null}
 
-      <label className="device-settings-row">
-        <span>{t("headsetAutoOff")}</span>
-        <select value={draft.autoOffMinutes} onChange={(event) => change({ autoOffMinutes: Number(event.target.value) })}>
-          {autoOff.map((minutes) => (
-            <option key={minutes} value={minutes}>
-              {minutes === 0 ? t("off") : t("headsetMinutes", { count: minutes })}
-            </option>
-          ))}
-        </select>
-      </label>
+      {toggle("sidetone", t("headsetSidetone"), t("headsetSidetoneHint"))}
+      {draft.sidetoneLevel != null ? (
+        <label className="mouse-slider">
+          <span>{t("headsetSidetoneLevel")}</span>
+          <input
+            type="range"
+            min={0}
+            max={15}
+            step={1}
+            value={draft.sidetoneLevel}
+            disabled={draft.sidetone === false}
+            onChange={(event) => change({ sidetoneLevel: Number(event.target.value) })}
+          />
+          <output>{`${draft.sidetoneLevel}/15`}</output>
+        </label>
+      ) : null}
+
+      {toggle("micMuted", t("headsetMicMuted"))}
+      {draft.micSensitivity != null ? (
+        <label className="device-settings-row">
+          <span>{t("headsetMicSensitivity")}</span>
+          <select value={draft.micSensitivity} onChange={(event) => change({ micSensitivity: Number(event.target.value) })}>
+            {MIC_SENSITIVITY.map((key, level) => (
+              <option key={key} value={level}>
+                {t(key)}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {draft.micPreset != null ? (
+        <label className="device-settings-row">
+          <span>{t("headsetMicPreset")}</span>
+          <select value={draft.micPreset} onChange={(event) => change({ micPreset: Number(event.target.value) })}>
+            {MIC_PRESETS.map(([value, key]) => (
+              <option key={value} value={value}>
+                {t(key)}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+
+      {toggle("doNotDisturb", t("headsetDoNotDisturb"), t("headsetDoNotDisturbHint"))}
+      {draft.dongleLight != null ? (
+        <label className="device-settings-toggle">
+          <input
+            type="checkbox"
+            checked={draft.dongleLight !== 0}
+            // The light's own mode is kept when it comes back on.
+            onChange={(event) =>
+              change({ dongleLight: event.target.checked ? held.dongleLight || 255 : 0 })
+            }
+          />
+          <span>{t("headsetDongleLight")}</span>
+        </label>
+      ) : null}
+      {draft.autoOffMinutes != null ? (
+        <label className="device-settings-row">
+          <span>{t("headsetAutoOff")}</span>
+          <select value={draft.autoOffMinutes} onChange={(event) => change({ autoOffMinutes: Number(event.target.value) })}>
+            {autoOff.map((minutes) => (
+              <option key={minutes} value={minutes}>
+                {minutes === 0 ? t("off") : t("headsetMinutes", { count: minutes })}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
 
       {message ? (
         <p className={`mouse-note ${message.ok ? "is-ok" : "is-error"}`} role="status">
@@ -521,7 +645,9 @@ export function DeviceSettingsModal({ device, onClose }: DeviceSettingsModalProp
             <span className="font-mono">{device.firmware}</span>
           </p>
         ) : null}
-        {found.audio && isRazerBlackShark(device) ? <RazerHeadsetSection /> : null}
+        {found.audio && device.vendorId === RAZER_VID ? (
+          <RazerHeadsetSection key={device.productId} productId={device.productId} />
+        ) : null}
         {found.audio ? <AudioSection device={device} /> : null}
       </div>
     </div>

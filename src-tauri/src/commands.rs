@@ -93,19 +93,20 @@ pub(crate) fn set_mouse_setting(
     Ok(config)
 }
 
-/// What the Razer BlackShark V2 HyperSpeed holds: equalizer, sidetone, auto off.
+/// What a Razer headset holds in its firmware; `None` for what it lacks.
 #[tauri::command(async)]
-pub(crate) fn razer_headset_settings() -> Result<devices::razer_headset::HeadsetSettings, String> {
-    devices::razer_headset::read()
+pub(crate) fn razer_headset_settings(product_id: u16) -> Result<devices::razer_headset::HeadsetSettings, String> {
+    devices::razer_headset::read(product_id)
 }
 
-/// Write the headset's settings; the reply is read back from it.
+/// Write a Razer headset's settings; the reply is read back from it.
 #[tauri::command(async)]
 pub(crate) fn set_razer_headset_settings(
+    product_id: u16,
     settings: devices::razer_headset::HeadsetSettings,
 ) -> Result<devices::razer_headset::HeadsetSettings, String> {
-    let applied = devices::razer_headset::apply(&settings)?;
-    devices::diagnostics::emit_line(&format!("[razer headset] set {applied:?}"));
+    let applied = devices::razer_headset::apply(product_id, &settings)?;
+    devices::diagnostics::emit_line(&format!("[razer headset] {product_id:#06x} set {applied:?}"));
     Ok(applied)
 }
 
