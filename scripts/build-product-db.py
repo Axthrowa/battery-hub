@@ -888,7 +888,7 @@ OVERRIDES = [
     ("aula", ["f75", "gasket"], None, "keyboard-aula-f75.png"),
     # The pictures the user's own app shows today: each product's default.
     ("ajazz", ["aj159", "apex"], None, "cards/ajazzaj159apex.png"),
-    ("aula", ["f75"], None, "cards/aulaf75.png"),
+    ("aula", ["f75"], None, "cards/aulaf75.png", "AULA F75"),
     ("logitech", ["pro", "x2", "superstrike"], None, "cards/logitechprox2superstrike.png"),
     ("razer", ["blackshark", "v2", "hyperspeed"], None, "cards/razerblacksharkv2hyperspeed.png"),
     ("soundcore", ["select", "4", "go"], None, "cards/soundcoreselect4go.png"),
@@ -896,10 +896,14 @@ OVERRIDES = [
 
 
 def apply_references(brand: str, entries: list[dict]) -> None:
-    for owner, words, colour, file in OVERRIDES:
+    for owner, words, colour, file, *keep in OVERRIDES:
         if owner != brand or not (REFERENCE_DIR / file).exists():
             continue
         matching = [e for e in entries if all(w in re.split(r"[^a-z0-9]+", e["name"].lower()) for w in words)]
+        if not matching and keep:
+            # The user owns it, but the store no longer sells it.
+            matching = [{"brand": brand, "name": keep[0], "source": ""}]
+            entries.append(matching[0])
         if not matching:
             continue
         entry = min(matching, key=lambda e: len(e["name"]))
