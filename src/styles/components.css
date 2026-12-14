@@ -355,6 +355,11 @@ select optgroup {
   color: var(--ui-text);
 }
 .mouse-settings { display: grid; gap: 14px; }
+.eq-custom { display: grid; gap: 8px; margin: 0; padding: 10px; border: 1px solid var(--ui-line); border-radius: 10px; opacity: 0.75; }
+.eq-custom.is-active { border-color: var(--color-accent); opacity: 1; }
+.eq-custom legend { display: flex; align-items: center; gap: 8px; padding: 0 4px; color: var(--ui-muted); font-size: 11px; font-weight: 700; }
+.eq-flat { padding: 2px 8px; border: 1px solid var(--ui-line); border-radius: 6px; background: var(--ui-raised); color: var(--ui-muted); font-size: 11px; cursor: pointer; }
+.eq-flat:hover { color: var(--ui-text); }
 .eq-bands { display: grid; grid-template-columns: repeat(10, 1fr); gap: 2px; }
 .eq-band {
   display: grid;

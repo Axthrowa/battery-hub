@@ -317,6 +317,9 @@ function RazerHeadsetSection({ productId }: { productId: number }) {
   }
 
   const change = (patch: Partial<RazerHeadsetSettings>) => setDraft({ ...draft, ...patch });
+  // Shaping the bands is choosing the custom preset, and the headset's own equalizer with it.
+  const tuneBands = (eqBands: number[]) =>
+    change({ eqBands, eqPreset: 255, eqEnabled: draft.eqEnabled === null ? null : true });
   const dirty = JSON.stringify(draft) !== JSON.stringify(held);
   const eqOff = draft.eqEnabled === false;
   const autoOff =
@@ -383,27 +386,39 @@ function RazerHeadsetSection({ productId }: { productId: number }) {
           />
         </>
       ) : null}
-      {draft.eqPreset === 255 && draft.eqBands ? (
-        <div className="eq-bands">
-          {draft.eqBands.map((level, band) => (
-            <label key={band} className="eq-band">
-              <output>{level > 0 ? `+${level}` : level}</output>
-              <input
-                type="range"
-                min={-5}
-                max={5}
-                step={1}
-                value={level}
-                disabled={eqOff}
-                aria-label={`${EQ_FREQS[band]} Hz`}
-                onChange={(event) =>
-                  change({ eqBands: draft.eqBands?.map((v, i) => (i === band ? Number(event.target.value) : v)) })
-                }
-              />
-              <span>{EQ_FREQS[band]}</span>
-            </label>
-          ))}
-        </div>
+      {draft.eqBands ? (
+        <fieldset className={`eq-custom ${draft.eqPreset === 255 ? "is-active" : ""}`}>
+          <legend>
+            {t("headsetCustomEq")}
+            <button
+              type="button"
+              className="eq-flat"
+              onClick={() => tuneBands(draft.eqBands?.map(() => 0) ?? [])}
+            >
+              {t("headsetEqFlat")}
+            </button>
+          </legend>
+          {draft.eqPreset !== 255 ? <p className="mouse-note">{t("headsetCustomEqHint")}</p> : null}
+          <div className="eq-bands">
+            {draft.eqBands.map((level, band) => (
+              <label key={band} className="eq-band">
+                <output>{level > 0 ? `+${level}` : level}</output>
+                <input
+                  type="range"
+                  min={-5}
+                  max={5}
+                  step={1}
+                  value={level}
+                  aria-label={`${EQ_FREQS[band]} Hz`}
+                  onChange={(event) =>
+                    tuneBands(draft.eqBands?.map((v, i) => (i === band ? Number(event.target.value) : v)) ?? [])
+                  }
+                />
+                <span>{EQ_FREQS[band]}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
       ) : null}
 
       {draft.anc != null ? (
