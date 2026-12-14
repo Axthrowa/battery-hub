@@ -340,12 +340,19 @@ fn get_or_fetch(
     Some(png_uri(&png))
 }
 
-/// One picture of the product database bundled with the app.
+/// One product of the database bundled with the app. Its pictures stay on
+/// the maker's site (`image`) and are fetched the first time a card needs
+/// them; only the user's own cut-outs ship with the app (`file`).
 #[derive(Debug, Deserialize)]
 struct Bundled {
     brand: String,
     name: String,
-    file: String,
+    /// A picture among the app's assets; wins over `image`.
+    #[serde(default)]
+    file: Option<String>,
+    /// The picture's address on the maker's site.
+    #[serde(default)]
+    image: Option<String>,
     /// The same product in each colour the store shows, when two or more.
     #[serde(default)]
     colors: Vec<BundledColour>,
@@ -358,7 +365,29 @@ struct Bundled {
 #[derive(Debug, Deserialize)]
 struct BundledColour {
     name: String,
-    file: String,
+    #[serde(default)]
+    file: Option<String>,
+    #[serde(default)]
+    image: Option<String>,
+}
+
+/// Where a catalogue picture comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Picture {
+    /// A path among the app's assets.
+    Asset(String),
+    /// An https address on the maker's site, and the name it is cached under.
+    Remote { url: String, cache_as: String },
+}
+
+fn picture(file: &Option<String>, image: &Option<String>, cache_as: String) -> Option<Picture> {
+    if let Some(file) = file.as_ref().filter(|f| !f.is_empty()) {
+        return Some(Picture::Asset(file.clone()));
+    }
+    image
+        .as_ref()
+        .filter(|url| url.starts_with("https://"))
+        .map(|url| Picture::Remote { url: url.clone(), cache_as })
 }
 
 fn bundled_index() -> &'static [Bundled] {
@@ -427,16 +456,33 @@ fn bundled_entry(brand: &str, model: &str) -> Option<&'static Bundled> {
         .map(|(_, entry)| entry)
 }
 
-pub fn bundled_path(brand: &str, model: &str) -> Option<String> {
-    bundled_entry(brand, model).map(|entry| entry.file.clone())
+/// The catalogue picture for this model.
+pub fn bundled_picture(brand: &str, model: &str) -> Option<Picture> {
+    let entry = bundled_entry(brand, model)?;
+    picture(&entry.file, &entry.image, format!("catalog {}", entry.name))
 }
 
-/// The colours this model comes in, as (colour name, asset path); empty
-/// when the store shows one colour only.
-pub fn bundled_colours(brand: &str, model: &str) -> Vec<(String, String)> {
+/// The colours this model comes in, each with its picture; empty when the
+/// store shows one colour only.
+pub fn bundled_colours(brand: &str, model: &str) -> Vec<(String, Picture)> {
     bundled_entry(brand, model)
-        .map(|entry| entry.colors.iter().map(|c| (c.name.clone(), c.file.clone())).collect())
+        .map(|entry| {
+            entry
+                .colors
+                .iter()
+                .filter_map(|c| {
+                    let found = picture(&c.file, &c.image, format!("catalog {} {}", entry.name, c.name))?;
+                    Some((c.name.clone(), found))
+                })
+                .collect()
+        })
         .unwrap_or_default()
+}
+
+/// A catalogue picture from the maker's site, as a PNG data URI: fetched
+/// once, its light backdrop cut away, then kept in the picture database.
+pub fn catalog_download(brand: &str, cache_as: &str, url: &str) -> Option<String> {
+    get_or_fetch(&default_root()?, Kind::Product, brand, cache_as, || crate::images::download(url))
 }
 
 /// A product picture for this brand and model, as a PNG data URI.
@@ -480,23 +526,27 @@ mod tests {
     fn bundled_database_is_consistent_and_matches_by_model_words() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../public");
         assert!(!bundled_index().is_empty());
+        // Every picture is a bundled WebP that exists, or an https address.
+        let check = |file: &Option<String>, image: &Option<String>, what: &str| match picture(file, image, String::new()) {
+            Some(Picture::Asset(path)) => {
+                assert!(path.starts_with("/products/") && path.ends_with(".webp"), "{path}");
+                let bytes = std::fs::read(root.join(path.trim_start_matches('/'))).unwrap();
+                assert!(bundled_uri(&bytes).is_some_and(|uri| uri.starts_with("data:image/webp;")), "{path} is not a WebP");
+            }
+            Some(Picture::Remote { url, .. }) => assert!(url.starts_with("https://"), "{url}"),
+            None => panic!("{what} has no picture"),
+        };
         for entry in bundled_index() {
-            assert!(entry.file.starts_with("/products/") && entry.file.ends_with(".webp"), "{}", entry.file);
-            let bytes = std::fs::read(root.join(entry.file.trim_start_matches('/'))).unwrap();
-            assert!(
-                bundled_uri(&bytes).is_some_and(|uri| uri.starts_with("data:image/webp;")),
-                "{} is not a WebP",
-                entry.file
-            );
+            check(&entry.file, &entry.image, &entry.name);
             for colour in &entry.colors {
-                assert!(colour.file.ends_with(".webp"), "{}", colour.file);
-                assert!(root.join(colour.file.trim_start_matches('/')).exists(), "{}", colour.file);
+                check(&colour.file, &colour.image, &format!("{} {}", entry.name, colour.name));
                 assert!(!colour.name.is_empty());
             }
         }
-        assert!(bundled_path("HyperX", "HyperX Cloud Alpha Wireless").is_some_and(|p| p.contains("cloud-alpha")));
-        assert_eq!(bundled_path("Corsair", "Corsair Wireless Headset"), None, "a generic name finds nothing");
-        assert_eq!(bundled_path("Razer", "Razer Wireless Device"), None);
+        let cloud = bundled_picture("HyperX", "HyperX Cloud Alpha Wireless");
+        assert!(matches!(&cloud, Some(Picture::Asset(p)) if p.contains("cloud-alpha")) || matches!(&cloud, Some(Picture::Remote { cache_as, .. }) if cache_as.to_lowercase().contains("cloud alpha")), "{cloud:?}");
+        assert_eq!(bundled_picture("Corsair", "Corsair Wireless Headset"), None, "a generic name finds nothing");
+        assert_eq!(bundled_picture("Razer", "Razer Wireless Device"), None);
     }
 
     /// Every model name the readers produce, against the bundled database.
@@ -515,7 +565,7 @@ mod tests {
             ("Pulsar", "X2H Mini"), ("Attack Shark", "X11"), ("Lamzu", "Maya X"), ("Glorious", "Model O 2 Wireless"), ("Keychron", "K2 HE"),
             ("Turtle Beach", "Stealth Pro"), ("Corsair", "Corsair Wireless Headset"),
         ] {
-            println!("{brand:12} {model:40} {}", bundled_path(brand, model).unwrap_or_else(|| "-".into()));
+            println!("{brand:12} {model:40} {:?}", bundled_picture(brand, model));
         }
     }
 

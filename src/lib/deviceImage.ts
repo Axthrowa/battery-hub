@@ -78,11 +78,11 @@ export async function lookupDeviceColours(brand: string, model: string): Promise
 /** Dev preview only: the bundled colours of the product whose name holds every word of the model. */
 async function previewColours(model: string): Promise<DeviceColour[]> {
   const words = model.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  const index: { name: string; colors?: { name: string; file: string }[] }[] = await (await fetch("/product-images.json")).json();
+  const index: { name: string; colors?: { name: string; file?: string; image?: string }[] }[] = await (await fetch("/product-images.json")).json();
   const entry = index
     .filter((e) => e.colors && words.every((w) => e.name.toLowerCase().split(/[^a-z0-9]+/).includes(w)))
     .sort((a, b) => a.name.length - b.name.length)[0];
-  return entry?.colors?.map((c) => ({ name: c.name, image: c.file })) ?? [];
+  return entry?.colors?.map((c) => ({ name: c.name, image: c.file ?? c.image ?? "" })).filter((c) => c.image) ?? [];
 }
 
 /**
