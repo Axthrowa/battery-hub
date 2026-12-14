@@ -44,4 +44,6 @@ jobs:
         run: |
           count=$(jq '[.runs[].results[]] | length' sarif/*.sarif)
           jq -r '.runs[].results[] | "\(.ruleId): \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine) \(.message.text)"' sarif/*.sarif
+          # Where each finding's data comes from, numbered as in its message.
+          jq -r '.runs[].results[] | .relatedLocations[]? | "  (\(.id)) \(.physicalLocation.artifactLocation.uri):\(.physicalLocation.region.startLine)"' sarif/*.sarif
           test "$count" -eq 0
