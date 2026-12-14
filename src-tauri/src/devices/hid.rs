@@ -107,7 +107,7 @@ impl HidDevice {
     pub fn get_feature_report(&self, buf: &mut [u8]) -> HidResult<usize> {
         let result = self.inner.get_feature_report(buf);
         let n = *result.as_ref().unwrap_or(&0);
-        self.record("getFeature", &buf[..n.min(buf.len())], &result);
+        self.record("getFeature", buf.get(..n).unwrap_or(buf), &result);
         result
     }
 
@@ -122,7 +122,7 @@ impl HidDevice {
     fn record_read(&self, buf: &[u8], result: &HidResult<usize>) {
         match result {
             Ok(0) => {}
-            Ok(n) => self.record("read", &buf[..(*n).min(buf.len())], result),
+            Ok(n) => self.record("read", buf.get(..*n).unwrap_or(buf), result),
             Err(_) => self.record("read", &[], result),
         }
     }

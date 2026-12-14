@@ -210,7 +210,9 @@ fn ask(rule: &Rule, dev: &HidDevice) -> Option<Decoded> {
     let reply = &rule.reply;
     if reply.report == ReplyKind::Feature {
         let mut buf = vec![0u8; reply.length];
-        buf[0] = reply.feature_id;
+        if let Some(first) = buf.first_mut() {
+            *first = reply.feature_id;
+        }
         let n = dev.get_feature_report(&mut buf).ok()?;
         buf.truncate(n);
         return decode(reply, &buf);

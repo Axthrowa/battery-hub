@@ -35,7 +35,7 @@ fn listed(payload: &Value) -> Vec<Listed> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|d| d["state"] == "ACTIVE" && d["capabilities"]["hasBatteryStatus"] == true)
+        .filter(|d| d.get("state") == Some(&"ACTIVE".into()) && d.pointer("/capabilities/hasBatteryStatus") == Some(&true.into()))
         .filter_map(|d| {
             let name = d["displayName"].as_str().filter(|n| !n.trim().is_empty())?.trim().to_string();
             let kind = match d["deviceType"].as_str() {
@@ -85,8 +85,11 @@ fn answer(socket: &mut Socket, deadline: Instant, wanted: impl Fn(&str) -> bool)
         let Ok(value) = serde_json::from_str::<Value>(&text) else {
             continue;
         };
-        if value["verb"] == "GET" && value["path"].as_str().is_some_and(&wanted) {
-            return (value["result"]["code"] == "SUCCESS").then(|| value["payload"].clone());
+        if value.get("verb").and_then(|v| v.as_str()) == Some("GET")
+            && value.get("path").and_then(|v| v.as_str()).is_some_and(&wanted)
+        {
+            return (value.pointer("/result/code").and_then(|v| v.as_str()) == Some("SUCCESS"))
+                .then(|| value.get("payload").cloned().unwrap_or_default());
         }
     }
     None
