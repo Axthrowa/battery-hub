@@ -33,6 +33,7 @@ mod shortcut;
 mod store;
 mod tray;
 mod tray_battery;
+mod unelevate;
 mod update_card;
 mod updater;
 mod webhook;
@@ -285,6 +286,12 @@ pub fn run() {
                 serde_json::to_string(candidate).unwrap_or_default()
             ));
         }
+        return;
+    }
+
+    // Elevated only by inheritance: hand over to a copy with the user's own rights.
+    if unelevate::relaunch_as_user() {
+        devices::diagnostics::emit_line("[start] elevated; handed over to a copy with the user's own rights");
         return;
     }
 
