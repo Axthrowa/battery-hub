@@ -17,6 +17,7 @@ import type { PushChannel, TrayIcons, WebhookEvent, WebhookTrigger } from "../li
 import { loadLanguage } from "../i18n";
 import { isLocale } from "../i18n/locales";
 import { sanitizePinned } from "../lib/deviceOrder";
+import type { HudMode } from "../lib/hudDevices";
 import { DEFAULT_GAME_PROFILES, sanitizeGameProfiles } from "../lib/gameProfile";
 import type { GameProfiles } from "../lib/gameProfile";
 import {
@@ -63,6 +64,10 @@ export interface Settings {
   hudOpacity: number;
   /** The HUD's background, #rrggbb. */
   hudColor: string;
+  /** Every chosen device, or only the one with the least battery. */
+  hudMode: HudMode;
+  /** Card identities left out of the HUD. */
+  hudHidden: string[];
   deviceColumns: 1 | 2;
   /** Hex from `ACCENTS`, or any colour previously stored. */
   accent: string;
@@ -153,6 +158,8 @@ const DEFAULTS: Settings = {
   hudEnabled: false,
   hudOpacity: 85,
   hudColor: "#080d14",
+  hudMode: "all",
+  hudHidden: [],
   deviceColumns: 2,
   accent: DEFAULT_ACCENT,
   background: DEFAULT_BACKGROUND,
@@ -327,6 +334,8 @@ function sanitize(raw: unknown): Settings {
     translucent: value.translucent === true,
     hudEnabled: value.hudEnabled === true,
     hudColor: typeof value.hudColor === "string" && /^#[0-9a-fA-F]{6}$/.test(value.hudColor) ? value.hudColor : "#080d14",
+    hudMode: value.hudMode === "lowest" ? "lowest" : "all",
+    hudHidden: Array.isArray(value.hudHidden) ? value.hudHidden.filter((id): id is string => typeof id === "string").slice(0, 200) : [],
     hudOpacity:
       typeof value.hudOpacity === "number" && Number.isFinite(value.hudOpacity)
         ? Math.min(100, Math.max(30, Math.round(value.hudOpacity)))
@@ -466,6 +475,17 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  // The HUD and tray card read settings from localStorage only, so they
+  // follow the dashboard's writes as they land.
+  useEffect(() => {
+    if (OWNER) return;
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === STORE_KEY) setSettings(readLocal());
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
   // Keep i18next, the Rust poll loop and the tray menu in sync with settings.

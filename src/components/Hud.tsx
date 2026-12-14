@@ -8,6 +8,7 @@ import { hasDeviceSettings } from "../lib/capabilities";
 import type { DeviceReading, DeviceSnapshot, HudConfig } from "../lib/bridge";
 import { deviceIdentity } from "../lib/identity";
 import { arrangeCards } from "../lib/deviceOrder";
+import { hudDevices } from "../lib/hudDevices";
 import { useSettings } from "../context/SettingsContext";
 import { levelColor } from "./BatteryRing";
 import appIcon from "../../src-tauri/icons/128x128.png";
@@ -28,7 +29,12 @@ export function Hud() {
   // Read from the dashboard's localStorage mirror: the HUD has no store permission.
   const { cardImageFor } = useCardImages();
   const box = useRef<HTMLDivElement>(null);
-  const shown = arrangeCards(devices, deviceIdentity, settings.pinnedDevices, settings.hiddenDevices).shown;
+  const shown = hudDevices(
+    arrangeCards(devices, deviceIdentity, settings.pinnedDevices, settings.hiddenDevices).shown,
+    deviceIdentity,
+    settings.hudHidden,
+    settings.hudMode,
+  );
 
   useEffect(() => {
     if (import.meta.env.DEV && !isTauri && new URLSearchParams(window.location.search).has("preview")) {
