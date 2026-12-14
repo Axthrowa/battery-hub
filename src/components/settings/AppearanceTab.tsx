@@ -213,7 +213,11 @@ export function AppearanceTab() {
                 <input
                   type="color"
                   value={settings.hudColor}
-                  onChange={(event) => void update({ hudColor: event.target.value })}
+                  onChange={(event) => {
+                    // Only the number goes on: the input's raw text never reaches settings.
+                    const rgb = parseInt(event.target.value.slice(1), 16);
+                    if (Number.isInteger(rgb)) void update({ hudColor: `#${rgb.toString(16).padStart(6, "0")}` });
+                  }}
                   aria-label={t("customColor")}
                   className="h-6 w-6 cursor-pointer rounded-full border-0 bg-transparent p-0"
                 />
