@@ -180,10 +180,12 @@ jobs:
             ${{ steps.files.outputs.setup }}
             battery-hub_${{ matrix.arch }}.cdx.json
 
-      # The device-location catalog (catalog/device-locations.json), signed
-      # with the updater key; the app reads only a file whose signature checks
-      # (src-tauri/src/remote_catalog.rs). Once per release, with the x64 job.
-      - name: Sign the device-location catalog
+      # The device-location catalog (catalog/device-locations.json) and the
+      # battery-query rules (catalog/device-queries.json), signed with the
+      # updater key; the app reads only a file whose signature checks
+      # (src-tauri/src/remote_catalog.rs, remote_queries.rs). Once per release,
+      # with the x64 job.
+      - name: Sign the device catalogs
         if: matrix.arch == 'x64'
         shell: bash
         env:
@@ -192,8 +194,10 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
           cp catalog/device-locations.json device-locations.json
+          cp catalog/device-queries.json device-queries.json
           npx tauri signer sign device-locations.json
-          gh release upload "$GITHUB_REF_NAME" device-locations.json device-locations.json.sig --repo Axthrowa/battery-hub-releases --clobber
+          npx tauri signer sign device-queries.json
+          gh release upload "$GITHUB_REF_NAME" device-locations.json device-locations.json.sig device-queries.json device-queries.json.sig --repo Axthrowa/battery-hub-releases --clobber
 
       - name: Attach portable exe, checksums and SBOM
         shell: bash

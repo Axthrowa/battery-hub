@@ -26,6 +26,7 @@ mod notify;
 mod poll;
 mod push;
 mod remote_catalog;
+mod remote_queries;
 mod report;
 mod samples;
 mod shortcut;
@@ -534,6 +535,7 @@ pub fn run() {
                 devices::diagnostics::emit_line,
             );
             remote_catalog::spawn();
+            remote_queries::spawn();
 
             Ok(())
         })
