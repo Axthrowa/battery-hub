@@ -156,9 +156,9 @@ jobs:
           echo "portable=$portable" >> "$GITHUB_OUTPUT"
           echo "setup=$(basename "$setup")" >> "$GITHUB_OUTPUT"
 
-      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2
-        with:
-          tool: cargo-cyclonedx
+      # Built from source: the Windows runner image lost `unzip`, which
+      # install-action needs for this tool's prebuilt zip.
+      - run: cargo install cargo-cyclonedx --version 0.5.10 --locked
 
       # Every Rust crate compiled into this build, as CycloneDX JSON.
       - name: SBOM
