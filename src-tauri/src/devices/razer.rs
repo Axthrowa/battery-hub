@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const REPORT_LEN: usize = 64;
-const REPORT_ID: u8 = 0x02;
+pub(super) const REPORT_LEN: usize = 64;
+pub(super) const REPORT_ID: u8 = 0x02;
 const RF_WAKE: u8 = 0x05;
 const CHANNEL: u8 = 0x60;
 const CRC_INDEX: usize = 62;
@@ -59,7 +59,11 @@ fn parse_reply(data: &[u8], expected_cmd: u8) -> Option<u8> {
     }
 }
 
-fn device_score(info: &DeviceInfo) -> i32 {
+/// One conversation with the headset at a time: the poll and a settings
+/// change would otherwise read each other's replies.
+pub(super) static IO: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(super) fn device_score(info: &DeviceInfo) -> i32 {
     let mut score = if info.product_id() == RAZER_PID_DONGLE {
         1
     } else {
@@ -79,14 +83,14 @@ fn device_score(info: &DeviceInfo) -> i32 {
     score
 }
 
-fn write_report(dev: &HidDevice, data: &[u8]) -> bool {
+pub(super) fn write_report(dev: &HidDevice, data: &[u8]) -> bool {
     match dev.write(data) {
         Ok(n) if n > 0 => true,
         _ => dev.send_feature_report(data).is_ok(),
     }
 }
 
-fn drain(dev: &HidDevice) {
+pub(super) fn drain(dev: &HidDevice) {
     let mut buf = [0u8; REPORT_LEN + 1];
     for _ in 0..24 {
         match dev.read_timeout(&mut buf, 5) {
@@ -140,6 +144,7 @@ fn budget(full: u64) -> u64 {
 }
 
 fn try_open(dev: &HidDevice, product_id: u16, product: &str) -> Option<DeviceReading> {
+    let _io = IO.lock().unwrap_or_else(|e| e.into_inner());
     // Other BlackShark dongles speak the same framing; the wired form is the fallback below.
     let dongle = product_id != RAZER_PID_WIRED;
     let name = if product_id == RAZER_PID_DONGLE || product_id == RAZER_PID_WIRED || product.is_empty() {
@@ -286,10 +291,10 @@ pub fn read_all() -> Vec<DeviceReading> {
                 continue;
             };
 
-            // 1. Try headset / BlackShark protocol if PID matches or product mentions BlackShark
+            // 1. Razer's headset protocol, for the BlackShark ids and any other headset by name.
             if *pid == RAZER_PID_DONGLE
                 || *pid == RAZER_PID_WIRED
-                || product.to_ascii_lowercase().contains("blackshark")
+                || crate::devices::DeviceKind::from_name(product) == crate::devices::DeviceKind::Headset
             {
                 if let Some(ok) = try_open(&dev, *pid, product) {
                     if !out.iter().any(|d: &DeviceReading| d.product == ok.product) {

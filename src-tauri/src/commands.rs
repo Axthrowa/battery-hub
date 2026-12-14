@@ -17,7 +17,7 @@ use crate::tray::{
     apply_tray, close_window_to_tray, hide_tray_card, listener_alive, show_main_window,
 };
 use crate::{
-    devices, image_db, now_ms, updater, LockExt, Shared, EVENT_DEVICES, EVENT_OPEN_SETTINGS,
+    devices, image_db, now_ms, updater, LockExt, Shared, EVENT_DEVICES, EVENT_OPEN_DEVICE_SETTINGS, EVENT_OPEN_SETTINGS,
 };
 
 /// Deep scan for hardware whose battery byte the user can confirm by sight.
@@ -91,6 +91,23 @@ pub(crate) fn set_mouse_setting(
     ));
     publish_mouse_config(&app, &state, config.clone());
     Ok(config)
+}
+
+/// What a Razer headset holds in its firmware; `None` for what it lacks.
+#[tauri::command(async)]
+pub(crate) fn razer_headset_settings(product_id: u16) -> Result<devices::razer_headset::HeadsetSettings, String> {
+    devices::razer_headset::read(product_id)
+}
+
+/// Write a Razer headset's settings; the reply is read back from it.
+#[tauri::command(async)]
+pub(crate) fn set_razer_headset_settings(
+    product_id: u16,
+    settings: devices::razer_headset::HeadsetSettings,
+) -> Result<devices::razer_headset::HeadsetSettings, String> {
+    let applied = devices::razer_headset::apply(product_id, &settings)?;
+    devices::diagnostics::emit_line(&format!("[razer headset] {product_id:#06x} set {applied:?}"));
+    Ok(applied)
 }
 
 /// Put a mouse's new settings into the published snapshot at once, so every
@@ -424,6 +441,13 @@ pub(crate) async fn open_dashboard_settings(app: AppHandle) {
     hide_tray_card(&app);
     show_main_window(&app);
     let _ = app.emit(EVENT_OPEN_SETTINGS, ());
+}
+
+/// The HUD's picture: bring up the dashboard with that device's settings.
+#[tauri::command]
+pub(crate) async fn open_device_settings(app: AppHandle, id: String) {
+    show_main_window(&app);
+    let _ = app.emit(EVENT_OPEN_DEVICE_SETTINGS, id);
 }
 
 #[tauri::command]

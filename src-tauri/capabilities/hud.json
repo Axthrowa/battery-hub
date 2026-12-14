@@ -10,6 +10,7 @@
     "core:window:allow-set-size",
     "core:window:allow-start-dragging",
     "allow-hud-config",
-    "allow-last-devices"
+    "allow-last-devices",
+    "allow-open-device-settings"
   ]
 }

@@ -3,7 +3,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
-import { EVENT_DEVICES, isTauri, lastDevices, levelNumber, onEvent } from "../lib/bridge";
+import { EVENT_DEVICES, isTauri, lastDevices, levelNumber, onEvent, openDeviceSettings } from "../lib/bridge";
+import { hasDeviceSettings } from "../lib/capabilities";
 import type { DeviceReading, DeviceSnapshot, HudConfig } from "../lib/bridge";
 import { deviceIdentity } from "../lib/identity";
 import { arrangeCards } from "../lib/deviceOrder";
@@ -81,6 +82,16 @@ export function Hud() {
         shown.map((device) => {
           const name = device.model.trim() || device.product.trim() || device.brandLabel;
           const color = levelColor(device.percent, device.ok);
+          const picture = (
+            <DeviceArtwork
+              kind={device.kind}
+              image={device.image}
+              catalogImage={device.catalogImage}
+              photo={cardImageFor(deviceIdentity(device))}
+              accent={brandAccent(device.brand)}
+              title={name}
+            />
+          );
           return (
             <div
               key={device.deviceId || name}
@@ -89,16 +100,21 @@ export function Hud() {
               style={{ "--level-color": color } as CSSProperties}
               title={name}
             >
-              <span className="hud-picture" data-tauri-drag-region>
-                <DeviceArtwork
-                  kind={device.kind}
-                  image={device.image}
-                  catalogImage={device.catalogImage}
-                  photo={cardImageFor(deviceIdentity(device))}
-                  accent={brandAccent(device.brand)}
-                  title={name}
-                />
-              </span>
+              {hasDeviceSettings(device) ? (
+                // A click on the picture opens the device's settings; the rest of the row still drags.
+                <button
+                  type="button"
+                  className="hud-picture is-button"
+                  aria-label={name}
+                  onClick={() => void openDeviceSettings(deviceIdentity(device))}
+                >
+                  {picture}
+                </button>
+              ) : (
+                <span className="hud-picture" data-tauri-drag-region>
+                  {picture}
+                </span>
+              )}
               {/* The app's own battery, coloured up to the level and grey above it. */}
               <span
                 className="hud-battery"

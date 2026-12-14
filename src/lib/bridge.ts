@@ -190,6 +190,35 @@ export const deviceReportCanSend = () => invoke<boolean>("device_report_can_send
 export const setMouseSetting = (target: string, change: MouseChange) =>
   invoke<MouseConfig>("set_mouse_setting", { target, change });
 
+/** What a Razer headset keeps in its own firmware; null for what it lacks. */
+export interface RazerHeadsetSettings {
+  eqEnabled: boolean | null;
+  /** 0 Razer's tuning, 7 game, 8 music, 9 movie, 250-254 esports, 255 custom. */
+  eqPreset: number | null;
+  /** Ten bands of the custom preset, -5..5 dB. */
+  eqBands: number[] | null;
+  sidetone: boolean | null;
+  /** 0..15. */
+  sidetoneLevel: number | null;
+  /** 0 never. */
+  autoOffMinutes: number | null;
+  doNotDisturb: boolean | null;
+  /** 0 off, 1..10 cancelling, 255 ambient. */
+  anc: number | null;
+  micMuted: boolean | null;
+  /** 0 off, 1 low, 2 high. */
+  micSensitivity: number | null;
+  /** 0 default, 1 boost, 2 broadcast, 3 conference. */
+  micPreset: number | null;
+  /** 0 off, otherwise the dongle light's mode. */
+  dongleLight: number | null;
+}
+
+export const razerHeadsetSettings = (productId: number) =>
+  invoke<RazerHeadsetSettings>("razer_headset_settings", { productId });
+export const setRazerHeadsetSettings = (productId: number, settings: RazerHeadsetSettings) =>
+  invoke<RazerHeadsetSettings>("set_razer_headset_settings", { productId, settings });
+
 export interface DeviceSnapshot {
   devices: DeviceReading[];
   online: DeviceReading[];
@@ -219,6 +248,8 @@ export function openAppStore(file: AppStoreFile) {
 export const EVENT_BATTERY = "battery://update";
 export const EVENT_DEVICES = "devices://update";
 export const EVENT_OPEN_SETTINGS = "ui://open-settings";
+/** Carries the identity of the device whose settings to show. */
+export const EVENT_OPEN_DEVICE_SETTINGS = "ui://open-device-settings";
 
 async function safeInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> {
   if (!isTauri) return null;
@@ -501,6 +532,7 @@ export const removeLearnedDevice = (id: string) =>
 
 export const showDashboard = () => safeInvoke<void>("show_dashboard");
 export const openDashboardSettings = () => safeInvoke<void>("open_dashboard_settings");
+export const openDeviceSettings = (id: string) => safeInvoke<void>("open_device_settings", { id });
 export const quitApp = () => safeInvoke<void>("quit_app");
 
 export const applyLocalization = (
