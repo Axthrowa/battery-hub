@@ -1,0 +1,1 @@
+{"format":"battery-hub-device-queries","version":1,"rules":[{"name":"Test Headset","brand":"Test","kind":"headset","vendorId":4660,"productIds":[22136],"interface":3,"request":{"report":"output","bytes":[85,101,1],"padTo":64},"reply":{"report":"input","length":64,"attempts":8,"pattern":[85,101,null,2],"level":{"at":2},"offline":{"at":2,"value":255}}}]}

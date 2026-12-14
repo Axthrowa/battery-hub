@@ -392,3 +392,38 @@ location and 3 in 4 of the senders for that device agree; a device already in
 the catalog is never changed. Read the printed review, check the diff, and
 release. The app refuses a lower version than
 the one it already has, and any field it does not know.
+
+## Battery-query rules
+
+`catalog/device-queries.json` holds battery queries for models no reader
+covers yet, as data (`src-tauri/src/devices/rules.rs`). It is signed and
+published beside the catalog (`device-queries.json` + `.sig`), checked by the
+app once a day, and follows the same trust rules: updater key, no unknown
+fields, no lower version. Add a rule, raise `version` by one, and release:
+
+```json
+{
+  "name": "X9", "brand": "MCHOSE", "kind": "headset",
+  "vendorId": 4660, "productIds": [22136], "interface": 3,
+  "request": { "report": "output", "bytes": [85, 101, 1], "padTo": 64 },
+  "reply": {
+    "report": "input", "length": 64, "attempts": 8,
+    "pattern": [85, 101, null, 2],
+    "level": { "at": 2, "min": 0, "max": 100 },
+    "charging": { "at": 4, "mask": 1 },
+    "offline": { "at": 2, "value": 255 }
+  }
+}
+```
+
+- `request.report`: `output` or `feature`; byte 0 is the report ID; 64 bytes at most.
+- `reply.report`: `input` (read up to `attempts` reports, 1–16) or `feature` (read back `featureId`).
+- `pattern`: the reply's first bytes, `null` for any; at least one byte pinned.
+- `level`: the byte and its raw range, scaled to percent; a raw value above `max` is no reading.
+- `charging` (byte & mask) and `offline` (byte == value) are optional.
+
+A rule is used only for hardware that is plugged in and that no dedicated
+reader covers (Razer, Logitech, SteelSeries, Ajazz, Aula ids are skipped).
+Only put battery *queries* here: the file can send any bytes to the named
+device, which is why only a signed file is read. Before adding a rule, check
+it on the hardware with `scripts/hid-probe.py`.

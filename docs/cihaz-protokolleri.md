@@ -19,6 +19,7 @@ Bir cihazın pil yüzdesi bilgisayara beş yoldan biriyle gelir. Battery Hub hep
 | Üreticiye özel HID komutu (feature/output raporu gönder, cevabı oku) | 2.4 GHz alıcılı oyun fareleri ve kulaklıkları | Marka modülleri: `logitech.rs`, `razer.rs`, `ajazz.rs`, `aula.rs`, `known.rs` motoru |
 | Üreticiye özel Bluetooth RFCOMM servisi | Telefon uygulamasıyla konuşan hoparlör ve kulaklıklar | `soundcore_rfcomm.rs` |
 | Üretici uygulamasının yerel API'si (yedek) | G HUB veya iCUE açıkken, Battery Hub'ın kendisi soramadığı cihazlar | `ghub.rs`: G HUB'ın `127.0.0.1:9010` WebSocket'i (alt protokol `json`), yalnızca `GET /devices/list` ve `GET /battery/<id>/state`. `icue.rs`: iCUE SDK v4 `CDPI_BatteryLevel`; DLL (`iCUESDK.x64_2019.dll`) paketle gelmez, kullanıcı exe'nin yanına koyarsa ve deneysel cihazlar açıksa yüklenir. İkisi de doğrudan okumanın altında sıralanır; aynı cihaz tek kart olur |
+| İmzalı sorgu kuralları (`device-queries.json`) | Yeni bir modelin pil sorgusu, uygulama sürümü beklemeden | `rules.rs` + `remote_queries.rs`: tek istek (output/feature), cevapta desen, seviye baytı ve aralığı, isteğe bağlı şarj ve kapalı baytı. Dosya updater anahtarıyla imzalı; bilinmeyen alan ve düşük sürüm reddedilir. Yalnızca takılı ve özel okuyucusu olmayan cihazlara uygulanır. Biçim: `RELEASE.md` |
 
 Hiçbiri tutmazsa iki yedek yol var:
 

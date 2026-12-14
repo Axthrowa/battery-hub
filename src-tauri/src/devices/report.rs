@@ -169,7 +169,7 @@ fn process_names() -> Vec<String> {
         let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
         while more {
             let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
-            names.push(String::from_utf16_lossy(&entry.szExeFile[..len]));
+            names.push(String::from_utf16_lossy(entry.szExeFile.get(..len).unwrap_or(&entry.szExeFile)));
             more = Process32NextW(snapshot, &mut entry).is_ok();
         }
         let _ = CloseHandle(snapshot);

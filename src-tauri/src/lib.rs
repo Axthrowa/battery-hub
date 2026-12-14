@@ -26,12 +26,14 @@ mod notify;
 mod poll;
 mod push;
 mod remote_catalog;
+mod remote_queries;
 mod report;
 mod samples;
 mod shortcut;
 mod store;
 mod tray;
 mod tray_battery;
+mod unelevate;
 mod update_card;
 mod updater;
 mod webhook;
@@ -287,6 +289,12 @@ pub fn run() {
         return;
     }
 
+    // Elevated only by inheritance: hand over to a copy with the user's own rights.
+    if unelevate::relaunch_as_user() {
+        devices::diagnostics::emit_line("[start] elevated; handed over to a copy with the user's own rights");
+        return;
+    }
+
     let shared = Arc::new(Shared::new());
 
     tauri::Builder::default()
@@ -534,6 +542,7 @@ pub fn run() {
                 devices::diagnostics::emit_line,
             );
             remote_catalog::spawn();
+            remote_queries::spawn();
 
             Ok(())
         })

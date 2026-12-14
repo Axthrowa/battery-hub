@@ -8,7 +8,7 @@ use std::time::Instant;
 use super::merge::{merge_batches, snapshot_from_readings};
 use super::{
     ajazz, aula, ble_gatt, corsair, diagnostics, ghub, headsets, icue, hid_battery, hyperx, learned, logitech,
-    logitech_headset, razer, soundcore, steelseries, windows_battery, wireless_inventory,
+    logitech_headset, razer, rules, soundcore, steelseries, windows_battery, wireless_inventory,
     DeviceReading, DeviceSnapshot,
 };
 
@@ -33,7 +33,7 @@ pub fn read_all_with_partial<F: FnMut(DeviceSnapshot)>(
 ) -> DeviceSnapshot {
     let poll_started = Instant::now();
     let timings: Timings = Arc::new(Mutex::new(Vec::new()));
-    const READER_COUNT: usize = 18;
+    const READER_COUNT: usize = 19;
     const BLUETOOTH_INVENTORY: usize = READER_COUNT - 1;
     let (tx, rx) = std::sync::mpsc::channel::<(usize, Vec<DeviceReading>)>();
     let mut handles = Vec::with_capacity(READER_COUNT);
@@ -74,6 +74,7 @@ pub fn read_all_with_partial<F: FnMut(DeviceSnapshot)>(
     );
     spawn_reader!(15, "ghub", ghub::read_all());
     spawn_reader!(16, "icue", icue::read_all());
+    spawn_reader!(17, "rules", rules::read_all());
     spawn_reader!(
         BLUETOOTH_INVENTORY,
         "bluetooth_inventory",

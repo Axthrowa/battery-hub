@@ -24,7 +24,7 @@ fn kind(device_type: i32) -> DeviceKind {
 /// The text of a fixed-size, NUL-terminated SDK string.
 fn text(bytes: &[u8]) -> String {
     let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
-    String::from_utf8_lossy(&bytes[..end]).trim().to_string()
+    String::from_utf8_lossy(bytes.get(..end).unwrap_or(bytes)).trim().to_string()
 }
 
 fn reading(model: &str, device_type: i32, percent: i32) -> Option<DeviceReading> {
@@ -129,9 +129,9 @@ mod sdk {
                 let module = LoadLibraryW(&HSTRING::from(path.as_os_str())).ok()?;
                 let connect: Connect = std::mem::transmute(GetProcAddress(module, s!("CorsairConnect"))?);
                 let sdk = Sdk {
-                    get_devices: std::mem::transmute(GetProcAddress(module, s!("CorsairGetDevices"))?),
-                    read_property: std::mem::transmute(GetProcAddress(module, s!("CorsairReadDeviceProperty"))?),
-                    free_property: std::mem::transmute(GetProcAddress(module, s!("CorsairFreeProperty"))?),
+                    get_devices: std::mem::transmute::<unsafe extern "system" fn() -> isize, GetDevices>(GetProcAddress(module, s!("CorsairGetDevices"))?),
+                    read_property: std::mem::transmute::<unsafe extern "system" fn() -> isize, ReadProperty>(GetProcAddress(module, s!("CorsairReadDeviceProperty"))?),
+                    free_property: std::mem::transmute::<unsafe extern "system" fn() -> isize, FreeProperty>(GetProcAddress(module, s!("CorsairFreeProperty"))?),
                 };
                 (connect(on_state, std::ptr::null_mut()) == CE_SUCCESS).then_some(sdk)
             }
@@ -160,8 +160,9 @@ mod sdk {
             return Vec::new();
         }
         let count = usize::try_from(count).unwrap_or(0).min(DEVICE_COUNT_MAX);
-        devices[..count]
+        devices
             .iter()
+            .take(count)
             .filter_map(|device| {
                 let mut property = Property { data_type: 0, value: [0; 2] };
                 // SAFETY: `id` is the SDK's own NUL-terminated id; `property` is

@@ -56,15 +56,20 @@ fn decode_text(base64_text: &str) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "not text".into())
 }
 
-/// Checks `data` against a `tauri signer sign` signature, then reads it.
-/// `newer_than` is the version already in use.
-fn verified(data: &[u8], signature: &str, public_key: &str, newer_than: u64) -> Result<(u64, Vec<LearnedDevice>), String> {
+/// Whether `data` carries a `tauri signer sign` signature by `public_key`.
+pub(crate) fn signature_ok(data: &[u8], signature: &str, public_key: &str) -> Result<(), String> {
     if data.len() > MAX_BYTES {
-        return Err("catalog too large".into());
+        return Err("file too large".into());
     }
     let key = minisign_verify::PublicKey::decode(&decode_text(public_key)?).map_err(|e| e.to_string())?;
     let signature = minisign_verify::Signature::decode(&decode_text(signature)?).map_err(|e| e.to_string())?;
-    key.verify(data, &signature, false).map_err(|_| "bad signature")?;
+    key.verify(data, &signature, false).map_err(|_| "bad signature".into())
+}
+
+/// Checks `data` against a `tauri signer sign` signature, then reads it.
+/// `newer_than` is the version already in use.
+fn verified(data: &[u8], signature: &str, public_key: &str, newer_than: u64) -> Result<(u64, Vec<LearnedDevice>), String> {
+    signature_ok(data, signature, public_key)?;
     let catalog: Catalog = serde_json::from_slice(data).map_err(|e| e.to_string())?;
     if catalog.format != FORMAT {
         return Err("not a device-location catalog".into());
@@ -95,12 +100,12 @@ fn verified(data: &[u8], signature: &str, public_key: &str, newer_than: u64) -> 
     Ok((catalog.version, devices))
 }
 
-fn public_key() -> Option<String> {
+pub(crate) fn public_key() -> Option<String> {
     let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).ok()?;
     config.pointer("/plugins/updater/pubkey")?.as_str().map(str::to_string)
 }
 
-fn cache_dir() -> Option<PathBuf> {
+pub(crate) fn cache_dir() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
     Some(base.join("Battery Hub"))
 }
@@ -125,7 +130,7 @@ fn load_cached(key: &str) -> u64 {
     }
 }
 
-fn fetch(url: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn fetch(url: &str) -> Result<Vec<u8>, String> {
     crate::net::allowed()?;
     // GitHub answers a release download with a redirect to its file host;
     // only https hops are followed.
@@ -146,7 +151,7 @@ fn fetch(url: &str) -> Result<Vec<u8>, String> {
     }
     let bytes = response.bytes().map_err(|e| e.to_string())?;
     if bytes.len() > MAX_BYTES {
-        return Err("catalog too large".into());
+        return Err("file too large".into());
     }
     Ok(bytes.to_vec())
 }
