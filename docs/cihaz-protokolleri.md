@@ -18,6 +18,7 @@ Bir cihazın pil yüzdesi bilgisayara beş yoldan biriyle gelir. Battery Hub hep
 | Windows'un Bluetooth pil özelliği (SetupAPI / AEP) | Klasik Bluetooth kulaklık ve hoparlörler; HFP üzerinden `AT+IPHONEACCEV` veya Battery Level göstergesi gönderenler | `windows_battery.rs` |
 | Üreticiye özel HID komutu (feature/output raporu gönder, cevabı oku) | 2.4 GHz alıcılı oyun fareleri ve kulaklıkları | Marka modülleri: `logitech.rs`, `razer.rs`, `ajazz.rs`, `aula.rs`, `known.rs` motoru |
 | Üreticiye özel Bluetooth RFCOMM servisi | Telefon uygulamasıyla konuşan hoparlör ve kulaklıklar | `soundcore_rfcomm.rs` |
+| Üretici uygulamasının yerel API'si (yedek) | G HUB veya iCUE açıkken, Battery Hub'ın kendisi soramadığı cihazlar | `ghub.rs`: G HUB'ın `127.0.0.1:9010` WebSocket'i (alt protokol `json`), yalnızca `GET /devices/list` ve `GET /battery/<id>/state`. `icue.rs`: iCUE SDK v4 `CDPI_BatteryLevel`; DLL (`iCUESDK.x64_2019.dll`) paketle gelmez, kullanıcı exe'nin yanına koyarsa ve deneysel cihazlar açıksa yüklenir. İkisi de doğrudan okumanın altında sıralanır; aynı cihaz tek kart olur |
 
 Hiçbiri tutmazsa iki yedek yol var:
 
