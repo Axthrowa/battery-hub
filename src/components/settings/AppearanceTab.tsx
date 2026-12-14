@@ -1,9 +1,13 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
+import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { ACCENTS, BACKGROUNDS, PALETTES } from "../../i18n/resources";
 import type { Background, Palette } from "../../i18n/resources";
 import { useSettings } from "../../context/SettingsContext";
+import { lastDevices } from "../../lib/bridge";
+import type { DeviceReading } from "../../lib/bridge";
+import { deviceIdentity } from "../../lib/identity";
 
 import type { InterfaceTheme, Theme } from "../../context/SettingsContext";
 
@@ -224,6 +228,7 @@ export function AppearanceTab() {
               </div>
             </div>
           ) : null}
+          {settings.hudEnabled ? <HudDevicePicker /> : null}
         </div>
       </Section>
 
@@ -294,5 +299,62 @@ export function AppearanceTab() {
         </div>
       </Section>
     </>
+  );
+}
+
+/** Which devices the HUD shows: all the chosen ones, or only the lowest battery. */
+function HudDevicePicker() {
+  const { t } = useTranslation();
+  const { settings, update } = useSettings();
+  const [devices, setDevices] = useState<DeviceReading[]>([]);
+  useEffect(() => {
+    void lastDevices().then((snapshot) => setDevices(snapshot?.devices.filter((device) => device.ok) ?? []));
+  }, []);
+  const lowest = settings.hudMode === "lowest";
+  return (
+    <div className="mt-2 grid gap-2 rounded-xl border border-white/5 bg-ink-800/60 px-3 py-2 text-xs text-neutral-300">
+      <div className="flex items-center justify-between gap-3">
+        <span>{t("hudShows")}</span>
+        <div className="flex gap-1" role="group" aria-label={t("hudShows")}>
+          {(["all", "lowest"] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              aria-pressed={settings.hudMode === mode}
+              onClick={() => void update({ hudMode: mode })}
+              className={`rounded-lg px-2.5 py-1 transition ${
+                settings.hudMode === mode ? "bg-[var(--color-accent)] text-black" : "bg-white/5 hover:bg-white/10"
+              }`}
+            >
+              {t(mode === "all" ? "hudShowsChosen" : "hudShowsLowest")}
+            </button>
+          ))}
+        </div>
+      </div>
+      {lowest ? <span className="text-[10px] text-neutral-500">{t("hudShowsLowestHint")}</span> : null}
+      {devices.length > 0 ? (
+        <div className="grid gap-1">
+          {devices.map((device) => {
+            const id = deviceIdentity(device);
+            const on = !settings.hudHidden.includes(id);
+            return (
+              <label key={id} className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={on}
+                  onChange={() =>
+                    void update({
+                      hudHidden: on ? [...settings.hudHidden, id] : settings.hudHidden.filter((item) => item !== id),
+                    })
+                  }
+                  className="accent-[var(--color-accent)]"
+                />
+                <span className="truncate">{device.model.trim() || device.product.trim() || device.brandLabel}</span>
+              </label>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
   );
 }
