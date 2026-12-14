@@ -13,7 +13,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { useSettings } from "./context/SettingsContext";
 import { useAutoArtwork } from "./hooks/useAutoArtwork";
 import { useDeviceStream } from "./hooks/useDeviceStream";
-import { isLow, setTrayDevices, type DeviceReading } from "./lib/bridge";
+import { EVENT_OPEN_DEVICE_SETTINGS, isLow, onEvent, setTrayDevices, type DeviceReading } from "./lib/bridge";
 import { ImageCropModal } from "./components/ImageCropModal";
 import { rememberCharge, visibleDevices, type ChargeMemory } from "./lib/chargeMemory";
 import { loadRemembered, saveRemembered, withRemembered } from "./lib/rememberedCards";
@@ -39,6 +39,19 @@ export default function App() {
   const { setCardImage, moveCardImage } = cardImages;
   const [statsId, setStatsId] = useState<string | null>(null);
   const [settingsId, setSettingsId] = useState<string | null>(null);
+  // The HUD's picture asks for one device's settings.
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let gone = false;
+    void onEvent<string>(EVENT_OPEN_DEVICE_SETTINGS, setSettingsId).then((fn) => {
+      if (gone) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      gone = true;
+      unlisten?.();
+    };
+  }, []);
   const [statsHold, setStatsHold] = useState<DeviceReading | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pollingOpen, setPollingOpen] = useState(false);

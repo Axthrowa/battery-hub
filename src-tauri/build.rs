@@ -68,6 +68,7 @@ const APP_COMMANDS: &[&str] = &[
     "lookup_brand_logo",
     "show_dashboard",
     "open_dashboard_settings",
+    "open_device_settings",
     "quit_app",
     "close_to_tray",
     "update_status",

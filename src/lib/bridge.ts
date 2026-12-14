@@ -248,6 +248,8 @@ export function openAppStore(file: AppStoreFile) {
 export const EVENT_BATTERY = "battery://update";
 export const EVENT_DEVICES = "devices://update";
 export const EVENT_OPEN_SETTINGS = "ui://open-settings";
+/** Carries the identity of the device whose settings to show. */
+export const EVENT_OPEN_DEVICE_SETTINGS = "ui://open-device-settings";
 
 async function safeInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> {
   if (!isTauri) return null;
@@ -530,6 +532,7 @@ export const removeLearnedDevice = (id: string) =>
 
 export const showDashboard = () => safeInvoke<void>("show_dashboard");
 export const openDashboardSettings = () => safeInvoke<void>("open_dashboard_settings");
+export const openDeviceSettings = (id: string) => safeInvoke<void>("open_device_settings", { id });
 export const quitApp = () => safeInvoke<void>("quit_app");
 
 export const applyLocalization = (

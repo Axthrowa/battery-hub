@@ -17,7 +17,7 @@ use crate::tray::{
     apply_tray, close_window_to_tray, hide_tray_card, listener_alive, show_main_window,
 };
 use crate::{
-    devices, image_db, now_ms, updater, LockExt, Shared, EVENT_DEVICES, EVENT_OPEN_SETTINGS,
+    devices, image_db, now_ms, updater, LockExt, Shared, EVENT_DEVICES, EVENT_OPEN_DEVICE_SETTINGS, EVENT_OPEN_SETTINGS,
 };
 
 /// Deep scan for hardware whose battery byte the user can confirm by sight.
@@ -441,6 +441,13 @@ pub(crate) async fn open_dashboard_settings(app: AppHandle) {
     hide_tray_card(&app);
     show_main_window(&app);
     let _ = app.emit(EVENT_OPEN_SETTINGS, ());
+}
+
+/// The HUD's picture: bring up the dashboard with that device's settings.
+#[tauri::command]
+pub(crate) async fn open_device_settings(app: AppHandle, id: String) {
+    show_main_window(&app);
+    let _ = app.emit(EVENT_OPEN_DEVICE_SETTINGS, id);
 }
 
 #[tauri::command]

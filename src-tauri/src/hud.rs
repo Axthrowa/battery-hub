@@ -116,8 +116,9 @@ pub(crate) fn save_position(app: &AppHandle) {
     crate::store::session_set(app, POSITION_KEY, serde_json::json!({ "x": position.x, "y": position.y }));
 }
 
-/// Settings → Appearance: the switch and the opacity.
-#[tauri::command]
+/// Settings → Appearance: the switch and the opacity. Async: on Windows a
+/// window built inside a synchronous command deadlocks the app (tauri#4121).
+#[tauri::command(async)]
 pub(crate) fn set_hud(app: AppHandle, config: HudConfig) {
     apply(&app, config);
 }

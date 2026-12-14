@@ -61,6 +61,7 @@ use crate::tray::{
 const EVENT_BATTERY: &str = "battery://update";
 const EVENT_DEVICES: &str = "devices://update";
 const EVENT_OPEN_SETTINGS: &str = "ui://open-settings";
+const EVENT_OPEN_DEVICE_SETTINGS: &str = "ui://open-device-settings";
 const ARG_REQUIRE_DONGLE: &str = "--require-dongle";
 const ARG_MINIMIZED: &str = "--minimized";
 const ARG_SCAN_DEVICES: &str = "--scan-devices";
@@ -345,6 +346,7 @@ pub fn run() {
             commands::lookup_brand_logo,
             commands::show_dashboard,
             commands::open_dashboard_settings,
+            commands::open_device_settings,
             commands::quit_app,
             commands::close_to_tray,
             commands::update_status,

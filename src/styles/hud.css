@@ -20,6 +20,9 @@ html.is-hud, html.is-hud body, html.is-hud #root { background: transparent !impo
 .hud-empty { margin: 4px 6px; color: #8b9bb4; font-size: 12px; }
 .hud-row { display: grid; grid-template-columns: 44px 46px auto; align-items: center; gap: 4px; min-height: 32px; padding: 2px 4px; }
 .hud-picture { display: block; height: 32px; overflow: hidden; }
+.hud-picture.is-button { padding: 0; border: 0; border-radius: 6px; background: transparent; cursor: pointer; }
+.hud-picture.is-button:hover { background: rgba(255, 255, 255, 0.08); }
+.hud-picture.is-button:focus-visible { outline: 2px solid var(--color-accent, #38bdf8); outline-offset: 1px; }
 /* The picture lets drags through to the row, which moves the window. */
 /* Every interface style sizes .device-artwork for the cards; the HUD row keeps its own. */
 :root .hud .hud-picture .device-artwork {
