@@ -533,6 +533,27 @@ export const removeLearnedDevice = (id: string) =>
 export const showDashboard = () => safeInvoke<void>("show_dashboard");
 export const openDashboardSettings = () => safeInvoke<void>("open_dashboard_settings");
 export const openDeviceSettings = (id: string) => safeInvoke<void>("open_device_settings", { id });
+export const takePendingDeviceSettings = () => safeInvoke<string | null>("take_pending_device_settings");
+
+/** What G HUB says about a device's firmware (src-tauri/src/devices/ghub.rs). */
+export interface GhubFirmware {
+  entityId: string;
+  current: string | null;
+  available: string | null;
+  state: string;
+  blocker: string;
+  releaseNotes: string;
+  receiverEntityId: string | null;
+}
+export interface FirmwareInfo {
+  vendorApp: string | null;
+  ghub: GhubFirmware | null;
+}
+export const firmwareStatus = (brand: string, productId: number, name: string, check: boolean) =>
+  isTauri ? invoke<FirmwareInfo>("firmware_status", { brand, productId, name, check }) : Promise.resolve(null);
+export const startFirmwareUpdate = (productId: number, name: string) =>
+  invoke<void>("start_firmware_update", { productId, name });
+export const openVendorApp = (brand: string) => invoke<void>("open_vendor_app", { brand });
 export const quitApp = () => safeInvoke<void>("quit_app");
 
 export const applyLocalization = (

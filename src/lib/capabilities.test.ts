@@ -9,6 +9,8 @@ describe("deviceCapabilities", () => {
     expect(hasDeviceSettings(base)).toBe(false);
     expect(deviceCapabilities({ ...base, firmware: "MPM 42.00.B0011" })).toEqual({ mouse: false, firmware: true, audio: false });
     expect(deviceCapabilities({ ...base, kind: "headset" }).audio).toBe(true);
+    expect(deviceCapabilities({ ...base, brandLabel: "Logitech" }).firmware).toBe(true);
+    expect(deviceCapabilities({ ...base, brandLabel: "Aula" }).firmware).toBe(false);
   });
 
   it("does not offer audio for a headset with no history key yet", () => {
