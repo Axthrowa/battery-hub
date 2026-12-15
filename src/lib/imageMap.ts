@@ -22,7 +22,7 @@ type StoreHandle = {
 };
 
 /** Names arrive spelled differently by different readers; this is the key. */
-function imageKey(name: string): string {
+export function imageKey(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 

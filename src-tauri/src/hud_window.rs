@@ -144,7 +144,8 @@ mod imp {
         empty_font: IDWriteTextFormat,
         /// Rows on screen now, and where their pictures are (units).
         shown: Vec<(Row, D2D_RECT_F)>,
-        hovered: Option<usize>,
+        /// The device under the mouse, by id: rows move when devices come and go.
+        hovered: Option<String>,
         turn: usize,
         step: u32,
         cycling: bool,
@@ -388,7 +389,7 @@ mod imp {
                     for (index, (row, text)) in rows.iter().zip(&texts).enumerate() {
                         let top = BORDER + PAD_Y + index as f32 * (ROW_H + ROW_GAP) + 1.0;
                         let picture = rect(left, top, PICTURE_W as f32, PICTURE_H as f32);
-                        if row.clickable && painter.hovered == Some(index) {
+                        if row.clickable && painter.hovered.as_ref() == Some(&row.id) {
                             if let Ok(brush) = plain.CreateSolidColorBrush(&color(0xff_ff_ff, 0.08), None) {
                                 let hover = D2D1_ROUNDED_RECT { rect: picture, radiusX: 6.0, radiusY: 6.0 };
                                 plain.FillRoundedRectangle(&hover, &brush);
@@ -487,7 +488,7 @@ mod imp {
     }
 
     /// The row whose clickable picture is under a point in window pixels.
-    fn picture_at(window: HWND, lparam: LPARAM, screen: bool) -> Option<(usize, String)> {
+    fn picture_at(window: HWND, lparam: LPARAM, screen: bool) -> Option<String> {
         let (mut x, mut y) = ((lparam.0 & 0xffff) as i16 as f32, ((lparam.0 >> 16) & 0xffff) as i16 as f32);
         // SAFETY: reading the window's own rectangle and DPI.
         unsafe {
@@ -502,15 +503,15 @@ mod imp {
             PAINTER.with(|cell| {
                 // Not while a paint holds it: Windows can ask mid-paint.
                 let cell = cell.try_borrow().ok()?;
-                cell.as_ref()?.shown.iter().enumerate().find_map(|(index, (row, place))| {
+                cell.as_ref()?.shown.iter().find_map(|(row, place)| {
                     (row.clickable && x >= place.left && x < place.right && y >= place.top && y < place.bottom)
-                        .then(|| (index, row.id.clone()))
+                        .then(|| row.id.clone())
                 })
             })
         }
     }
 
-    fn set_hover(window: HWND, hovered: Option<usize>) {
+    fn set_hover(window: HWND, hovered: Option<String>) {
         let changed = PAINTER.with(|cell| {
             let Ok(mut cell) = cell.try_borrow_mut() else { return false };
             let Some(painter) = cell.as_mut() else { return false };
@@ -552,7 +553,7 @@ mod imp {
                 };
                 // SAFETY: asks for WM_MOUSELEAVE on this window.
                 let _ = unsafe { TrackMouseEvent(&mut track) };
-                set_hover(window, picture_at(window, lparam, false).map(|(index, _)| index));
+                set_hover(window, picture_at(window, lparam, false));
                 LRESULT(0)
             }
             WM_MOUSELEAVE => {
@@ -560,7 +561,7 @@ mod imp {
                 LRESULT(0)
             }
             WM_LBUTTONUP => {
-                if let Some((_, id)) = picture_at(window, lparam, false) {
+                if let Some(id) = picture_at(window, lparam, false) {
                     hud::open_settings(id);
                 }
                 LRESULT(0)

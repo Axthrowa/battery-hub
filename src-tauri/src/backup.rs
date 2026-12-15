@@ -117,6 +117,8 @@ pub(crate) fn import_backup(app: AppHandle, state: State<'_, Arc<Shared>>, conte
         let store = app.store(file).map_err(|e| e.to_string())?;
         store.set(key, value);
         store.save().map_err(|e| e.to_string())?;
+        // The HUD keeps its own copy of the settings and the card pictures.
+        crate::hud::store_changed(&app, file);
     }
     for device in parsed.devices {
         learned::add(device)?;
