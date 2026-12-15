@@ -36,7 +36,7 @@ static COLOR: AtomicU32 = AtomicU32::new(DEFAULT_COLOR);
 static MOVED_TO: Mutex<Option<PhysicalPosition<i32>>> = Mutex::new(None);
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HudConfig {
     pub(crate) enabled: bool,
@@ -221,8 +221,9 @@ pub(crate) fn look() -> (u8, u32) {
 static VIEW: Mutex<View> = Mutex::new(View { rows: Vec::new(), cycle: false });
 static SETTINGS: Mutex<Option<HudSettings>> = Mutex::new(None);
 static DEVICES: Mutex<Vec<DeviceReading>> = Mutex::new(Vec::new());
-/// Card pictures by `image_key`: whether it is a cutout (PNG/WebP), and the picture.
-type Cards = HashMap<String, (bool, Arc<Art>)>;
+/// Card pictures by `image_key`, as stored (`data:` URIs). Each is turned
+/// into a picture only when a shown device needs it (`source_art`).
+type Cards = HashMap<String, String>;
 static CARDS: Mutex<Option<Cards>> = Mutex::new(None);
 /// Catalogue pictures and Windows thumbnails by source; `None` for one that would not load.
 static SOURCES: Mutex<Option<HashMap<String, Option<Arc<Art>>>>> = Mutex::new(None);
@@ -234,9 +235,12 @@ fn cutout(uri: &str) -> bool {
 
 /// A catalogue picture (`/devices/…` inside the app) or a `data:` URI.
 fn source_art(app: &AppHandle, source: &str) -> Option<Arc<Art>> {
-    // A data URI is keyed by its length and tail rather than kept whole.
+    // A data URI is keyed by a hash rather than kept whole.
     let key = if source.starts_with("data:") {
-        format!("{}:{}", source.len(), source.get(source.len().saturating_sub(32)..).unwrap_or(source))
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        source.hash(&mut hasher);
+        format!("{}:{:x}", source.len(), hasher.finish())
     } else {
         source.to_owned()
     };
@@ -263,15 +267,15 @@ fn source_art(app: &AppHandle, source: &str) -> Option<Arc<Art>> {
 /// The picture the web HUD showed: the device's own cutout, the catalogue
 /// cutout, any card photo, then Windows' thumbnail for an unknown kind.
 fn art_for(app: &AppHandle, device: &DeviceReading, cards: &Cards) -> Option<Arc<Art>> {
-    let card = cards.get(&image_key(&identity(device)));
-    if let Some((true, art)) = card {
-        return Some(art.clone());
+    let card = cards.get(&image_key(&identity(device))).map(String::as_str);
+    if let Some(art) = card.filter(|uri| cutout(uri)).and_then(|uri| source_art(app, uri)) {
+        return Some(art);
     }
     if let Some(art) = device.catalog_image.as_deref().and_then(|source| source_art(app, source)) {
         return Some(art);
     }
-    if let Some((_, art)) = card {
-        return Some(art.clone());
+    if let Some(art) = card.and_then(|uri| source_art(app, uri)) {
+        return Some(art);
     }
     if device.kind == DeviceKind::Device {
         return device.image.as_deref().and_then(|source| source_art(app, source));
@@ -291,13 +295,7 @@ fn read_cards(app: &AppHandle) -> Cards {
     let Some(Value::Object(map)) = app.store("card-images.json").ok().and_then(|store| store.get("cardImages")) else {
         return HashMap::new();
     };
-    map.iter()
-        .filter_map(|(key, uri)| {
-            let uri = uri.as_str()?;
-            let art = hud_art::picture(&hud_art::data_uri_bytes(uri)?)?;
-            Some((key.clone(), (cutout(uri), Arc::new(art))))
-        })
-        .collect()
+    map.into_iter().filter_map(|(key, uri)| Some((key, uri.as_str()?.to_owned()))).collect()
 }
 
 /// Work out the rows again and have the window draw them.
@@ -458,6 +456,32 @@ mod tests {
         settings = HudSettings { mode: Mode::Lowest, ..HudSettings::default() };
         assert_eq!(names(chosen(&devices, &settings)), ["G915"]);
         assert_eq!(HudSettings::from_value(&serde_json::json!({ "hudMode": "cycle" })).mode, Mode::Cycle);
+    }
+
+    /// The cases `src/lib/hudRules.test.ts` runs against the dashboard's own rules.
+    #[test]
+    fn the_dashboards_rules_give_the_same_answers() {
+        let rules: Value = serde_json::from_str(include_str!("../../src/lib/hudRules.json")).unwrap();
+        let text = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+        for case in rules["names"].as_array().unwrap() {
+            let fields = &case["device"];
+            let mut reading = device("", 50);
+            reading.brand_label = text(fields, "brandLabel");
+            reading.model = text(fields, "model");
+            reading.product = text(fields, "product");
+            reading.device_id = text(fields, "deviceId");
+            assert_eq!(identity(&reading), text(case, "name"), "{fields}");
+            assert_eq!(image_key(&text(case, "name")), text(case, "key"));
+        }
+        for case in rules["settings"].as_array().unwrap() {
+            let fields = &case["device"];
+            let mut reading = device("", 50);
+            reading.kind = serde_json::from_value(fields["kind"].clone()).unwrap();
+            reading.history_key = fields.get("historyKey").map(|_| text(fields, "historyKey"));
+            reading.firmware = fields.get("firmware").map(|_| text(fields, "firmware"));
+            reading.vendor_app = fields.get("vendorApp").and_then(Value::as_bool).unwrap_or(false);
+            assert_eq!(has_settings(&reading), case["has"].as_bool().unwrap(), "{fields}");
+        }
     }
 
     #[test]

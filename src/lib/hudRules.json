@@ -1,0 +1,20 @@
+{
+  "_comment": "Cases both the dashboard (vitest: src/lib/hudRules.test.ts) and the native HUD (cargo test: src-tauri/src/hud.rs) must agree on. Change a rule on one side and the other side's test fails.",
+  "names": [
+    { "device": { "brandLabel": "Logitech", "model": "PRO X 2 LIGHTSPEED", "product": "", "deviceId": "046d:c09b" }, "name": "Logitech PRO X 2 LIGHTSPEED", "key": "logitechprox2lightspeed" },
+    { "device": { "brandLabel": "Logitech", "model": "", "product": " G915 TKL ", "deviceId": "" }, "name": "Logitech G915 TKL", "key": "logitechg915tkl" },
+    { "device": { "brandLabel": "Logitech", "model": "USB Receiver", "product": "", "deviceId": "046d:c54d" }, "name": "046d:c54d", "key": "046dc54d" },
+    { "device": { "brandLabel": "Generic", "model": "Wireless Mouse", "product": "", "deviceId": "" }, "name": "Wireless Mouse", "key": "wirelessmouse" },
+    { "device": { "brandLabel": "Generic", "model": " X ", "product": "", "deviceId": "" }, "name": "X", "key": "x" },
+    { "device": { "brandLabel": "Razer", "model": "Kraken V4 Pro (Wireless)", "product": "", "deviceId": "" }, "name": "Razer Kraken V4 Pro (Wireless)", "key": "razerkrakenv4prowireless" },
+    { "device": { "brandLabel": "Rampage", "model": "Çakır Kulaklık", "product": "", "deviceId": "" }, "name": "Rampage Çakır Kulaklık", "key": "rampageakrkulaklk" }
+  ],
+  "settings": [
+    { "device": { "kind": "device" }, "has": false },
+    { "device": { "kind": "headset", "historyKey": "k" }, "has": true },
+    { "device": { "kind": "headset" }, "has": false },
+    { "device": { "kind": "mouse", "historyKey": "k" }, "has": false },
+    { "device": { "kind": "device", "firmware": "MPM 42.00.B0011" }, "has": true },
+    { "device": { "kind": "keyboard", "vendorApp": true }, "has": true }
+  ]
+}

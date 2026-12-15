@@ -35,6 +35,8 @@ COPY src-tauri ./src-tauri
 COPY public/device-catalog.json public/product-images.json ./public/
 # A test reads the signed battery-query rules the release ships.
 COPY catalog/device-queries.json ./catalog/
+# The cases src-tauri/src/hud.rs tests against the dashboard's own rules.
+COPY src/lib/hudRules.json ./src/lib/
 COPY --from=frontend /app/dist ./dist
 # The GNU linker cannot produce the staticlib and cdylib the MSVC bundle asks
 # for, so the library is built as a plain rlib and only the binary is linked.

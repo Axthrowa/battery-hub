@@ -267,11 +267,38 @@ function withoutImages(settings: Settings) {
   return { ...settings, backgroundImage: undefined, devicesImage: undefined };
 }
 
-type StoreHandle = {
+export type StoreHandle = {
   get: <T>(key: string) => Promise<T | undefined>;
   set: (key: string, value: unknown) => Promise<void>;
   save: () => Promise<void>;
 };
+
+/** The stored settings with their pictures. Settings written by 0.5.9 or
+ *  older, or restored from such a backup, still hold the pictures: move them out. */
+export async function loadStored(store: StoreHandle, imageStore: StoreHandle, fallback: Settings): Promise<Settings> {
+  const stored = await store.get<Settings>(STORE_KEY);
+  const loaded = stored ? sanitize(stored) : fallback;
+  const inSettings = imagesOf(stored);
+  if (inSettings.backgroundImage || inSettings.devicesImage) {
+    await imageStore.set(IMAGES_KEY, inSettings);
+    await store.set(STORE_KEY, withoutImages(loaded));
+    return loaded;
+  }
+  return { ...loaded, ...imagesOf(await imageStore.get<Images>(IMAGES_KEY)) };
+}
+
+/** Whether a change writes the pictures: when it changes one, or while they
+ *  have not been saved to their own file yet (else a change made before the
+ *  move would leave them nowhere). */
+export function savesPictures(patch: Partial<Settings>, saved: boolean) {
+  return "backgroundImage" in patch || "devicesImage" in patch || !saved;
+}
+
+/** Pictures first: a failure there leaves the settings file as it was. */
+export async function saveStored(store: StoreHandle, imageStore: StoreHandle | null, next: Settings, images: boolean) {
+  if (images && imageStore) await imageStore.set(IMAGES_KEY, imagesOf(next));
+  await store.set(STORE_KEY, withoutImages(next));
+}
 
 /** All the chosen devices, only the one with the least battery left, or one at a time in turn (src-tauri/src/hud.rs). */
 export type HudMode = "all" | "lowest" | "cycle";
@@ -479,18 +506,9 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         try {
           const store: StoreHandle = openAppStore(STORE_FILE);
           storeRef.current = store;
-          const stored = await store.get<Settings>(STORE_KEY);
-          if (stored) loaded = sanitize(stored);
           const imageStore: StoreHandle = openAppStore(IMAGES_FILE);
           imageStoreRef.current = imageStore;
-          const inSettings = imagesOf(stored);
-          if (inSettings.backgroundImage || inSettings.devicesImage) {
-            // Written by 0.5.9 or older, or restored from such a backup: move them out.
-            await imageStore.set(IMAGES_KEY, inSettings);
-            await store.set(STORE_KEY, withoutImages(loaded));
-          } else {
-            loaded = { ...loaded, ...imagesOf(await imageStore.get<Images>(IMAGES_KEY)) };
-          }
+          loaded = await loadStored(store, imageStore, loaded);
           writeLocal(loaded, true);
           imagesSaved.current = true;
         } catch (err) {
@@ -662,18 +680,14 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const update = useCallback(
     async (patch: Partial<Settings>) => {
       const next = sanitize({ ...settings, ...patch });
-      const images = "backgroundImage" in patch || "devicesImage" in patch || !imagesSaved.current;
+      const images = savesPictures(patch, imagesSaved.current);
       setSettings(next);
       writeLocal(next, images);
 
       if (storeRef.current) {
         try {
-          // Pictures first: a failure there leaves the settings file as it was.
-          if (images && imageStoreRef.current) {
-            await imageStoreRef.current.set(IMAGES_KEY, imagesOf(next));
-            imagesSaved.current = true;
-          }
-          await storeRef.current.set(STORE_KEY, withoutImages(next));
+          await saveStored(storeRef.current, imageStoreRef.current, next, images);
+          if (images && imageStoreRef.current) imagesSaved.current = true;
         } catch (err) {
           console.error("store save failed", err);
         }
