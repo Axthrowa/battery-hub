@@ -17,7 +17,7 @@ use crate::tray::{
     apply_tray, close_window_to_tray, hide_tray_card, listener_alive, show_main_window,
 };
 use crate::{
-    devices, image_db, now_ms, updater, LockExt, Shared, EVENT_DEVICES, EVENT_OPEN_DEVICE_SETTINGS, EVENT_OPEN_SETTINGS,
+    devices, image_db, now_ms, updater, LockExt, Shared, EVENT_DEVICES, EVENT_OPEN_DEVICE_SETTINGS,
 };
 
 /// Deep scan for hardware whose battery byte the user can confirm by sight.
@@ -436,16 +436,19 @@ pub(crate) async fn show_dashboard(app: AppHandle) {
     show_main_window(&app);
 }
 
+/// The tray card's Settings: the app's own settings, passed like a device's.
 #[tauri::command]
 pub(crate) async fn open_dashboard_settings(app: AppHandle) {
     hide_tray_card(&app);
+    *PENDING_DEVICE_SETTINGS.locked() = Some(String::new());
     show_main_window(&app);
-    let _ = app.emit(EVENT_OPEN_SETTINGS, ());
+    let _ = app.emit(EVENT_OPEN_DEVICE_SETTINGS, ());
 }
 
-/// The device whose settings the dashboard should open. Kept until the
-/// dashboard takes it: a dashboard closed to the tray is rebuilt by
-/// `show_main_window`, and an event sent before it has loaded is lost.
+/// The settings the dashboard should open: a device's identity, or "" for
+/// the app's own. Kept until the dashboard takes it: a dashboard closed to
+/// the tray is rebuilt by `show_main_window`, and an event sent before it has
+/// loaded is lost.
 static PENDING_DEVICE_SETTINGS: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// The HUD's picture: bring up the dashboard with that device's settings.

@@ -72,7 +72,7 @@ impl LearnedDevice {
         format!("{vendor_id:04X}:{product_id:04X}:{usage_page:04X}:{report_id:02X}:{offset}")
     }
 
-    fn validate(&self) -> Result<(), String> {
+    pub(crate) fn validate(&self) -> Result<(), String> {
         if self.id
             != Self::key(
                 self.vendor_id,

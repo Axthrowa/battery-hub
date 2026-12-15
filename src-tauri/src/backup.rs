@@ -61,10 +61,14 @@ fn parse(content: &str) -> Result<Parsed, String> {
             Some(_) => return Err(format!("The backup's {field} is damaged.")),
         }
     }
-    let devices = match value.get("learnedDevices") {
+    let devices: Vec<LearnedDevice> = match value.get("learnedDevices") {
         Some(list) => serde_json::from_value(list.clone()).map_err(|_| "The backup's taught devices are damaged.".to_string())?,
         None => Vec::new(),
     };
+    // Checked before anything is written, so a bad device leaves this PC as it was.
+    for device in &devices {
+        device.validate().map_err(|err| format!("The backup's taught device \"{}\" is damaged: {err}", device.name))?;
+    }
     Ok(Parsed { stores, devices })
 }
 
@@ -137,5 +141,14 @@ mod tests {
         assert!(parse(r#"{"format":"battery-hub-backup","version":2}"#).is_err());
         assert!(parse(r#"{"format":"battery-hub-backup","version":1,"settings":"x"}"#).is_err());
         assert!(parse(r#"{"format":"battery-hub-backup","version":1,"learnedDevices":[{"id":1}]}"#).is_err());
+
+        // A device with a sound shape but an impossible location fails before any write.
+        let device = |offset: u32| {
+            format!(
+                r#"{{"format":"battery-hub-backup","version":1,"settings":{{"locale":"tr"}},"learnedDevices":[{{"id":"046D:C54D:FF00:11:{offset}","name":"Mouse","vendorId":1133,"productId":50509,"usagePage":65280,"reportId":17,"byteOffset":{offset}}}]}}"#
+            )
+        };
+        assert_eq!(parse(&device(4)).map(|p| p.devices.len()), Ok(1));
+        assert!(parse(&device(20)).is_err());
     }
 }

@@ -9,23 +9,19 @@ import type { DeviceReading } from "./bridge";
 export interface Capabilities {
   /** DPI, report rate and the like, read back from the mouse. */
   mouse: boolean;
-  /** A firmware version the vendor protocol reported, or a brand whose own
-   *  app updates firmware (src-tauri/src/firmware.rs). */
+  /** A firmware version the vendor protocol reported, or the brand's own
+   *  app is installed to update it (src-tauri/src/firmware.rs). */
   firmware: boolean;
   /** Moving Windows' audio output to it: headsets only. */
   audio: boolean;
 }
 
-/** Brands whose own app Battery Hub can hand a firmware update to. */
-export const FIRMWARE_APP_BRANDS = ["logitech", "razer", "steelseries", "corsair"];
-
-type Fields = Pick<DeviceReading, "mouseConfig" | "firmware" | "kind" | "historyKey"> & { brandLabel?: string };
+type Fields = Pick<DeviceReading, "mouseConfig" | "firmware" | "kind" | "historyKey" | "vendorApp">;
 
 export function deviceCapabilities(device: Fields): Capabilities {
-  const brand = (device.brandLabel ?? "").toLowerCase();
   return {
     mouse: !!device.mouseConfig,
-    firmware: !!device.firmware || FIRMWARE_APP_BRANDS.some((name) => brand.includes(name)),
+    firmware: !!device.firmware || !!device.vendorApp,
     audio: device.kind === "headset" && !!device.historyKey,
   };
 }

@@ -28,6 +28,16 @@ fn vendor_app(brand: &str) -> Option<(PathBuf, &'static str)> {
         .filter(|(path, _)| path.is_file())
 }
 
+/// Whether this brand's app is installed; looked up once per run.
+pub(crate) fn has_vendor_app(brand: &str) -> bool {
+    static INSTALLED: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    let brand = brand.to_ascii_lowercase();
+    INSTALLED
+        .get_or_init(|| VENDOR_APPS.iter().map(|(key, _, _)| *key).filter(|key| vendor_app(key).is_some()).collect())
+        .iter()
+        .any(|key| brand.contains(key))
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FirmwareInfo {

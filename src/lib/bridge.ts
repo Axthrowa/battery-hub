@@ -104,6 +104,8 @@ export interface DeviceReading {
   firmware?: string | null;
   /** Sensor settings, for mice that let them be read back. */
   mouseConfig?: MouseConfig;
+  /** The brand's own app is installed (src-tauri/src/firmware.rs). */
+  vendorApp?: boolean;
   updatedAtMs: number;
 }
 
@@ -247,7 +249,6 @@ export function openAppStore(file: AppStoreFile) {
 
 export const EVENT_BATTERY = "battery://update";
 export const EVENT_DEVICES = "devices://update";
-export const EVENT_OPEN_SETTINGS = "ui://open-settings";
 /** Carries the identity of the device whose settings to show. */
 export const EVENT_OPEN_DEVICE_SETTINGS = "ui://open-device-settings";
 

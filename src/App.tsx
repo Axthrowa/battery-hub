@@ -39,7 +39,7 @@ export default function App() {
   const { setCardImage, moveCardImage } = cardImages;
   const [statsId, setStatsId] = useState<string | null>(null);
   const [settingsId, setSettingsId] = useState<string | null>(null);
-  // The HUD's picture asks for one device's settings.
+  // The HUD's picture asks for one device's settings, the tray card for the app's ("").
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let gone = false;
@@ -47,7 +47,9 @@ export default function App() {
     // window was just rebuilt for it, and again on every event.
     const take = () =>
       void takePendingDeviceSettings().then((id) => {
-        if (id && !gone) setSettingsId(id);
+        if (gone || id == null) return;
+        if (id === "") setSettingsOpen(true);
+        else setSettingsId(id);
       });
     take();
     void onEvent(EVENT_OPEN_DEVICE_SETTINGS, take).then((fn) => {
@@ -74,7 +76,7 @@ export default function App() {
   const remembered = useRef(loadRemembered());
   const [rememberedVersion, setRememberedVersion] = useState(0);
   const openSettings = useCallback(() => setSettingsOpen(true), []);
-  const { reading, devices, refreshing, searching, refresh } = useDeviceStream(openSettings);
+  const { reading, devices, refreshing, searching, refresh } = useDeviceStream();
   const colours = useAutoArtwork(devices, logos, cardImages);
 
   // Saves are spaced out while polling; write the latest "last seen" times
