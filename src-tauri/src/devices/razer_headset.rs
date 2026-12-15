@@ -278,9 +278,8 @@ pub fn apply(product_id: u16, want: &HeadsetSettings) -> Result<HeadsetSettings,
     if let Some(level) = changed(&want.anc, &have.anc) {
         link.put(ANC, &[level])?;
     }
-    if let Some(muted) = changed(&want.mic_muted, &have.mic_muted) {
-        link.put(MIC_MUTED, &flag(muted))?;
-    }
+    // The mic's mute is read only: the BlackShark V2 HyperSpeed refuses
+    // 0xE9 both ways and Synapse never sends it; the headset's button rules.
     if let Some(level) = changed(&want.mic_sensitivity, &have.mic_sensitivity) {
         link.put(MIC_SENSITIVITY, &[level])?;
     }

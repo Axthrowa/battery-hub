@@ -29,6 +29,10 @@ export const PALETTES = [
   { id: "sakura", accent: "#f472b6", swatch: ["#3a1a2c", "#150b11"] },
   { id: "nord", accent: "#88c0d0", swatch: ["#3b4252", "#2a2f3a"] },
   { id: "synthwave", accent: "#22d3ee", swatch: ["#3b0f4f", "#0f2a4a"] },
+  { id: "arcade", accent: "#fb7185", swatch: ["#2a1438", "#0d0b1c"] },
+  { id: "carbon", accent: "#a3e635", swatch: ["#2a2a2a", "#0b0b0b"] },
+  { id: "royal", accent: "#fbbf24", swatch: ["#1b2650", "#080d1c"] },
+  { id: "crimson", accent: "#f87171", swatch: ["#3a1015", "#120708"] },
 ] as const;
 
 export type Palette = (typeof PALETTES)[number]["id"];

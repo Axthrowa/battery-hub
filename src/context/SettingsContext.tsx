@@ -44,7 +44,9 @@ export type InterfaceTheme =
   | "signal"
   | "folio"
   | "neon"
-  | "zen";
+  | "zen"
+  | "hud"
+  | "brutal";
 
 export interface Settings {
   locale: Locale;
@@ -371,7 +373,9 @@ function sanitize(raw: unknown): Settings {
       value.interfaceTheme === "signal" ||
       value.interfaceTheme === "folio" ||
       value.interfaceTheme === "neon" ||
-      value.interfaceTheme === "zen"
+      value.interfaceTheme === "zen" ||
+      value.interfaceTheme === "hud" ||
+      value.interfaceTheme === "brutal"
         ? value.interfaceTheme
         : DEFAULTS.interfaceTheme,
     palette: PALETTES.some((item) => item.id === value.palette) ? (value.palette as Palette) : DEFAULTS.palette,
