@@ -1,0 +1,624 @@
+// Copyright (c) 2026 AxthrowA. All rights reserved.
+//! The HUD's window: a layered Win32 popup on a thread of its own, drawn
+//! with Direct2D into a bitmap that `UpdateLayeredWindow` puts on screen, so
+//! the corners and the opacity are real transparency.
+//!
+//! - Drags anywhere move it (`HTCAPTION`); a device's picture is a button
+//!   when that device has settings.
+//! - It never takes the keyboard from a game (`WS_EX_NOACTIVATE`).
+//! - It repaints when told to (`redraw`), every 5 s while showing devices in
+//!   turn, and once a second only while a charging fill is climbing.
+//!
+//! The layout follows the web HUD it replaces, in its CSS pixels ("units"),
+//! scaled by the monitor's DPI.
+
+#[cfg(windows)]
+pub(crate) use imp::{close, is_open, open, redraw};
+
+#[cfg(not(windows))]
+mod fallback {
+    pub(crate) fn open(_place: tauri::PhysicalPosition<i32>) {}
+    pub(crate) fn close() {}
+    pub(crate) fn redraw() {}
+    pub(crate) fn is_open() -> bool {
+        false
+    }
+}
+#[cfg(not(windows))]
+pub(crate) use fallback::{close, is_open, open, redraw};
+
+#[cfg(windows)]
+mod imp {
+    use std::cell::RefCell;
+    use std::sync::atomic::{AtomicIsize, Ordering};
+
+    use tauri::PhysicalPosition;
+    use windows::core::w;
+    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+    use windows::Win32::Graphics::Direct2D::Common::{
+        D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
+    };
+    use windows::Win32::Graphics::Direct2D::{
+        D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+        D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_RENDER_TARGET_PROPERTIES,
+        D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
+    };
+    use windows::Win32::Graphics::DirectWrite::{
+        DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FACTORY_TYPE_SHARED,
+        DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_EXTRA_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
+        DWRITE_TEXT_METRICS,
+    };
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+    use windows::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject, AC_SRC_ALPHA,
+        AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP,
+    };
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, GetWindowRect, KillTimer,
+        LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW, SetCursor, SetTimer, SetWindowPos, ShowWindow,
+        TranslateMessage, UpdateLayeredWindow, HTCAPTION, HTCLIENT, IDC_HAND, IDC_SIZEALL, MA_NOACTIVATE, MSG,
+        SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOWNOACTIVATE, ULW_ALPHA, WM_APP, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
+        WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOVE, WM_NCHITTEST, WM_SETCURSOR, WM_TIMER,
+        WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    };
+
+    use crate::hud::{self, Row, View};
+    use crate::hud_art::{self, Art, BATTERY_ICON, PICTURE_H, PICTURE_W};
+
+    /// The window, or 0. Set by its thread, which owns it.
+    static HWND_NOW: AtomicIsize = AtomicIsize::new(0);
+    const WM_REDRAW: u32 = WM_APP + 1;
+    /// Not in the `windows` crate's WindowsAndMessaging module.
+    const WM_MOUSELEAVE: u32 = 0x02A3;
+    const TIMER_CYCLE: usize = 1;
+    const TIMER_CHARGE: usize = 2;
+    const CYCLE_MS: u32 = 5000;
+    const CHARGE_STEP_MS: u32 = 1000;
+
+    // Layout, in units (see `hud.css` before the move).
+    const BORDER: f32 = 1.0;
+    const PAD_Y: f32 = 3.0;
+    const PAD_X: f32 = 2.0;
+    const ROW_PAD_X: f32 = 2.0;
+    const ROW_H: f32 = 32.0;
+    const ROW_GAP: f32 = 2.0;
+    const GAP: f32 = 3.0;
+    const BATTERY_W: f32 = 38.0;
+    const BATTERY_H: f32 = 22.0;
+    const RADIUS: f32 = 12.0;
+    const FONT_SIZE: f32 = 12.0;
+
+    fn hwnd() -> Option<HWND> {
+        match HWND_NOW.load(Ordering::Acquire) {
+            0 => None,
+            raw => Some(HWND(raw as *mut _)),
+        }
+    }
+
+    pub(crate) fn is_open() -> bool {
+        hwnd().is_some()
+    }
+
+    pub(crate) fn redraw() {
+        if let Some(window) = hwnd() {
+            // SAFETY: posting to a window handle is safe even if it has just closed.
+            let _ = unsafe { PostMessageW(Some(window), WM_REDRAW, WPARAM(0), LPARAM(0)) };
+        }
+    }
+
+    pub(crate) fn close() {
+        if let Some(window) = hwnd() {
+            // SAFETY: as above.
+            let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        }
+    }
+
+    pub(crate) fn open(place: PhysicalPosition<i32>) {
+        if is_open() {
+            return;
+        }
+        // Claimed before the thread starts so two quick calls open one window.
+        if HWND_NOW.compare_exchange(0, -1, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            return;
+        }
+        std::thread::Builder::new()
+            .name("hud".into())
+            .spawn(move || {
+                if let Err(err) = run(place) {
+                    crate::devices::diagnostics::emit_line(&format!("[hud] could not open: {err}"));
+                }
+                HWND_NOW.store(0, Ordering::Release);
+            })
+            .ok();
+    }
+
+    /// Everything the window thread keeps between messages.
+    struct Painter {
+        target: ID2D1DCRenderTarget,
+        text: IDWriteFactory,
+        level_font: IDWriteTextFormat,
+        empty_font: IDWriteTextFormat,
+        /// Rows on screen now, and where their pictures are (units).
+        shown: Vec<(Row, D2D_RECT_F)>,
+        hovered: Option<usize>,
+        turn: usize,
+        step: u32,
+        cycling: bool,
+        charging: bool,
+    }
+
+    thread_local! {
+        static PAINTER: RefCell<Option<Painter>> = const { RefCell::new(None) };
+    }
+
+    fn run(place: PhysicalPosition<i32>) -> windows::core::Result<()> {
+        // SAFETY: plain Win32 window creation and a message loop on this thread.
+        unsafe {
+            let instance = GetModuleHandleW(None)?;
+            let class = w!("BatteryHubHud");
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(window_proc),
+                hInstance: instance.into(),
+                lpszClassName: class,
+                hCursor: LoadCursorW(None, IDC_SIZEALL)?,
+                ..Default::default()
+            };
+            // A second open after a close finds the class already there.
+            RegisterClassW(&wc);
+            let window = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                class,
+                w!("Battery Hub HUD"),
+                WS_POPUP,
+                place.x,
+                place.y,
+                40,
+                40,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )?;
+            let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let props = D2D1_RENDER_TARGET_PROPERTIES {
+                r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 0.0,
+                dpiY: 0.0,
+                usage: D2D1_RENDER_TARGET_USAGE_NONE,
+                minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+            };
+            let target = factory.CreateDCRenderTarget(&props)?;
+            let text: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let font = |weight| {
+                text.CreateTextFormat(
+                    w!("Segoe UI"),
+                    None,
+                    weight,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    FONT_SIZE,
+                    w!("en-us"),
+                )
+            };
+            let level_font = font(DWRITE_FONT_WEIGHT_EXTRA_BOLD)?;
+            let empty_font = font(DWRITE_FONT_WEIGHT_NORMAL)?;
+            PAINTER.with(|cell| {
+                *cell.borrow_mut() = Some(Painter {
+                    target,
+                    text,
+                    level_font,
+                    empty_font,
+                    shown: Vec::new(),
+                    hovered: None,
+                    turn: 0,
+                    step: 0,
+                    cycling: false,
+                    charging: false,
+                });
+            });
+            HWND_NOW.store(window.0 as isize, Ordering::Release);
+            paint(window);
+            let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            PAINTER.with(|cell| cell.borrow_mut().take());
+        }
+        Ok(())
+    }
+
+    fn color(rgb: u32, alpha: f32) -> D2D1_COLOR_F {
+        D2D1_COLOR_F {
+            r: ((rgb >> 16) & 255) as f32 / 255.0,
+            g: ((rgb >> 8) & 255) as f32 / 255.0,
+            b: (rgb & 255) as f32 / 255.0,
+            a: alpha,
+        }
+    }
+
+    fn rect(left: f32, top: f32, width: f32, height: f32) -> D2D_RECT_F {
+        D2D_RECT_F { left, top, right: left + width, bottom: top + height }
+    }
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().collect()
+    }
+
+    /// A text laid out with no wrapping, and its width in units.
+    fn layout(painter: &Painter, text: &str, format: &IDWriteTextFormat) -> Option<(IDWriteTextLayout, f32, f32)> {
+        // SAFETY: DirectWrite calls with a valid factory and format.
+        unsafe {
+            let layout = painter.text.CreateTextLayout(&wide(text), format, 1000.0, 100.0).ok()?;
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut metrics).ok()?;
+            Some((layout, metrics.widthIncludingTrailingWhitespace, metrics.height))
+        }
+    }
+
+    fn draw_art(target: &ID2D1RenderTarget, art: &Art, place: &D2D_RECT_F) {
+        // SAFETY: the bitmap is made from `art`'s own premultiplied BGRA rows.
+        unsafe {
+            let props = D2D1_BITMAP_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+            };
+            if let Ok(bitmap) = target.CreateBitmap(
+                D2D_SIZE_U { width: art.width, height: art.height },
+                Some(art.bgra.as_ptr().cast()),
+                art.width * 4,
+                &props,
+            ) {
+                target.DrawBitmap(&bitmap, Some(place), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
+            }
+        }
+    }
+
+    /// The rows the window shows now: one at a time in turn when cycling.
+    fn rows_now(view: &View, turn: usize) -> Vec<Row> {
+        if view.cycle && !view.rows.is_empty() {
+            view.rows.get(turn % view.rows.len()).cloned().into_iter().collect()
+        } else {
+            view.rows.clone()
+        }
+    }
+
+    /// Lay out, draw and put on screen. The window is resized to fit.
+    fn paint(window: HWND) {
+        let view = hud::view();
+        let (opacity, background) = hud::look();
+        let op = f32::from(opacity) / 100.0;
+        let (r, g, b) = ((background >> 16) & 255, (background >> 8) & 255, background & 255);
+        let light = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32 > 150.0;
+        // SAFETY: window and GDI/Direct2D calls on the window's own thread.
+        unsafe {
+            let scale = GetDpiForWindow(window).max(96) as f32 / 96.0;
+            PAINTER.with(|cell| {
+                let Ok(mut cell) = cell.try_borrow_mut() else { return };
+                let Some(painter) = cell.as_mut() else { return };
+                let rows = rows_now(&view, painter.turn);
+
+                // Size: the widest level text decides the width.
+                let min_text = layout(painter, "0000", &painter.level_font).map_or(28.0, |l| l.1);
+                let texts: Vec<_> = rows.iter().map(|row| layout(painter, &row.text, &painter.level_font)).collect();
+                let text_w = texts.iter().flatten().map(|l| l.1).fold(min_text, f32::max);
+                let empty = if rows.is_empty() { layout(painter, "—", &painter.empty_font) } else { None };
+                let left = BORDER + PAD_X + ROW_PAD_X;
+                let (width, height) = match &empty {
+                    Some((_, w, h)) => (BORDER * 2.0 + 12.0 + w, BORDER * 2.0 + 8.0 + h),
+                    None => {
+                        let n = rows.len() as f32;
+                        (
+                            left + PICTURE_W as f32 + GAP + BATTERY_W + GAP + text_w + ROW_PAD_X + PAD_X + BORDER,
+                            BORDER * 2.0 + PAD_Y * 2.0 + n * ROW_H + (n - 1.0) * ROW_GAP,
+                        )
+                    }
+                };
+                let px_w = (width * scale).ceil() as i32;
+                let px_h = (height * scale).ceil() as i32;
+
+                let screen = GetDC(None);
+                let memory = CreateCompatibleDC(Some(screen));
+                let info = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: px_w,
+                        biHeight: -px_h,
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB.0,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                let mut bits = std::ptr::null_mut();
+                let Ok(bitmap): windows::core::Result<HBITMAP> =
+                    CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0)
+                else {
+                    let _ = DeleteDC(memory);
+                    ReleaseDC(None, screen);
+                    return;
+                };
+                let old = SelectObject(memory, bitmap.into());
+
+                let target = &painter.target;
+                let bound = RECT { left: 0, top: 0, right: px_w, bottom: px_h };
+                if target.BindDC(memory, &bound).is_ok() {
+                    target.SetDpi(96.0 * scale, 96.0 * scale);
+                    target.BeginDraw();
+                    target.Clear(Some(&color(0, 0.0)));
+                    let plain: &ID2D1RenderTarget = target;
+                    let frame = D2D1_ROUNDED_RECT {
+                        rect: rect(BORDER / 2.0, BORDER / 2.0, width - BORDER, height - BORDER),
+                        radiusX: RADIUS,
+                        radiusY: RADIUS,
+                    };
+                    if let Ok(brush) = plain.CreateSolidColorBrush(&color(background, 0.92 * op), None) {
+                        plain.FillRoundedRectangle(&frame, &brush);
+                    }
+                    let edge = if light { color(0x14_1e_2d, 0.2 * op) } else { color(0xce_e2_f6, 0.16 * op) };
+                    if let Ok(brush) = plain.CreateSolidColorBrush(&edge, None) {
+                        plain.DrawRoundedRectangle(&frame, &brush, BORDER, None);
+                    }
+
+                    painter.shown.clear();
+                    painter.charging = false;
+                    if let Some((layout, w, h)) = &empty {
+                        let tint = if light { 0x4b_55_63 } else { 0x8b_9b_b4 };
+                        if let Ok(brush) = plain.CreateSolidColorBrush(&color(tint, 1.0), None) {
+                            let at = windows_numerics::Vector2 { X: (width - w) / 2.0, Y: (height - h) / 2.0 };
+                            plain.DrawTextLayout(at, layout, &brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+                        }
+                    }
+                    let batteries = hud_art::batteries();
+                    for (index, (row, text)) in rows.iter().zip(&texts).enumerate() {
+                        let top = BORDER + PAD_Y + index as f32 * (ROW_H + ROW_GAP) + 1.0;
+                        let picture = rect(left, top, PICTURE_W as f32, PICTURE_H as f32);
+                        if row.clickable && painter.hovered == Some(index) {
+                            if let Ok(brush) = plain.CreateSolidColorBrush(&color(0xff_ff_ff, 0.08), None) {
+                                let hover = D2D1_ROUNDED_RECT { rect: picture, radiusX: 6.0, radiusY: 6.0 };
+                                plain.FillRoundedRectangle(&hover, &brush);
+                            }
+                        }
+                        if let Some(art) = &row.art {
+                            draw_art(plain, art, &picture);
+                        }
+                        painter.shown.push((row.clone(), picture));
+
+                        // The app's battery, coloured up to the level and grey above it.
+                        let bx = left + PICTURE_W as f32 + GAP;
+                        let by = top + (PICTURE_H as f32 - BATTERY_H) / 2.0;
+                        let icon = rect(bx - 4.0, by - 12.0, BATTERY_ICON as f32, BATTERY_ICON as f32);
+                        plain.PushAxisAlignedClip(&rect(bx, by, BATTERY_W, BATTERY_H), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                        draw_art(plain, &batteries.empty, &icon);
+                        if let (Some(fill), Some(level)) = (batteries.fill(row.tone), row.level) {
+                            // Charging: the fill climbs from the level to full in three steps.
+                            let shown_level = if row.charging {
+                                painter.charging = true;
+                                let step = painter.step % 3;
+                                level + ((100 - level.min(100)) as u32 * step / 2) as u8
+                            } else {
+                                level
+                            };
+                            let reach = BATTERY_ICON as f32 * hud_art::fill_fraction(shown_level);
+                            plain.PushAxisAlignedClip(
+                                &rect(icon.left, icon.top, reach, BATTERY_ICON as f32),
+                                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                            );
+                            draw_art(plain, fill, &icon);
+                            plain.PopAxisAlignedClip();
+                        }
+                        plain.PopAxisAlignedClip();
+
+                        if let Some((layout, _, h)) = text {
+                            let mut tint = row.tone.color();
+                            if light {
+                                // The web HUD's brightness(0.62) on a light background.
+                                let dim = |c: u32| ((c as f32) * 0.62) as u32;
+                                tint = (dim((tint >> 16) & 255) << 16) | (dim((tint >> 8) & 255) << 8) | dim(tint & 255);
+                            }
+                            if let Ok(brush) = plain.CreateSolidColorBrush(&color(tint, 1.0), None) {
+                                let at = windows_numerics::Vector2 { X: bx + BATTERY_W + GAP, Y: top + (PICTURE_H as f32 - h) / 2.0 };
+                                plain.DrawTextLayout(at, layout, &brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+                            }
+                        }
+                    }
+                    let _ = target.EndDraw(None, None);
+                }
+
+                let mut at = RECT::default();
+                let _ = GetWindowRect(window, &mut at);
+                let size = SIZE { cx: px_w, cy: px_h };
+                let origin = POINT { x: 0, y: 0 };
+                let blend = BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    BlendFlags: 0,
+                    SourceConstantAlpha: 255,
+                    AlphaFormat: AC_SRC_ALPHA as u8,
+                };
+                let _ = UpdateLayeredWindow(
+                    window,
+                    Some(screen),
+                    None,
+                    Some(&size),
+                    Some(memory),
+                    Some(&origin),
+                    COLORREF(0),
+                    Some(&blend),
+                    ULW_ALPHA,
+                );
+                SelectObject(memory, old);
+                let _ = DeleteObject(bitmap.into());
+                let _ = DeleteDC(memory);
+                ReleaseDC(None, screen);
+
+                // Timers only while they have something to do.
+                let cycling = view.cycle && view.rows.len() > 1;
+                if cycling != painter.cycling {
+                    painter.cycling = cycling;
+                    if cycling {
+                        SetTimer(Some(window), TIMER_CYCLE, CYCLE_MS, None);
+                    } else {
+                        let _ = KillTimer(Some(window), TIMER_CYCLE);
+                    }
+                }
+                if painter.charging {
+                    SetTimer(Some(window), TIMER_CHARGE, CHARGE_STEP_MS, None);
+                } else {
+                    let _ = KillTimer(Some(window), TIMER_CHARGE);
+                    painter.step = 0;
+                }
+            });
+        }
+    }
+
+    /// The row whose clickable picture is under a point in window pixels.
+    fn picture_at(window: HWND, lparam: LPARAM, screen: bool) -> Option<(usize, String)> {
+        let (mut x, mut y) = ((lparam.0 & 0xffff) as i16 as f32, ((lparam.0 >> 16) & 0xffff) as i16 as f32);
+        // SAFETY: reading the window's own rectangle and DPI.
+        unsafe {
+            if screen {
+                let mut at = RECT::default();
+                let _ = GetWindowRect(window, &mut at);
+                x -= at.left as f32;
+                y -= at.top as f32;
+            }
+            let scale = GetDpiForWindow(window).max(96) as f32 / 96.0;
+            let (x, y) = (x / scale, y / scale);
+            PAINTER.with(|cell| {
+                // Not while a paint holds it: Windows can ask mid-paint.
+                let cell = cell.try_borrow().ok()?;
+                cell.as_ref()?.shown.iter().enumerate().find_map(|(index, (row, place))| {
+                    (row.clickable && x >= place.left && x < place.right && y >= place.top && y < place.bottom)
+                        .then(|| (index, row.id.clone()))
+                })
+            })
+        }
+    }
+
+    fn set_hover(window: HWND, hovered: Option<usize>) {
+        let changed = PAINTER.with(|cell| {
+            let Ok(mut cell) = cell.try_borrow_mut() else { return false };
+            let Some(painter) = cell.as_mut() else { return false };
+            let changed = painter.hovered != hovered;
+            painter.hovered = hovered;
+            changed
+        });
+        if changed {
+            paint(window);
+        }
+    }
+
+    unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        match message {
+            WM_NCHITTEST => {
+                if picture_at(window, lparam, true).is_some() {
+                    LRESULT(HTCLIENT as isize)
+                } else {
+                    LRESULT(HTCAPTION as isize)
+                }
+            }
+            WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+            WM_SETCURSOR => {
+                // SAFETY: a system cursor; the hand over a clickable picture.
+                unsafe {
+                    let over = (lparam.0 & 0xffff) as u32 == HTCLIENT;
+                    if let Ok(cursor) = LoadCursorW(None, if over { IDC_HAND } else { IDC_SIZEALL }) {
+                        SetCursor(Some(cursor));
+                    }
+                }
+                LRESULT(1)
+            }
+            WM_MOUSEMOVE => {
+                let mut track = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: window,
+                    dwHoverTime: 0,
+                };
+                // SAFETY: asks for WM_MOUSELEAVE on this window.
+                let _ = unsafe { TrackMouseEvent(&mut track) };
+                set_hover(window, picture_at(window, lparam, false).map(|(index, _)| index));
+                LRESULT(0)
+            }
+            WM_MOUSELEAVE => {
+                set_hover(window, None);
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                if let Some((_, id)) = picture_at(window, lparam, false) {
+                    hud::open_settings(id);
+                }
+                LRESULT(0)
+            }
+            WM_MOVE => {
+                let mut at = RECT::default();
+                // SAFETY: the window's own rectangle.
+                let _ = unsafe { GetWindowRect(window, &mut at) };
+                hud::moved(PhysicalPosition::new(at.left, at.top));
+                LRESULT(0)
+            }
+            WM_DPICHANGED => {
+                // SAFETY: Windows passes the suggested rectangle in lparam.
+                unsafe {
+                    let suggested = &*(lparam.0 as *const RECT);
+                    let _ = SetWindowPos(
+                        window,
+                        None,
+                        suggested.left,
+                        suggested.top,
+                        0,
+                        0,
+                        SWP_NOZORDER | SWP_NOACTIVATE | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE,
+                    );
+                }
+                paint(window);
+                LRESULT(0)
+            }
+            WM_TIMER => {
+                PAINTER.with(|cell| {
+                    if let Some(painter) = cell.try_borrow_mut().ok().as_mut().and_then(|cell| cell.as_mut()) {
+                        match wparam.0 {
+                            TIMER_CYCLE => painter.turn = painter.turn.wrapping_add(1),
+                            TIMER_CHARGE => painter.step = painter.step.wrapping_add(1),
+                            _ => {}
+                        }
+                    }
+                });
+                paint(window);
+                LRESULT(0)
+            }
+            WM_REDRAW => {
+                paint(window);
+                LRESULT(0)
+            }
+            WM_CLOSE => {
+                // SAFETY: the window's own thread destroys it.
+                let _ = unsafe { DestroyWindow(window) };
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                HWND_NOW.store(0, Ordering::Release);
+                // SAFETY: ends this thread's message loop.
+                unsafe { PostQuitMessage(0) };
+                LRESULT(0)
+            }
+            // SAFETY: everything else gets the default handling.
+            _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
+        }
+    }
+}

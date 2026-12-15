@@ -80,7 +80,6 @@
     "allow-game-profile-status",
     "allow-forget-detected-game",
     "allow-set-hud",
-    "allow-hud-config",
     "allow-set-tray-devices"
   ]
 }

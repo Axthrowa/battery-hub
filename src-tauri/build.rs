@@ -99,7 +99,6 @@ const APP_COMMANDS: &[&str] = &[
     "game_profile_status",
     "forget_detected_game",
     "set_hud",
-    "hud_config",
     "set_tray_devices",
 ];
 

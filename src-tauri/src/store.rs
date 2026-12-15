@@ -14,10 +14,11 @@ const SETTINGS_STORE_FILE: &str = "settings.json";
 const SETTINGS_KEY: &str = "settings";
 const SESSION_STORE_FILE: &str = "session.json";
 const SESSION_KEY: &str = "lastSession";
-/// Only these three user-facing stores may cross the WebView/Rust boundary.
+/// Only these four user-facing stores may cross the WebView/Rust boundary.
 /// Session state is written by Rust alone.
 const LOGOS_STORE_FILE: &str = "logos.json";
 const CARD_IMAGES_STORE_FILE: &str = "card-images.json";
+const BACKGROUNDS_STORE_FILE: &str = "backgrounds.json";
 const APP_STORE_MAX_BYTES: usize = 16 * 1024 * 1024;
 
 fn allowed_app_store(file: &str, key: &str) -> bool {
@@ -26,6 +27,7 @@ fn allowed_app_store(file: &str, key: &str) -> bool {
         (SETTINGS_STORE_FILE, SETTINGS_KEY)
             | (LOGOS_STORE_FILE, "logos")
             | (CARD_IMAGES_STORE_FILE, "cardImages")
+            | (BACKGROUNDS_STORE_FILE, "backgrounds")
     )
 }
 
@@ -59,9 +61,11 @@ pub(crate) fn app_store_set(
     {
         return Err("Store value exceeds the 16 MB limit".into());
     }
-    let store = app.store(file).map_err(|err| err.to_string())?;
+    let store = app.store(&file).map_err(|err| err.to_string())?;
     store.set(&key, value);
-    store.save().map_err(|err| err.to_string())
+    store.save().map_err(|err| err.to_string())?;
+    crate::hud::store_changed(&app, &file);
+    Ok(())
 }
 
 /// One value from the session store, which only Rust writes.

@@ -8,22 +8,18 @@ import "./styles.css";
 applyStoredTheme();
 
 const trayCard = window.location.hash === "#tray";
-const hud = window.location.hash === "#hud";
 const updateCard = window.location.hash === "#update";
 if (updateCard) document.documentElement.classList.add("is-update");
-// The HUD window is transparent: only its rows are painted.
-if (hud) document.documentElement.classList.add("is-hud");
 
-// Each window loads only its own code: the tray card and the HUD do not
-// parse the whole dashboard, so they open faster and stay lighter.
+// Each window loads only its own code: the tray card does not parse the
+// whole dashboard, so it opens faster and stays lighter. (The mini HUD is a
+// native window: src-tauri/src/hud_window.rs.)
 const View = lazy(() =>
   trayCard
     ? import("./components/TrayPopover").then((m) => ({ default: m.TrayPopover }))
-    : hud
-      ? import("./components/Hud").then((m) => ({ default: m.Hud }))
-      : updateCard
-        ? import("./components/UpdateCard").then((m) => ({ default: m.UpdateCard }))
-        : import("./App"),
+    : updateCard
+      ? import("./components/UpdateCard").then((m) => ({ default: m.UpdateCard }))
+      : import("./App"),
 );
 
 // The first frame is already in the right language; a failed fetch still renders.

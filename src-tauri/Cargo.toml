@@ -1,6 +1,6 @@
 [package]
 name = "battery-hub"
-version = "0.5.9"
+version = "0.6.0"
 description = "Battery Hub — multi-brand wireless battery monitor (Razer, Logitech, Ajazz, Soundcore)"
 authors = ["AxthrowA"]
 publish = false
@@ -75,8 +75,16 @@ windows = { version = "0.61", features = [
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_LibraryLoader",
   "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_HiDpi",
+  "Win32_Graphics_Gdi",
+  "Win32_Graphics_Direct2D",
+  "Win32_Graphics_Direct2D_Common",
+  "Win32_Graphics_DirectWrite",
+  "Win32_Graphics_Dxgi_Common",
 ] }
 windows-collections = "0.2"
+# Direct2D's points and matrices (the mini HUD); the version `windows` 0.61 uses.
+windows-numerics = "0.2"
 # The COM interface macro (IPolicyConfig in audio.rs) names this crate directly.
 windows-core = "0.61"
 # The WebView2 interfaces wry already uses, to ask the HUD's WebView for less

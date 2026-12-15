@@ -102,10 +102,10 @@ pub(crate) fn hide_tray_card(app: &AppHandle) {
         if TRAY_CARD_GENERATION.load(Ordering::Acquire) != generation {
             return;
         }
-        // With the HUD or the dashboard open, WebView2 runs anyway and the
-        // card shares its renderer: kept hidden it costs little, and the next
-        // right-click opens it at once instead of building a webview again.
-        if app.get_webview_window(crate::hud::HUD_LABEL).is_some() || app.get_webview_window("main").is_some() {
+        // With the dashboard open, WebView2 runs anyway and the card shares
+        // its renderer: kept hidden it costs little, and the next right-click
+        // opens it at once instead of building a webview again.
+        if app.get_webview_window("main").is_some() {
             return;
         }
         if let Some(window) = app.get_webview_window(TRAY_CARD_LABEL) {
@@ -394,6 +394,7 @@ pub(crate) fn apply_tray(app: &AppHandle, shared: &Shared) {
         .map(|snapshot| crate::notify::shown(shared, &snapshot));
     if let Some(snapshot) = &snapshot {
         apply_device_icons(app, shared, snapshot);
+        crate::hud::show_devices(app, &snapshot.devices);
     }
     let locale = shared.locale.locked().clone();
     let tip = tooltip_for(snapshot.as_ref(), &locale);

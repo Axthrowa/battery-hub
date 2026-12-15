@@ -17,6 +17,8 @@ mod game_profile;
 mod game_watch;
 mod history;
 mod hud;
+mod hud_art;
+mod hud_window;
 mod i18n;
 mod image_db;
 mod images;
@@ -385,16 +387,9 @@ pub fn run() {
             commands::game_profile_status,
             commands::forget_detected_game,
             hud::set_hud,
-            hud::hud_config,
             tray::set_tray_devices
         ])
         .on_window_event(|window, event| {
-            if window.label() == hud::HUD_LABEL {
-                if let WindowEvent::Moved(position) = event {
-                    hud::moved(*position);
-                }
-                return;
-            }
             if window.label() == TRAY_CARD_LABEL {
                 match event {
                     WindowEvent::Focused(true) => {

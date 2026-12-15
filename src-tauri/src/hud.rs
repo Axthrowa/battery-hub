@@ -1,18 +1,29 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 //! The mini HUD: a small always-on-top window with every device's level, to
 //! glance at while playing (borderless window games) or working. It can be
-//! dragged anywhere and remembers where; its opacity is a setting.
+//! dragged anywhere and remembers where; its opacity and colour are settings.
+//!
+//! It is a plain Win32 window drawn with Direct2D (`hud_window`), not a
+//! webview: it is the one window that stays open all day, and without it the
+//! WebView2 processes can close whenever the dashboard and tray card are.
+//! What it shows is decided here, from the tray process's own snapshot and
+//! the dashboard's stores, so it needs nothing from the frontend.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
+use serde_json::Value;
+use tauri::{AppHandle, PhysicalPosition};
+use tauri_plugin_store::StoreExt;
 
-pub(crate) const HUD_LABEL: &str = "hud";
-const EVENT_HUD_CONFIG: &str = "hud://config";
+use crate::devices::{DeviceKind, DeviceReading};
+use crate::hud_art::{self, Art, Tone};
+use crate::LockExt;
+
 const POSITION_KEY: &str = "hudPosition";
-const WIDTH: f64 = 210.0;
-const START_HEIGHT: f64 = 120.0;
+/// Roughly the HUD's width, for its first spot at the top right.
+const WIDTH: f64 = 140.0;
 const MARGIN: f64 = 24.0;
 
 /// Opacity in percent, 30–100.
@@ -23,6 +34,7 @@ static COLOR: AtomicU32 = AtomicU32::new(DEFAULT_COLOR);
 /// Where the HUD was last dragged, not yet written down. A drag fires dozens
 /// of moves a second; the spot is saved once, when the HUD or the app closes.
 static MOVED_TO: Mutex<Option<PhysicalPosition<i32>>> = Mutex::new(None);
+static APP: OnceLock<AppHandle> = OnceLock::new();
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,6 +52,301 @@ fn default_color() -> u32 {
 
 pub(crate) fn clamp_opacity(opacity: u8) -> u8 {
     opacity.clamp(30, 100)
+}
+
+/// All the chosen devices, only the one with the least battery left, or one at a time in turn.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Mode {
+    #[default]
+    All,
+    Lowest,
+    Cycle,
+}
+
+/// What the HUD takes from the dashboard's settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct HudSettings {
+    pub(crate) mode: Mode,
+    /// Devices left out of the HUD (Settings → Appearance).
+    pub(crate) left_out: Vec<String>,
+    /// The dashboard's order: pinned cards first, hidden cards nowhere.
+    pub(crate) pinned: Vec<String>,
+    pub(crate) hidden: Vec<String>,
+}
+
+impl HudSettings {
+    pub(crate) fn from_value(settings: &Value) -> Self {
+        let strings = |key: &str| -> Vec<String> {
+            settings
+                .get(key)
+                .and_then(Value::as_array)
+                .map(|list| list.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                .unwrap_or_default()
+        };
+        Self {
+            mode: match settings.get("hudMode").and_then(Value::as_str) {
+                Some("lowest") => Mode::Lowest,
+                Some("cycle") => Mode::Cycle,
+                _ => Mode::All,
+            },
+            left_out: strings("hudHidden"),
+            pinned: strings("pinnedDevices"),
+            hidden: settings
+                .get("hiddenDevices")
+                .and_then(Value::as_object)
+                .map(|map| map.keys().cloned().collect())
+                .unwrap_or_default(),
+        }
+    }
+}
+
+fn is_generic_model(model: &str) -> bool {
+    let value = model.trim().to_lowercase();
+    value.chars().count() < 2
+        || matches!(
+            value.as_str(),
+            "device"
+                | "bluetooth device"
+                | "wireless device"
+                | "wireless mouse"
+                | "wireless keyboard"
+                | "bluetooth mouse"
+                | "bluetooth keyboard"
+                | "hid battery device"
+                | "usb gaming mouse"
+        )
+        || value.contains("receiver")
+        || value.contains("dongle")
+}
+
+/// Brand and model, as the dashboard names a card (`src/lib/identity.ts`).
+pub(crate) fn identity(device: &DeviceReading) -> String {
+    let model = if device.model.is_empty() { &device.product } else { &device.model };
+    let model = model.trim();
+    if !is_generic_model(model) {
+        return format!("{} {model}", device.brand_label);
+    }
+    if !device.device_id.is_empty() {
+        return device.device_id.clone();
+    }
+    if !model.is_empty() {
+        return model.to_owned();
+    }
+    device.product.trim().to_owned()
+}
+
+/// The card-picture key for a name (`src/lib/imageMap.ts`).
+pub(crate) fn image_key(name: &str) -> String {
+    name.to_lowercase().chars().filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit()).collect()
+}
+
+/// The devices the HUD draws, in the dashboard's order. `Cycle` keeps them
+/// all; the window takes one at a time.
+pub(crate) fn chosen<'a>(devices: &'a [DeviceReading], settings: &HudSettings) -> Vec<&'a DeviceReading> {
+    let (mut top, mut rest) = (Vec::new(), Vec::new());
+    for device in devices.iter().filter(|device| device.ok) {
+        let id = identity(device);
+        if settings.hidden.contains(&id) || settings.left_out.contains(&id) {
+            continue;
+        }
+        if settings.pinned.contains(&id) {
+            top.push(device);
+        } else {
+            rest.push(device);
+        }
+    }
+    top.append(&mut rest);
+    if settings.mode != Mode::Lowest {
+        return top;
+    }
+    let lowest = top
+        .iter()
+        .filter(|device| device.percent.is_some())
+        .min_by_key(|device| device.percent)
+        .or(top.first())
+        .copied();
+    lowest.into_iter().collect()
+}
+
+/// "84%", "~84%" inside an estimated step, "—" without a level; a bolt while charging.
+pub(crate) fn level_text(device: &DeviceReading) -> String {
+    let bolt = if device.charging && !device.full { "⚡" } else { "" };
+    let level = match device.percent {
+        None => "—".to_owned(),
+        Some(percent) => {
+            let estimated = device.percent_range.is_some_and(|[low, high]| low != high) && !device.full;
+            format!("{}{percent}%", if estimated { "~" } else { "" })
+        }
+    };
+    format!("{bolt}{level}")
+}
+
+/// Whether the device settings window has anything for it (`src/lib/capabilities.ts`).
+pub(crate) fn has_settings(device: &DeviceReading) -> bool {
+    device.mouse_config.is_some()
+        || device.firmware.is_some()
+        || device.vendor_app
+        || (device.kind == DeviceKind::Headset && device.history_key.is_some())
+}
+
+/// One line of the HUD, ready to draw.
+#[derive(Debug, Clone)]
+pub(crate) struct Row {
+    /// The card identity: what a click on the picture opens.
+    pub(crate) id: String,
+    pub(crate) art: Option<Arc<Art>>,
+    pub(crate) level: Option<u8>,
+    pub(crate) text: String,
+    pub(crate) tone: Tone,
+    /// The fill climbs while charging.
+    pub(crate) charging: bool,
+    pub(crate) clickable: bool,
+}
+
+/// Everything the window draws.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct View {
+    pub(crate) rows: Vec<Row>,
+    pub(crate) cycle: bool,
+}
+
+pub(crate) fn view() -> View {
+    VIEW.locked().clone()
+}
+
+pub(crate) fn look() -> (u8, u32) {
+    (OPACITY.load(Ordering::Relaxed), COLOR.load(Ordering::Relaxed))
+}
+
+static VIEW: Mutex<View> = Mutex::new(View { rows: Vec::new(), cycle: false });
+static SETTINGS: Mutex<Option<HudSettings>> = Mutex::new(None);
+static DEVICES: Mutex<Vec<DeviceReading>> = Mutex::new(Vec::new());
+/// Card pictures by `image_key`: whether it is a cutout (PNG/WebP), and the picture.
+type Cards = HashMap<String, (bool, Arc<Art>)>;
+static CARDS: Mutex<Option<Cards>> = Mutex::new(None);
+/// Catalogue pictures and Windows thumbnails by source; `None` for one that would not load.
+static SOURCES: Mutex<Option<HashMap<String, Option<Arc<Art>>>>> = Mutex::new(None);
+const MAX_SOURCES: usize = 64;
+
+fn cutout(uri: &str) -> bool {
+    uri.starts_with("data:image/png") || uri.starts_with("data:image/webp")
+}
+
+/// A catalogue picture (`/devices/…` inside the app) or a `data:` URI.
+fn source_art(app: &AppHandle, source: &str) -> Option<Arc<Art>> {
+    // A data URI is keyed by its length and tail rather than kept whole.
+    let key = if source.starts_with("data:") {
+        format!("{}:{}", source.len(), source.get(source.len().saturating_sub(32)..).unwrap_or(source))
+    } else {
+        source.to_owned()
+    };
+    let mut cache = SOURCES.locked();
+    let cache = cache.get_or_insert_with(HashMap::new);
+    if let Some(found) = cache.get(&key) {
+        return found.clone();
+    }
+    let bytes = if source.starts_with("data:") {
+        hud_art::data_uri_bytes(source)
+    } else if let Some(path) = source.strip_prefix('/') {
+        app.asset_resolver().get(path.to_owned()).map(|asset| asset.bytes)
+    } else {
+        None
+    };
+    let art = bytes.and_then(|bytes| hud_art::picture(&bytes)).map(Arc::new);
+    if cache.len() >= MAX_SOURCES {
+        cache.clear();
+    }
+    cache.insert(key, art.clone());
+    art
+}
+
+/// The picture the web HUD showed: the device's own cutout, the catalogue
+/// cutout, any card photo, then Windows' thumbnail for an unknown kind.
+fn art_for(app: &AppHandle, device: &DeviceReading, cards: &Cards) -> Option<Arc<Art>> {
+    let card = cards.get(&image_key(&identity(device)));
+    if let Some((true, art)) = card {
+        return Some(art.clone());
+    }
+    if let Some(art) = device.catalog_image.as_deref().and_then(|source| source_art(app, source)) {
+        return Some(art);
+    }
+    if let Some((_, art)) = card {
+        return Some(art.clone());
+    }
+    if device.kind == DeviceKind::Device {
+        return device.image.as_deref().and_then(|source| source_art(app, source));
+    }
+    None
+}
+
+fn read_settings(app: &AppHandle) -> HudSettings {
+    app.store("settings.json")
+        .ok()
+        .and_then(|store| store.get("settings"))
+        .map(|value| HudSettings::from_value(&value))
+        .unwrap_or_default()
+}
+
+fn read_cards(app: &AppHandle) -> Cards {
+    let Some(Value::Object(map)) = app.store("card-images.json").ok().and_then(|store| store.get("cardImages")) else {
+        return HashMap::new();
+    };
+    map.iter()
+        .filter_map(|(key, uri)| {
+            let uri = uri.as_str()?;
+            let art = hud_art::picture(&hud_art::data_uri_bytes(uri)?)?;
+            Some((key.clone(), (cutout(uri), Arc::new(art))))
+        })
+        .collect()
+}
+
+/// Work out the rows again and have the window draw them.
+fn rebuild(app: &AppHandle) {
+    let settings = SETTINGS.locked().get_or_insert_with(|| read_settings(app)).clone();
+    let mut cards = CARDS.locked();
+    let cards = cards.get_or_insert_with(|| read_cards(app));
+    let devices = DEVICES.locked().clone();
+    let rows = chosen(&devices, &settings)
+        .into_iter()
+        .map(|device| Row {
+            id: identity(device),
+            art: art_for(app, device, cards),
+            level: device.percent,
+            text: level_text(device),
+            tone: Tone::of(device.percent),
+            charging: device.charging && !device.full && device.percent.is_some(),
+            clickable: has_settings(device),
+        })
+        .collect();
+    *VIEW.locked() = View { rows, cycle: settings.mode == Mode::Cycle };
+    crate::hud_window::redraw();
+}
+
+/// A new snapshot: the tray process calls this with what the tray shows.
+pub(crate) fn show_devices(app: &AppHandle, devices: &[DeviceReading]) {
+    *DEVICES.locked() = devices.to_vec();
+    if crate::hud_window::is_open() {
+        rebuild(app);
+    }
+}
+
+/// The dashboard saved one of its stores.
+pub(crate) fn store_changed(app: &AppHandle, file: &str) {
+    match file {
+        "settings.json" => *SETTINGS.locked() = None,
+        "card-images.json" => *CARDS.locked() = None,
+        _ => return,
+    }
+    if crate::hud_window::is_open() {
+        rebuild(app);
+    }
+}
+
+/// A click on a device's picture: the dashboard with that device's settings.
+pub(crate) fn open_settings(id: String) {
+    if let Some(app) = APP.get() {
+        tauri::async_runtime::spawn(crate::commands::open_device_settings(app.clone(), id));
+    }
 }
 
 /// A saved spot is used only while some screen still contains it.
@@ -64,73 +371,43 @@ fn default_position(app: &AppHandle) -> Option<PhysicalPosition<i32>> {
 
 /// Open or close the HUD to match the setting.
 pub(crate) fn apply(app: &AppHandle, config: HudConfig) {
+    let _ = APP.set(app.clone());
     OPACITY.store(clamp_opacity(config.opacity), Ordering::Relaxed);
     COLOR.store(config.color & 0xff_ff_ff, Ordering::Relaxed);
-    let existing = app.get_webview_window(HUD_LABEL);
-    match (config.enabled, existing) {
-        (true, Some(window)) => {
-            let _ = window.emit(EVENT_HUD_CONFIG, current());
+    if config.enabled {
+        if !crate::hud_window::is_open() {
+            let place = saved_position(app).or_else(|| default_position(app)).unwrap_or(PhysicalPosition::new(0, 0));
+            crate::hud_window::open(place);
         }
-        (true, None) => {
-            let place = saved_position(app).or_else(|| default_position(app));
-            let mut builder = WebviewWindowBuilder::new(app, HUD_LABEL, WebviewUrl::App("index.html#hud".into()))
-                .additional_browser_args(&crate::browser_args())
-                .title("Battery Hub HUD")
-                .inner_size(WIDTH, START_HEIGHT)
-                .decorations(false)
-                .transparent(true)
-                .shadow(false)
-                .always_on_top(true)
-                .skip_taskbar(true)
-                .resizable(false)
-                .focused(false)
-                .visible(true);
-            if let Some(place) = place {
-                builder = builder.position(f64::from(place.x), f64::from(place.y));
-            }
-            match builder.build() {
-                Ok(window) => ask_for_little_memory(&window),
-                Err(err) => crate::devices::diagnostics::emit_line(&format!("[hud] could not open: {err}")),
-            }
-        }
-        (false, Some(window)) => {
-            save_position(app);
-            let _ = window.close();
-        }
-        (false, None) => {}
+        rebuild(app);
+    } else if crate::hud_window::is_open() {
+        save_position(app);
+        crate::hud_window::close();
+        // Nothing to draw: the pictures can go until it opens again.
+        *CARDS.locked() = None;
+        *SOURCES.locked() = None;
     }
-}
-
-pub(crate) fn current() -> HudConfig {
-    HudConfig { enabled: true, opacity: OPACITY.load(Ordering::Relaxed), color: COLOR.load(Ordering::Relaxed) }
 }
 
 /// Remember where the HUD was dragged to; `save_position` writes it.
 pub(crate) fn moved(position: PhysicalPosition<i32>) {
-    *MOVED_TO.lock().unwrap_or_else(|e| e.into_inner()) = Some(position);
+    *MOVED_TO.locked() = Some(position);
 }
 
 /// Write down a spot the HUD was dragged to since the last write.
 pub(crate) fn save_position(app: &AppHandle) {
-    let Some(position) = MOVED_TO.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    let Some(position) = MOVED_TO.locked().take() else { return };
     crate::store::session_set(app, POSITION_KEY, serde_json::json!({ "x": position.x, "y": position.y }));
 }
 
-/// Settings → Appearance: the switch and the opacity. Async: on Windows a
-/// window built inside a synchronous command deadlocks the app (tauri#4121).
+/// Settings → Appearance: the switch, the opacity and the colour.
 #[tauri::command(async)]
 pub(crate) fn set_hud(app: AppHandle, config: HudConfig) {
     apply(&app, config);
 }
 
-/// The HUD asks its opacity when it opens.
-#[tauri::command]
-pub(crate) fn hud_config() -> HudConfig {
-    current()
-}
-
-/// The HUD stays on screen for hours and only redraws a few rows: WebView2's
-/// low memory target lets it drop caches a busy page would keep.
+/// The tray card stays on screen for a while and only redraws a few rows:
+/// WebView2's low memory target lets it drop caches a busy page would keep.
 #[cfg(windows)]
 pub(crate) fn ask_for_little_memory(window: &tauri::WebviewWindow) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW};
@@ -154,11 +431,46 @@ pub(crate) fn ask_for_little_memory(_window: &tauri::WebviewWindow) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::devices::Brand;
+
+    fn device(model: &str, percent: u8) -> DeviceReading {
+        DeviceReading::ok(Brand::new("Logitech"), model, "2.4 GHz", percent, false)
+    }
 
     #[test]
     fn opacity_stays_readable() {
         assert_eq!(clamp_opacity(0), 30);
         assert_eq!(clamp_opacity(85), 85);
         assert_eq!(clamp_opacity(255), 100);
+    }
+
+    #[test]
+    fn the_hud_follows_the_dashboards_order_and_its_own_choices() {
+        let devices = vec![device("PRO X2", 78), device("G915", 16), device("G PRO", 92)];
+        let names = |list: Vec<&DeviceReading>| list.iter().map(|d| d.model.clone()).collect::<Vec<_>>();
+        let mut settings = HudSettings::from_value(&serde_json::json!({
+            "pinnedDevices": ["Logitech G PRO"],
+            "hiddenDevices": { "Logitech G915": "" },
+        }));
+        assert_eq!(names(chosen(&devices, &settings)), ["G PRO", "PRO X2"]);
+        settings.left_out = vec!["Logitech PRO X2".into()];
+        assert_eq!(names(chosen(&devices, &settings)), ["G PRO"]);
+        settings = HudSettings { mode: Mode::Lowest, ..HudSettings::default() };
+        assert_eq!(names(chosen(&devices, &settings)), ["G915"]);
+        assert_eq!(HudSettings::from_value(&serde_json::json!({ "hudMode": "cycle" })).mode, Mode::Cycle);
+    }
+
+    #[test]
+    fn names_and_levels_match_the_dashboard() {
+        let mut mouse = device("PRO X2", 78);
+        assert_eq!(identity(&mouse), "Logitech PRO X2");
+        assert_eq!(image_key("Logitech PRO X2"), "logitechprox2");
+        assert_eq!(level_text(&mouse), "78%");
+        mouse.charging = true;
+        mouse.percent_range = Some([70, 80]);
+        assert_eq!(level_text(&mouse), "⚡~78%");
+        mouse.model = "USB Receiver".into();
+        mouse.device_id = "046d:c54d".into();
+        assert_eq!(identity(&mouse), "046d:c54d");
     }
 }

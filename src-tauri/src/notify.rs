@@ -303,6 +303,13 @@ pub(crate) fn can_alert_for(device: &DeviceReading) -> bool {
     !product.contains("receiver") && !product.contains("dongle")
 }
 
+/// The level a low-battery warning may judge: none while the device charges,
+/// since the cable is already in. Treated like a failed read, so a warning
+/// already given is not repeated when it is unplugged still low.
+fn alert_level(device: &DeviceReading) -> Option<u8> {
+    device.percent.filter(|_| can_alert_for(device) && !device.charging)
+}
+
 /// Tell Windows who `com.axthrowa.battery-hub` is.
 ///
 /// Toasts are addressed by AppUserModelID, and an unpackaged app has to say
@@ -598,7 +605,7 @@ pub(crate) fn notify_low_battery(app: &AppHandle, shared: &Shared, snapshot: &De
     for (device, threshold) in snapshot.devices.iter().zip(thresholds) {
         let key = device_state_key(device);
         seen.insert(key.clone());
-        let percent = device.percent.filter(|_| can_alert_for(device));
+        let percent = alert_level(device);
         let alert = alerts.entry(key.clone()).or_default();
         if in_game {
             // The ordinary warning waits for the game to end; only a device
@@ -873,6 +880,17 @@ mod tests {
         assert!(!low_battery_due(&mut alert, Some(20), 20));
         assert!(!low_battery_due(&mut alert, Some(19), 20));
         assert!(low_battery_due(&mut alert, Some(19), 20));
+    }
+
+    #[test]
+    fn a_charging_device_is_not_warned_about() {
+        let mut mouse = DeviceReading::ok(devices::Brand::new("Logitech"), "PRO X2", "2.4 GHz", 12, true);
+        assert_eq!(alert_level(&mouse), None);
+        let mut alert = LowBatteryAlert::default();
+        assert!(!low_battery_due(&mut alert, alert_level(&mouse), 20));
+        assert!(!low_battery_due(&mut alert, alert_level(&mouse), 20));
+        mouse.charging = false;
+        assert_eq!(alert_level(&mouse), Some(12));
     }
 
     #[test]
