@@ -38,9 +38,11 @@ const INTERFACE_THEMES = [
   { id: "folio", labelKey: "uiFolio", hintKey: "uiFolioHint" },
   { id: "neon", labelKey: "uiNeon", hintKey: "uiNeonHint" },
   { id: "zen", labelKey: "uiZen", hintKey: "uiZenHint" },
+  { id: "hud", labelKey: "uiHud", hintKey: "uiHudHint" },
+  { id: "brutal", labelKey: "uiBrutal", hintKey: "uiBrutalHint" },
 ] as const satisfies ReadonlyArray<{
   id: InterfaceTheme;
-  labelKey: "uiClassic" | "uiGlass" | "uiStudio" | "uiCompact" | "uiMosaic" | "uiSignal" | "uiFolio" | "uiNeon" | "uiZen";
+  labelKey: "uiClassic" | "uiGlass" | "uiStudio" | "uiCompact" | "uiMosaic" | "uiSignal" | "uiFolio" | "uiNeon" | "uiZen" | "uiHud" | "uiBrutal";
   hintKey:
     | "uiClassicHint"
     | "uiGlassHint"
@@ -50,7 +52,9 @@ const INTERFACE_THEMES = [
     | "uiSignalHint"
     | "uiFolioHint"
     | "uiNeonHint"
-    | "uiZenHint";
+    | "uiZenHint"
+    | "uiHudHint"
+    | "uiBrutalHint";
 }>;
 
 const PALETTE_LABEL: Record<Palette, `palette${Capitalize<Palette>}`> = {
@@ -61,6 +65,10 @@ const PALETTE_LABEL: Record<Palette, `palette${Capitalize<Palette>}`> = {
   sakura: "paletteSakura",
   nord: "paletteNord",
   synthwave: "paletteSynthwave",
+  arcade: "paletteArcade",
+  carbon: "paletteCarbon",
+  royal: "paletteRoyal",
+  crimson: "paletteCrimson",
 };
 
 /** HUD backgrounds offered beside the free colour picker. */

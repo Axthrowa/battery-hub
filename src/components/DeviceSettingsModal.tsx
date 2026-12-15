@@ -468,10 +468,15 @@ function RazerHeadsetSection({ productId }: { productId: number }) {
     }
   };
 
-  const toggle = (key: keyof RazerHeadsetSettings, label: string, hint?: string) =>
+  const toggle = (key: keyof RazerHeadsetSettings, label: string, hint?: string, readOnly = false) =>
     typeof draft[key] === "boolean" ? (
       <label className="device-settings-toggle">
-        <input type="checkbox" checked={draft[key] as boolean} onChange={(event) => change({ [key]: event.target.checked })} />
+        <input
+          type="checkbox"
+          checked={draft[key] as boolean}
+          disabled={readOnly}
+          onChange={(event) => change({ [key]: event.target.checked })}
+        />
         <span>
           {label}
           {hint ? <small>{hint}</small> : null}
@@ -554,7 +559,11 @@ function RazerHeadsetSection({ productId }: { productId: number }) {
         </label>
       ) : null}
 
-      {toggle("sidetone", t("headsetSidetone"), t("headsetSidetoneHint"))}
+      {toggle(
+        "sidetone",
+        t("headsetSidetone"),
+        draft.sidetone && draft.micMuted ? t("headsetSidetoneMuted") : t("headsetSidetoneHint"),
+      )}
       {draft.sidetoneLevel != null ? (
         <label className="mouse-slider">
           <span>{t("headsetSidetoneLevel")}</span>
@@ -571,7 +580,8 @@ function RazerHeadsetSection({ productId }: { productId: number }) {
         </label>
       ) : null}
 
-      {toggle("micMuted", t("headsetMicMuted"))}
+      {/* Razer headsets refuse a mute sent over USB; only their own button changes it. */}
+      {toggle("micMuted", t("headsetMicMuted"), t("headsetMicMutedHint"), true)}
       {draft.micSensitivity != null ? (
         <label className="device-settings-row">
           <span>{t("headsetMicSensitivity")}</span>
