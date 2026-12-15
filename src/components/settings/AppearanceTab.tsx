@@ -302,7 +302,7 @@ export function AppearanceTab() {
   );
 }
 
-/** Which devices the HUD shows: all the chosen ones, or only the lowest battery. */
+/** Which devices the HUD shows: all the chosen ones, only the lowest battery, or one at a time. */
 function HudDevicePicker() {
   const { t } = useTranslation();
   const { settings, update } = useSettings();
@@ -310,13 +310,13 @@ function HudDevicePicker() {
   useEffect(() => {
     void lastDevices().then((snapshot) => setDevices(snapshot?.devices.filter((device) => device.ok) ?? []));
   }, []);
-  const lowest = settings.hudMode === "lowest";
+
   return (
     <div className="mt-2 grid gap-2 rounded-xl border border-white/5 bg-ink-800/60 px-3 py-2 text-xs text-neutral-300">
       <div className="flex items-center justify-between gap-3">
         <span>{t("hudShows")}</span>
         <div className="flex gap-1" role="group" aria-label={t("hudShows")}>
-          {(["all", "lowest"] as const).map((mode) => (
+          {(["all", "lowest", "cycle"] as const).map((mode) => (
             <button
               key={mode}
               type="button"
@@ -326,12 +326,16 @@ function HudDevicePicker() {
                 settings.hudMode === mode ? "bg-[var(--color-accent)] text-black" : "bg-white/5 hover:bg-white/10"
               }`}
             >
-              {t(mode === "all" ? "hudShowsChosen" : "hudShowsLowest")}
+              {t(mode === "all" ? "hudShowsChosen" : mode === "lowest" ? "hudShowsLowest" : "hudShowsCycle")}
             </button>
           ))}
         </div>
       </div>
-      {lowest ? <span className="text-[10px] text-neutral-500">{t("hudShowsLowestHint")}</span> : null}
+      {settings.hudMode !== "all" ? (
+        <span className="text-[10px] text-neutral-500">
+          {t(settings.hudMode === "lowest" ? "hudShowsLowestHint" : "hudShowsCycleHint")}
+        </span>
+      ) : null}
       {devices.length > 0 ? (
         <div className="grid gap-1">
           {devices.map((device) => {

@@ -62,6 +62,8 @@ const tr = {
   hudShowsChosen: "Seçtiklerim",
   hudShowsLowest: "En düşük pil",
   hudShowsLowestHint: "Yalnızca seçili cihazlardan pili en az olan görünür.",
+  hudShowsCycle: "Sırayla",
+  hudShowsCycleHint: "Seçili cihazlar 5 saniyede bir sırayla tek tek görünür.",
   updateDownloading: "İndiriliyor… %{{percent}}",
   updateCheckFailedShort: "Denetlenemedi",
   updateUpToDateShort: "Güncel",

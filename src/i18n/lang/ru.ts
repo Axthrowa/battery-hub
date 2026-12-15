@@ -64,6 +64,8 @@ const ru: Record<keyof typeof tr, string> = {
   hudShowsChosen: "Выбранные",
   hudShowsLowest: "Самый низкий заряд",
   hudShowsLowestHint: "Показывается только отмеченное устройство с наименьшим зарядом.",
+  hudShowsCycle: "По очереди",
+  hudShowsCycleHint: "Отмеченные устройства показываются по очереди, по 5 секунд.",
   updateDownloading: "Загрузка… {{percent}}%",
   updateCheckFailedShort: "Не удалось проверить",
   updateUpToDateShort: "Актуально",

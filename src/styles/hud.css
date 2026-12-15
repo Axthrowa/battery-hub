@@ -57,4 +57,12 @@ html.is-hud, html.is-hud body, html.is-hud #root { background: transparent !impo
 .hud-battery[data-tone="fair"] img:last-child { filter: hue-rotate(-75deg) saturate(1.3); }
 .hud-battery[data-tone="poor"] img:last-child { filter: hue-rotate(-115deg) saturate(1.6); }
 .hud-battery[data-tone="none"] img:last-child { display: none; }
+/* Charging: the fill climbs from the level to full and starts over. Stepped,
+   so the HUD repaints about once a second instead of every frame. Kept under
+   reduced motion: it is the charging status itself, and Windows reports
+   reduced motion whenever its animation effects are off. */
+.hud-battery[data-charging] img:last-child { animation: hud-charge 3s steps(3, jump-none) infinite; }
+@keyframes hud-charge {
+  to { clip-path: inset(17% 0 0 0); }
+}
 .hud-level { min-width: 4ch; white-space: nowrap; color: var(--level-color); font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums; text-align: left; }

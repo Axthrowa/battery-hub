@@ -20,6 +20,16 @@ describe("hudDevices", () => {
     expect(hudDevices(devices, id, ["keyboard"], "lowest").map(id)).toEqual(["mouse"]);
   });
 
+  it("shows one device at a time in turn", () => {
+    expect([0, 1, 2, 3].map((turn) => hudDevices(devices, id, ["headset"], "cycle", turn).map(id))).toEqual([
+      ["mouse"],
+      ["keyboard"],
+      ["speaker"],
+      ["mouse"],
+    ]);
+    expect(hudDevices([], id, [], "cycle", 3)).toEqual([]);
+  });
+
   it("falls back to the first device when none reports a level", () => {
     expect(hudDevices([{ id: "a", percent: null }, { id: "b", percent: null }], id, [], "lowest").map(id)).toEqual(["a"]);
     expect(hudDevices([], id, [], "lowest")).toEqual([]);
