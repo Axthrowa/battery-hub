@@ -33,6 +33,8 @@ COPY src-tauri ./src-tauri
 # The device catalogue and the product-image index are compiled into the
 # binary with include_str!.
 COPY public/device-catalog.json public/product-images.json ./public/
+# A test reads the signed battery-query rules the release ships.
+COPY catalog/device-queries.json ./catalog/
 COPY --from=frontend /app/dist ./dist
 # The GNU linker cannot produce the staticlib and cdylib the MSVC bundle asks
 # for, so the library is built as a plain rlib and only the binary is linked.
