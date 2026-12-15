@@ -443,11 +443,23 @@ pub(crate) async fn open_dashboard_settings(app: AppHandle) {
     let _ = app.emit(EVENT_OPEN_SETTINGS, ());
 }
 
+/// The device whose settings the dashboard should open. Kept until the
+/// dashboard takes it: a dashboard closed to the tray is rebuilt by
+/// `show_main_window`, and an event sent before it has loaded is lost.
+static PENDING_DEVICE_SETTINGS: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 /// The HUD's picture: bring up the dashboard with that device's settings.
 #[tauri::command]
 pub(crate) async fn open_device_settings(app: AppHandle, id: String) {
+    *PENDING_DEVICE_SETTINGS.locked() = Some(id);
     show_main_window(&app);
-    let _ = app.emit(EVENT_OPEN_DEVICE_SETTINGS, id);
+    let _ = app.emit(EVENT_OPEN_DEVICE_SETTINGS, ());
+}
+
+/// The dashboard asks on load and on `EVENT_OPEN_DEVICE_SETTINGS`.
+#[tauri::command]
+pub(crate) fn take_pending_device_settings() -> Option<String> {
+    PENDING_DEVICE_SETTINGS.locked().take()
 }
 
 #[tauri::command]

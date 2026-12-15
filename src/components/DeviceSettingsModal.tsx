@@ -3,7 +3,16 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useDialog } from "../hooks/useDialog";
 import { useSettings } from "../context/SettingsContext";
-import { audioOutputs, razerHeadsetSettings, setMouseSetting, setRazerHeadsetSettings } from "../lib/bridge";
+import {
+  audioOutputs,
+  firmwareStatus,
+  openVendorApp,
+  razerHeadsetSettings,
+  setMouseSetting,
+  setRazerHeadsetSettings,
+  startFirmwareUpdate,
+} from "../lib/bridge";
+import type { FirmwareInfo } from "../lib/bridge";
 import type {
   AnalogButton,
   AnalogChange,
@@ -14,6 +23,7 @@ import type {
   RazerHeadsetSettings,
 } from "../lib/bridge";
 import { deviceCapabilities } from "../lib/capabilities";
+import { deviceIdentity } from "../lib/identity";
 import { dpiBounds, snapDpi } from "../lib/mouseDpi";
 
 interface DeviceSettingsModalProps {
@@ -282,6 +292,114 @@ function ChoiceRow<T extends number>({
  * The headset is asked for every setting Synapse knows; only those it answered
  * are drawn.
  */
+/**
+ * The firmware version, and updates through the vendor's own app: G HUB
+ * reports and installs them for Logitech; other brands open their app.
+ */
+function FirmwareSection({ device, name }: { device: DeviceReading; name: string }) {
+  const { t } = useTranslation();
+  const [info, setInfo] = useState<FirmwareInfo | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  const load = (check: boolean) =>
+    firmwareStatus(device.brandLabel, device.productId, name, check)
+      .then(setInfo)
+      .catch((err: unknown) => setMessage(String(err)));
+
+  useEffect(() => {
+    void load(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per device; the key remounts it
+  }, []);
+
+  const ghub = info?.ghub ?? null;
+  const updating = ghub?.state === "STATE_IN_PROGRESS";
+  // G HUB moves through the update on its own; follow it while it runs.
+  useEffect(() => {
+    if (!updating) return;
+    const timer = window.setInterval(() => void load(false), 3000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load reads only props
+  }, [updating]);
+
+  const check = async () => {
+    setBusy(true);
+    setMessage(null);
+    await load(true);
+    // G HUB answers a check a moment later.
+    window.setTimeout(() => void load(false).finally(() => setBusy(false)), 4000);
+  };
+
+  const start = async () => {
+    setConfirming(false);
+    setBusy(true);
+    setMessage(null);
+    try {
+      await startFirmwareUpdate(device.productId, name);
+      await load(false);
+    } catch (err) {
+      setMessage(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const current = ghub?.current ?? device.firmware;
+  const blocker =
+    ghub && ghub.blocker !== "BLOCKER_NONE" && ghub.blocker !== "BLOCKER_INVALID"
+      ? t(ghub.blocker === "BLOCKER_CONNECT_USB" ? "firmwareNeedsUsb" : ghub.blocker === "BLOCKER_LOW_BATTERY" ? "firmwareLowBattery" : "firmwareBlocked")
+      : null;
+  return (
+    <section className="device-settings-section">
+      <h3>{t("firmware")}</h3>
+      <p className="device-settings-row">
+        <span>{t("firmwareCurrent")}</span>
+        <span className="font-mono">{current ?? "—"}</span>
+      </p>
+      {ghub ? (
+        <>
+          <p className="mouse-note">
+            {updating
+              ? t("firmwareUpdating")
+              : ghub.available
+                ? t("firmwareAvailable", { version: ghub.available })
+                : t("firmwareUpToDate")}
+          </p>
+          {blocker && ghub.available ? <p className="mouse-note">{blocker}</p> : null}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="mouse-apply" disabled={busy || updating} onClick={() => void check()}>
+              {busy && !confirming ? t("firmwareChecking") : t("firmwareCheck")}
+            </button>
+            {ghub.available && !updating ? (
+              confirming ? (
+                <button type="button" className="mouse-apply" disabled={busy} onClick={() => void start()}>
+                  {t("firmwareConfirm")}
+                </button>
+              ) : (
+                <button type="button" className="mouse-apply" disabled={busy || !!blocker} onClick={() => setConfirming(true)}>
+                  {t("firmwareUpdate")}
+                </button>
+              )
+            ) : null}
+          </div>
+          {confirming ? <p className="mouse-note">{t("firmwareConfirmHint")}</p> : null}
+        </>
+      ) : info?.vendorApp ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className="mouse-apply" onClick={() => void openVendorApp(device.brandLabel).catch((err: unknown) => setMessage(String(err)))}>
+            {t("firmwareOpenApp", { app: info.vendorApp })}
+          </button>
+          <span className="mouse-note">{t("firmwareOpenAppHint")}</span>
+        </div>
+      ) : info ? (
+        <p className="mouse-note">{t("firmwareNoApp")}</p>
+      ) : null}
+      {message ? <p className="mouse-note is-error" role="status">{message}</p> : null}
+    </section>
+  );
+}
+
 function RazerHeadsetSection({ productId }: { productId: number }) {
   const { t } = useTranslation();
   const [held, setHeld] = useState<RazerHeadsetSettings | null>(null);
@@ -654,12 +772,7 @@ export function DeviceSettingsModal({ device, onClose }: DeviceSettingsModalProp
         </div>
 
         {found.mouse && device.mouseConfig ? <MouseSection key={device.mouseConfig.target} config={device.mouseConfig} /> : null}
-        {found.firmware ? (
-          <p className="device-settings-row">
-            <span>{t("firmware")}</span>
-            <span className="font-mono">{device.firmware}</span>
-          </p>
-        ) : null}
+        {found.firmware ? <FirmwareSection key={deviceIdentity(device)} device={device} name={name} /> : null}
         {found.audio && device.vendorId === RAZER_VID ? (
           <RazerHeadsetSection key={device.productId} productId={device.productId} />
         ) : null}

@@ -13,7 +13,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { useSettings } from "./context/SettingsContext";
 import { useAutoArtwork } from "./hooks/useAutoArtwork";
 import { useDeviceStream } from "./hooks/useDeviceStream";
-import { EVENT_OPEN_DEVICE_SETTINGS, isLow, onEvent, setTrayDevices, type DeviceReading } from "./lib/bridge";
+import { EVENT_OPEN_DEVICE_SETTINGS, isLow, onEvent, setTrayDevices, takePendingDeviceSettings, type DeviceReading } from "./lib/bridge";
 import { ImageCropModal } from "./components/ImageCropModal";
 import { rememberCharge, visibleDevices, type ChargeMemory } from "./lib/chargeMemory";
 import { loadRemembered, saveRemembered, withRemembered } from "./lib/rememberedCards";
@@ -43,7 +43,14 @@ export default function App() {
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let gone = false;
-    void onEvent<string>(EVENT_OPEN_DEVICE_SETTINGS, setSettingsId).then((fn) => {
+    // The HUD leaves the device with the app: asked on load, in case this
+    // window was just rebuilt for it, and again on every event.
+    const take = () =>
+      void takePendingDeviceSettings().then((id) => {
+        if (id && !gone) setSettingsId(id);
+      });
+    take();
+    void onEvent(EVENT_OPEN_DEVICE_SETTINGS, take).then((fn) => {
       if (gone) fn();
       else unlisten = fn;
     });

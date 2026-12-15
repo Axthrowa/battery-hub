@@ -34,6 +34,7 @@ mod store;
 mod tray;
 mod tray_battery;
 mod unelevate;
+mod firmware;
 mod update_card;
 mod updater;
 mod webhook;
@@ -355,6 +356,10 @@ pub fn run() {
             commands::show_dashboard,
             commands::open_dashboard_settings,
             commands::open_device_settings,
+            commands::take_pending_device_settings,
+            firmware::firmware_status,
+            firmware::start_firmware_update,
+            firmware::open_vendor_app,
             commands::quit_app,
             commands::close_to_tray,
             commands::update_status,
