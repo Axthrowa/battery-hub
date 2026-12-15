@@ -74,7 +74,11 @@ Each release:
 
 1. Raise the version with `npm run version:set -- 0.3.44`. It writes
    `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`,
-   `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock` together. Merge it.
+   `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock` together. Merge it
+   only once CI is green: `gh pr merge <n> --merge --auto` waits for the
+   checks (with `main` protected to require them). A PR merged before CI
+   finished let clippy errors and a missing Docker file reach a release tag
+   twice in 0.5.7.
 2. Tag the merged commit on `main` and push the tag:
    `git tag -s v0.3.44 -m v0.3.44 && git push origin v0.3.44`.
    The workflow refuses a tag that does not match all of those files.

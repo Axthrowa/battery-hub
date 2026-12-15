@@ -64,6 +64,8 @@ const de: Record<keyof typeof tr, string> = {
   hudShowsChosen: "Ausgewählte",
   hudShowsLowest: "Niedrigster Akku",
   hudShowsLowestHint: "Nur das angehakte Gerät mit dem wenigsten Akku wird gezeigt.",
+  hudShowsCycle: "Nacheinander",
+  hudShowsCycleHint: "Die angehakten Geräte erscheinen nacheinander, je 5 Sekunden.",
   updateDownloading: "Wird geladen… {{percent}} %",
   updateCheckFailedShort: "Prüfung fehlgeschlagen",
   updateUpToDateShort: "Aktuell",

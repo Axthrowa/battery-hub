@@ -8,7 +8,7 @@ import { hasDeviceSettings } from "../lib/capabilities";
 import type { DeviceReading, DeviceSnapshot, HudConfig } from "../lib/bridge";
 import { deviceIdentity } from "../lib/identity";
 import { arrangeCards } from "../lib/deviceOrder";
-import { hudDevices } from "../lib/hudDevices";
+import { HUD_CYCLE_MS, hudDevices } from "../lib/hudDevices";
 import { useSettings } from "../context/SettingsContext";
 import { levelColor } from "./BatteryRing";
 import appIcon from "../../src-tauri/icons/128x128.png";
@@ -29,11 +29,18 @@ export function Hud() {
   // Read from the dashboard's localStorage mirror: the HUD has no store permission.
   const { cardImageFor } = useCardImages();
   const box = useRef<HTMLDivElement>(null);
+  const [turn, setTurn] = useState(0);
+  useEffect(() => {
+    if (settings.hudMode !== "cycle") return;
+    const timer = window.setInterval(() => setTurn((value) => value + 1), HUD_CYCLE_MS);
+    return () => window.clearInterval(timer);
+  }, [settings.hudMode]);
   const shown = hudDevices(
     arrangeCards(devices, deviceIdentity, settings.pinnedDevices, settings.hiddenDevices).shown,
     deviceIdentity,
     settings.hudHidden,
     settings.hudMode,
+    turn,
   );
 
   useEffect(() => {
@@ -134,6 +141,7 @@ export function Hud() {
               <span
                 className="hud-battery"
                 data-tauri-drag-region
+                data-charging={(device.charging && !device.full && device.percent != null) || undefined}
                 data-tone={device.percent == null ? "none" : device.percent >= 50 ? "good" : device.percent >= 20 ? "fair" : "poor"}
                 style={{ "--level": `${Math.min(100, Math.max(0, device.percent ?? 0))}` } as CSSProperties}
                 aria-hidden

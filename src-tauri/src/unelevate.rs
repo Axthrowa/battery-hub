@@ -10,7 +10,8 @@
 /// Returns true when the new copy has started and this one should exit.
 #[cfg(windows)]
 pub fn relaunch_as_user() -> bool {
-    use windows::core::PWSTR;
+    use windows::core::{HSTRING, PWSTR};
+    use windows::Win32::System::Environment::GetCommandLineW;
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::Security::{
         DuplicateTokenEx, SecurityImpersonation, TokenPrimary, TOKEN_ADJUST_DEFAULT,
@@ -72,7 +73,13 @@ pub fn relaunch_as_user() -> bool {
             return false;
         }
 
-        let mut command: Vec<u16> = command_line().encode_utf16().chain(Some(0)).collect();
+        // This process's own command line, as Windows already quoted it.
+        let mut command = GetCommandLineW().as_wide().to_vec();
+        command.push(0);
+        let Ok(exe) = std::env::current_exe() else {
+            let _ = CloseHandle(primary);
+            return false;
+        };
         let startup = STARTUPINFOW {
             cb: u32::try_from(std::mem::size_of::<STARTUPINFOW>()).unwrap_or(0),
             ..Default::default()
@@ -81,7 +88,7 @@ pub fn relaunch_as_user() -> bool {
         let started = CreateProcessWithTokenW(
             primary,
             LOGON_WITH_PROFILE,
-            None,
+            &HSTRING::from(exe.as_os_str()),
             Some(PWSTR(command.as_mut_ptr())),
             CREATE_UNICODE_ENVIRONMENT,
             None,
@@ -121,57 +128,4 @@ unsafe fn is_elevated(token: windows::Win32::Foundation::HANDLE) -> bool {
         )
     };
     ok.is_ok() && elevation.TokenIsElevated != 0
-}
-
-/// This program and its arguments, quoted for CreateProcess.
-#[cfg(windows)]
-fn command_line() -> String {
-    let exe = std::env::current_exe().map(|path| path.display().to_string()).unwrap_or_default();
-    std::iter::once(exe)
-        .chain(std::env::args().skip(1))
-        .map(|arg| quote(&arg))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// Quotes one argument the way CommandLineToArgvW reads it back.
-#[cfg(windows)]
-fn quote(arg: &str) -> String {
-    if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
-        return arg.to_owned();
-    }
-    let mut out = String::from('"');
-    let mut slashes = 0;
-    for c in arg.chars() {
-        match c {
-            '\\' => slashes += 1,
-            '"' => {
-                out.push_str(&"\\".repeat(slashes * 2 + 1));
-                out.push('"');
-                slashes = 0;
-            }
-            _ => {
-                out.push_str(&"\\".repeat(slashes));
-                out.push(c);
-                slashes = 0;
-            }
-        }
-    }
-    out.push_str(&"\\".repeat(slashes * 2));
-    out.push('"');
-    out
-}
-
-#[cfg(all(test, windows))]
-mod tests {
-    use super::quote;
-
-    #[test]
-    fn arguments_are_quoted_as_windows_reads_them() {
-        assert_eq!(quote("--minimized"), "--minimized");
-        assert_eq!(quote(r"C:\Program Files\Battery Hub\battery-hub.exe"), r#""C:\Program Files\Battery Hub\battery-hub.exe""#);
-        assert_eq!(quote(r#"say "hi""#), r#""say \"hi\"""#);
-        assert_eq!(quote(r"ends in \"), r#""ends in \\""#);
-        assert_eq!(quote(""), r#""""#);
-    }
 }

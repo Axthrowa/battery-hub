@@ -64,6 +64,8 @@ const es: Record<keyof typeof tr, string> = {
   hudShowsChosen: "Elegidos",
   hudShowsLowest: "Batería más baja",
   hudShowsLowestHint: "Solo aparece el dispositivo marcado con menos batería.",
+  hudShowsCycle: "Uno a uno",
+  hudShowsCycleHint: "Los dispositivos marcados aparecen de uno en uno, 5 segundos cada uno.",
   updateDownloading: "Descargando… {{percent}} %",
   updateCheckFailedShort: "No se pudo comprobar",
   updateUpToDateShort: "Actualizado",

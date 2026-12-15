@@ -334,7 +334,7 @@ function sanitize(raw: unknown): Settings {
     translucent: value.translucent === true,
     hudEnabled: value.hudEnabled === true,
     hudColor: typeof value.hudColor === "string" && /^#[0-9a-fA-F]{6}$/.test(value.hudColor) ? value.hudColor : "#080d14",
-    hudMode: value.hudMode === "lowest" ? "lowest" : "all",
+    hudMode: value.hudMode === "lowest" || value.hudMode === "cycle" ? value.hudMode : "all",
     hudHidden: Array.isArray(value.hudHidden) ? value.hudHidden.filter((id): id is string => typeof id === "string").slice(0, 200) : [],
     hudOpacity:
       typeof value.hudOpacity === "number" && Number.isFinite(value.hudOpacity)

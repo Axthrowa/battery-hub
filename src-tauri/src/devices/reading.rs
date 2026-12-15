@@ -133,6 +133,9 @@ pub struct DeviceReading {
     /// Sensor settings read back from a mouse that exposes them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mouse_config: Option<MouseConfig>,
+    /// The brand's own app is installed, so firmware updates can go through it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vendor_app: bool,
     pub updated_at_ms: u64,
 }
 
@@ -183,6 +186,7 @@ impl DeviceReading {
             health_fade_at_ms: None,
             firmware: None,
             mouse_config: None,
+            vendor_app: false,
             transport: transport.into(),
             product,
             error: None,
@@ -349,6 +353,7 @@ impl DeviceReading {
             health_fade_at_ms: None,
             firmware: None,
             mouse_config: None,
+            vendor_app: false,
             transport: transport.into(),
             product,
             error: Some(error.into()),

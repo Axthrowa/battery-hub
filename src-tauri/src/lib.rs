@@ -63,7 +63,6 @@ use crate::tray::{
 
 const EVENT_BATTERY: &str = "battery://update";
 const EVENT_DEVICES: &str = "devices://update";
-const EVENT_OPEN_SETTINGS: &str = "ui://open-settings";
 const EVENT_OPEN_DEVICE_SETTINGS: &str = "ui://open-device-settings";
 const ARG_REQUIRE_DONGLE: &str = "--require-dongle";
 const ARG_MINIMIZED: &str = "--minimized";

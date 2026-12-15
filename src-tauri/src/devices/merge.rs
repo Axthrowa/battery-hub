@@ -303,6 +303,7 @@ pub(super) fn snapshot_from_readings(mut merged: Vec<DeviceReading>) -> DeviceSn
     for reading in &mut merged {
         catalog::enrich(reading);
         reading.trust = super::trust::of(reading);
+        reading.vendor_app = crate::firmware::has_vendor_app(&reading.brand_label);
     }
 
     // Stable-ish order: OK first, then by brand label.

@@ -5,7 +5,6 @@ import type { BatteryReading, DeviceSnapshot } from "../lib/bridge";
 import {
   EVENT_BATTERY,
   EVENT_DEVICES,
-  EVENT_OPEN_SETTINGS,
   isTauri,
   lastDevices,
   lastReading,
@@ -22,7 +21,7 @@ const AUTO_REFRESH_THROTTLE_MS = 3000;
  * every event, never letting an older one replace a newer one. `refresh`
  * asks for a poll and stays busy until the snapshot that answers it lands.
  */
-export function useDeviceStream(onOpenSettings: () => void) {
+export function useDeviceStream() {
   const [reading, setReading] = useState<BatteryReading | null>(null);
   const [devices, setDevices] = useState<DeviceSnapshot | null>(null);
   const [refreshing, setRefreshing] = useState(isTauri);
@@ -38,8 +37,6 @@ export function useDeviceStream(onOpenSettings: () => void) {
   const listenersReadyRef = useRef(false);
   const latestReadingAtRef = useRef(0);
   const latestDevicesAtRef = useRef(0);
-  const openSettingsRef = useRef(onOpenSettings);
-  openSettingsRef.current = onOpenSettings;
 
   useEffect(() => {
     if (!import.meta.env.DEV || isTauri) return;
@@ -140,7 +137,6 @@ export function useDeviceStream(onOpenSettings: () => void) {
       await Promise.all([
         subscribe<BatteryReading>(EVENT_BATTERY, applyReading),
         subscribe<DeviceSnapshot>(EVENT_DEVICES, applyDevices),
-        subscribe<void>(EVENT_OPEN_SETTINGS, () => openSettingsRef.current()),
       ]);
       if (cancelled) return;
       listenersReadyRef.current = true;
