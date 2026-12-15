@@ -233,7 +233,7 @@ export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in
 /** Fixed stores only: Rust rejects any other file/key pair. Keeping store
  * access behind these commands avoids granting the WebView the store plugin's
  * unrestricted load/write capability. */
-export type AppStoreFile = "settings.json" | "logos.json" | "card-images.json";
+export type AppStoreFile = "settings.json" | "backgrounds.json" | "logos.json" | "card-images.json";
 
 export function openAppStore(file: AppStoreFile) {
   return {

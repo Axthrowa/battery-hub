@@ -11,13 +11,14 @@ use tauri_plugin_store::StoreExt;
 
 const FORMAT: &str = "battery-hub-backup";
 const VERSION: u64 = 1;
-/// The three stores' own limit is 16 MB each.
-const MAX_BACKUP_BYTES: usize = 48 * 1024 * 1024;
+/// The four stores' own limit is 16 MB each.
+const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
 /// Keys older versions kept in the settings file; dropped on the way out and in.
 const SECRET_KEYS: [&str; 2] = ["apiToken", "webhookUrl"];
 /// (backup field, store file, store key)
-const STORES: [(&str, &str, &str); 3] = [
+const STORES: [(&str, &str, &str); 4] = [
     ("settings", "settings.json", "settings"),
+    ("backgrounds", "backgrounds.json", "backgrounds"),
     ("logos", "logos.json", "logos"),
     ("cardImages", "card-images.json", "cardImages"),
 ];

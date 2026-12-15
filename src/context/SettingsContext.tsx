@@ -17,7 +17,6 @@ import type { PushChannel, TrayIcons, WebhookEvent, WebhookTrigger } from "../li
 import { loadLanguage } from "../i18n";
 import { isLocale } from "../i18n/locales";
 import { sanitizePinned } from "../lib/deviceOrder";
-import type { HudMode } from "../lib/hudDevices";
 import { DEFAULT_GAME_PROFILES, sanitizeGameProfiles } from "../lib/gameProfile";
 import type { GameProfiles } from "../lib/gameProfile";
 import {
@@ -249,12 +248,33 @@ export function storedLocale(): Locale {
 }
 const STORE_FILE = "settings.json";
 const STORE_KEY = "settings";
+/**
+ * The two pictures live in a file of their own: they are nearly all of the
+ * settings' size, and every settings change used to rewrite them.
+ */
+const IMAGES_FILE = "backgrounds.json";
+const IMAGES_KEY = "backgrounds";
+
+type Images = Pick<Settings, "backgroundImage" | "devicesImage">;
+
+function imagesOf(value: unknown): Images {
+  const fields = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  return { backgroundImage: dataUri(fields.backgroundImage), devicesImage: dataUri(fields.devicesImage) };
+}
+
+/** The settings as stored: the pictures are dropped by JSON.stringify. */
+function withoutImages(settings: Settings) {
+  return { ...settings, backgroundImage: undefined, devicesImage: undefined };
+}
 
 type StoreHandle = {
   get: <T>(key: string) => Promise<T | undefined>;
   set: (key: string, value: unknown) => Promise<void>;
   save: () => Promise<void>;
 };
+
+/** All the chosen devices, only the one with the least battery left, or one at a time in turn (src-tauri/src/hud.rs). */
+export type HudMode = "all" | "lowest" | "cycle";
 
 interface SettingsContextValue {
   settings: Settings;
@@ -415,15 +435,17 @@ function readLocal(): Settings {
     // Up to 0.3.x the API token and webhook address were kept here in plain
     // text; the tray has moved them to Credential Manager, so drop the copy.
     if (raw && /"(apiToken|webhookUrl)"/.test(raw)) localStorage.setItem(STORE_KEY, JSON.stringify(loaded));
-    return loaded;
+    const images = localStorage.getItem(IMAGES_KEY);
+    return images ? { ...loaded, ...imagesOf(JSON.parse(images)) } : loaded;
   } catch {
     return DEFAULTS;
   }
 }
 
-function writeLocal(settings: Settings) {
+function writeLocal(settings: Settings, images: boolean) {
   try {
-    localStorage.setItem(STORE_KEY, JSON.stringify(settings));
+    localStorage.setItem(STORE_KEY, JSON.stringify(withoutImages(settings)));
+    if (images) localStorage.setItem(IMAGES_KEY, JSON.stringify(imagesOf(settings)));
   } catch {
     /* storage unavailable */
   }
@@ -431,17 +453,21 @@ function writeLocal(settings: Settings) {
 
 /**
  * Only the dashboard reads and writes the settings store and tells the tray
- * process about them. The tray card and the HUD read the same settings from
- * localStorage (one origin, one copy) and are not allowed to call anything
- * else (capabilities/tray-card.json, hud.json).
+ * process about them. The tray card reads the same settings from
+ * localStorage (one origin, one copy) and is not allowed to call anything
+ * else (capabilities/tray-card.json). The native HUD reads the store itself.
  */
-const OWNER = typeof window === "undefined" || (window.location.hash !== "#tray" && window.location.hash !== "#hud" && window.location.hash !== "#update");
+const OWNER = typeof window === "undefined" || (window.location.hash !== "#tray" && window.location.hash !== "#update");
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   const [settings, setSettings] = useState<Settings>(readLocal);
   const [ready, setReady] = useState(false);
   const storeRef = useRef<StoreHandle | null>(null);
+  const imageStoreRef = useRef<StoreHandle | null>(null);
+  // Until the pictures are known to be in their own file, every save writes
+  // them there too: the settings file no longer carries them.
+  const imagesSaved = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -455,6 +481,18 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
           storeRef.current = store;
           const stored = await store.get<Settings>(STORE_KEY);
           if (stored) loaded = sanitize(stored);
+          const imageStore: StoreHandle = openAppStore(IMAGES_FILE);
+          imageStoreRef.current = imageStore;
+          const inSettings = imagesOf(stored);
+          if (inSettings.backgroundImage || inSettings.devicesImage) {
+            // Written by 0.5.9 or older, or restored from such a backup: move them out.
+            await imageStore.set(IMAGES_KEY, inSettings);
+            await store.set(STORE_KEY, withoutImages(loaded));
+          } else {
+            loaded = { ...loaded, ...imagesOf(await imageStore.get<Images>(IMAGES_KEY)) };
+          }
+          writeLocal(loaded, true);
+          imagesSaved.current = true;
         } catch (err) {
           console.error("store load failed", err);
         }
@@ -477,8 +515,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // The HUD and tray card read settings from localStorage only, so they
-  // follow the dashboard's writes as they land.
+  // The tray card reads settings from localStorage only, so it follows the
+  // dashboard's writes as they land.
   useEffect(() => {
     if (OWNER) return;
     const onStorage = (event: StorageEvent) => {
@@ -590,8 +628,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     void setGameProfiles(settings.gameProfiles);
   }, [ready, settings.gameProfiles]);
 
-  // Only the dashboard drives the HUD; the HUD and tray card windows share
-  // this provider but must not open or close windows themselves.
+  // Only the dashboard drives the HUD; the tray card shares this provider
+  // but must not open or close windows itself.
   useEffect(() => {
     if (!ready || window.location.hash) return;
     void setHud({ enabled: settings.hudEnabled, opacity: settings.hudOpacity, color: parseInt(settings.hudColor.slice(1), 16) });
@@ -624,13 +662,18 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const update = useCallback(
     async (patch: Partial<Settings>) => {
       const next = sanitize({ ...settings, ...patch });
+      const images = "backgroundImage" in patch || "devicesImage" in patch || !imagesSaved.current;
       setSettings(next);
-      writeLocal(next);
+      writeLocal(next, images);
 
       if (storeRef.current) {
         try {
-          await storeRef.current.set(STORE_KEY, next);
-          await storeRef.current.save();
+          // Pictures first: a failure there leaves the settings file as it was.
+          if (images && imageStoreRef.current) {
+            await imageStoreRef.current.set(IMAGES_KEY, imagesOf(next));
+            imagesSaved.current = true;
+          }
+          await storeRef.current.set(STORE_KEY, withoutImages(next));
         } catch (err) {
           console.error("store save failed", err);
         }
