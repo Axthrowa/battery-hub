@@ -48,7 +48,7 @@ mod tests {
         if t.vendor_id == crate::devices::hid::RAZER_VID {
             if razer::is_headset(t) {
                 out.push("razer-headset");
-            } else if razer::openrazer_id(t.product_id, experimental).is_some() {
+            } else if razer::openrazer_target_id(t, experimental).is_some() {
                 out.push("openrazer");
             }
         }
@@ -94,5 +94,9 @@ mod tests {
         for (target, expected) in cases {
             assert_eq!(readers(target, false), *expected, "{}", target.product);
         }
+        // The experimental switch widens OpenRazer to unlisted mice, never to a headset.
+        let razer = |pid, product| Target { vendor_id: 0x1532, product_id: pid, interface: 0, usage_page: 0x0001, usage: 2, product };
+        assert_eq!(readers(&razer(0x0565, "Razer BlackShark V2 HS"), true), ["razer-headset"]);
+        assert_eq!(readers(&razer(0x0F1F, "Razer Chroma ARGB"), true), ["openrazer"]);
     }
 }

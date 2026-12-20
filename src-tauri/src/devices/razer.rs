@@ -239,38 +239,100 @@ pub(super) fn is_headset(t: &Target) -> bool {
             || crate::devices::DeviceKind::from_name(t.product) == crate::devices::DeviceKind::Headset)
 }
 
+/// A headset speaks its own protocol and is never asked OpenRazer's, whatever
+/// the experimental switch says.
+pub(super) fn openrazer_target_id(t: &Target, experimental: bool) -> Option<u8> {
+    if is_headset(t) {
+        None
+    } else {
+        openrazer_id(t.product_id, experimental)
+    }
+}
+
 const STATUS_BUSY: u8 = 0x01;
 const STATUS_OK: u8 = 0x02;
 
-/// One OpenRazer command and its reply. A mouse that is still busy with an
-/// earlier request says so in the status byte, and is asked again; only an
-/// answer with our transaction ID and command counts.
-fn openrazer_query(dev: &HidDevice, tid: u8, cmd_id: u8) -> Option<[u8; 91]> {
+/// How long a model takes to fill its reply. OpenRazer waits 31 ms before the
+/// first read on most receivers, 59.9 ms on some, and 400 ms on the Atheris and
+/// Orochi V2.
+fn openrazer_wait(product_id: u16) -> Duration {
+    if matches!(product_id, 0x0062 | 0x0094 | 0x0095 | 0x00E0) {
+        Duration::from_millis(450)
+    } else {
+        Duration::from_millis(100)
+    }
+}
+
+enum Reply {
+    Done,
+    /// Still working on it, but it is our frame and it carries a value.
+    Busy,
+    Wait,
+    Failed,
+}
+
+fn judge(buf: &[u8; 91], n: usize, tid: u8, cmd_id: u8) -> Reply {
+    let ours = n >= 11 && buf[2] == tid && buf[7] == 0x07 && buf[8] == cmd_id;
+    match buf[1] {
+        STATUS_OK if ours => Reply::Done,
+        STATUS_BUSY if ours && buf[10] != 0 => Reply::Busy,
+        // Failure, timeout, not supported: the firmware answered our frame.
+        0x03..=0x05 if ours => Reply::Failed,
+        // New, busy, or somebody else's reply left over: not ready yet.
+        _ => Reply::Wait,
+    }
+}
+
+/// Reads until the reply to our frame is ready. A busy reply that carries a
+/// value counts at the deadline when `accept_busy` (OpenRazer counts it as
+/// success); nothing is sent again while waiting.
+fn await_reply(
+    mut read: impl FnMut() -> Option<([u8; 91], usize)>,
+    tid: u8,
+    cmd_id: u8,
+    within: Duration,
+    accept_busy: bool,
+) -> Option<[u8; 91]> {
+    let deadline = Instant::now() + within;
+    let mut busy = None;
+    loop {
+        let (buf, n) = read()?;
+        busy = None;
+        match judge(&buf, n, tid, cmd_id) {
+            Reply::Done => return Some(buf),
+            Reply::Failed => return None,
+            Reply::Busy => busy = Some(buf),
+            Reply::Wait => {}
+        }
+        if Instant::now() >= deadline {
+            return busy.filter(|_| accept_busy);
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// One OpenRazer command and its reply.
+fn openrazer_query(dev: &HidDevice, tid: u8, cmd_id: u8, within: Duration, accept_busy: bool) -> Option<[u8; 91]> {
     let req = build_razer_frame(tid, 0x07, cmd_id, 0x02);
     if dev.send_feature_report(&req).is_err() && dev.write(&req).is_err() {
         return None;
     }
-    for _ in 0..6 {
-        thread::sleep(Duration::from_millis(4));
+    let read = || {
         let mut buf = [0u8; 91];
         let n = dev.get_feature_report(&mut buf).ok()?;
-        match buf[1] {
-            STATUS_BUSY => continue,
-            STATUS_OK if n >= 11 && buf[2] == tid && buf[7] == 0x07 && buf[8] == cmd_id => return Some(buf),
-            _ => return None,
-        }
-    }
-    None
+        Some((buf, n))
+    };
+    await_reply(read, tid, cmd_id, within, accept_busy)
 }
 
-fn query_openrazer_battery(dev: &HidDevice, tid: u8) -> Option<(u8, bool)> {
-    let reply = openrazer_query(dev, tid, 0x80)?;
+fn query_openrazer_battery(dev: &HidDevice, tid: u8, within: Duration) -> Option<(u8, bool)> {
+    let reply = openrazer_query(dev, tid, 0x80, within, true)?;
     // OpenRazer reports the level on a 0-255 scale, always.
     let pct = ((u32::from(reply[10]) * 100 + 127) / 255) as u8;
     if !(1..=100).contains(&pct) {
         return None;
     }
-    let charging = openrazer_query(dev, tid, 0x84).is_some_and(|r| r[10] > 0);
+    let charging = openrazer_query(dev, tid, 0x84, within, false).is_some_and(|r| r[10] > 0);
     Some((pct, charging))
 }
 
@@ -289,7 +351,7 @@ pub fn read_all() -> Vec<DeviceReading> {
             .filter_map(|d| {
                 let target = Target::from(d);
                 let headset = is_headset(&target);
-                let tid = openrazer_id(d.product_id(), experimental);
+                let tid = openrazer_target_id(&target, experimental);
                 // Nothing is written to a Razer device neither protocol knows.
                 if !headset && tid.is_none() {
                     return None;
@@ -360,7 +422,7 @@ pub fn read_all() -> Vec<DeviceReading> {
             let Some(tid) = *tid else {
                 continue;
             };
-            if let Some((percent, charging)) = query_openrazer_battery(&dev, tid) {
+            if let Some((percent, charging)) = query_openrazer_battery(&dev, tid, openrazer_wait(*pid)) {
                 let name = if product.is_empty() || product == "Razer Device" {
                     "Razer Wireless Device".to_string()
                 } else {
@@ -499,5 +561,114 @@ mod transaction_tests {
         assert_eq!(openrazer_id(0x0271, false), Some(0x9F));
         assert_eq!(openrazer_id(0x0F1F, false), None);
         assert_eq!(openrazer_id(0x0F1F, true), Some(0x1F), "unlisted models only when experimental is on");
+    }
+}
+
+#[cfg(test)]
+mod reply_tests {
+    use super::*;
+
+    const TID: u8 = 0x3F;
+
+    fn reply(status: u8, tid: u8, cmd: u8, value: u8) -> ([u8; 91], usize) {
+        let mut buf = [0u8; 91];
+        buf[1] = status;
+        buf[2] = tid;
+        buf[7] = 0x07;
+        buf[8] = cmd;
+        buf[10] = value;
+        (buf, 91)
+    }
+
+    /// Plays `script` one reply per read, then ends with read errors.
+    fn scripted(script: Vec<([u8; 91], usize)>) -> impl FnMut() -> Option<([u8; 91], usize)> {
+        let mut script = script.into_iter();
+        move || script.next()
+    }
+
+    const SHORT: Duration = Duration::from_millis(20);
+
+    #[test]
+    fn an_ok_reply_is_taken_at_once() {
+        let started = Instant::now();
+        let got = await_reply(scripted(vec![reply(0x02, TID, 0x80, 200)]), TID, 0x80, Duration::from_secs(5), true);
+        assert_eq!(got.map(|b| b[10]), Some(200));
+        assert!(started.elapsed() < Duration::from_millis(500));
+    }
+
+    #[test]
+    fn busy_then_ok_is_read_when_the_mouse_gets_to_it() {
+        let script = vec![reply(0x01, TID, 0x80, 0), reply(0x00, TID, 0x80, 0), reply(0x02, TID, 0x80, 128)];
+        let got = await_reply(scripted(script), TID, 0x80, Duration::from_secs(5), true);
+        assert_eq!(got.map(|b| b[10]), Some(128));
+    }
+
+    #[test]
+    fn another_transaction_id_is_never_accepted() {
+        let stale = || reply(0x02, 0x1F, 0x80, 200);
+        assert!(await_reply(move || Some(stale()), TID, 0x80, SHORT, true).is_none());
+        let wrong_cmd = || reply(0x02, TID, 0x84, 200);
+        assert!(await_reply(move || Some(wrong_cmd()), TID, 0x80, SHORT, true).is_none());
+        // A stale reply does not stop the wait: the real one comes behind it.
+        let script = vec![reply(0x02, 0x1F, 0x80, 7), reply(0x02, TID, 0x80, 128)];
+        assert_eq!(await_reply(scripted(script), TID, 0x80, Duration::from_secs(5), true).map(|b| b[10]), Some(128));
+    }
+
+    #[test]
+    fn a_failure_status_of_our_own_frame_ends_the_wait_at_once() {
+        for status in [0x03, 0x04, 0x05] {
+            let started = Instant::now();
+            // A later OK reply is never reached.
+            let script = vec![reply(status, TID, 0x80, 0), reply(0x02, TID, 0x80, 128)];
+            assert!(await_reply(scripted(script), TID, 0x80, Duration::from_secs(5), true).is_none());
+            assert!(started.elapsed() < Duration::from_millis(500));
+        }
+    }
+
+    #[test]
+    fn a_mouse_that_is_never_ready_ends_at_the_deadline() {
+        let started = Instant::now();
+        assert!(await_reply(|| Some(reply(0x00, TID, 0x80, 0)), TID, 0x80, SHORT, true).is_none());
+        assert!(started.elapsed() >= SHORT);
+        assert!(started.elapsed() < Duration::from_millis(500));
+    }
+
+    #[test]
+    fn busy_with_a_level_at_the_deadline_counts_for_the_level_only() {
+        let busy = || Some(reply(0x01, TID, 0x80, 128));
+        assert_eq!(await_reply(busy, TID, 0x80, SHORT, true).map(|b| b[10]), Some(128));
+        assert!(await_reply(busy, TID, 0x80, SHORT, false).is_none(), "charging: busy is not an answer");
+        let empty = || Some(reply(0x01, TID, 0x80, 0));
+        assert!(await_reply(empty, TID, 0x80, SHORT, true).is_none(), "busy with no value");
+    }
+
+    #[test]
+    fn the_battery_query_sends_one_frame_and_reads_the_answer() {
+        let (dev, sent) = HidDevice::fake(move |frame| {
+            let mut r = vec![0u8; 91];
+            r[1] = 0x02;
+            r[2] = frame[2];
+            r[7] = frame[7];
+            r[8] = frame[8];
+            r[10] = if frame[8] == 0x80 { 255 } else { 0 };
+            Some(r)
+        });
+        assert_eq!(query_openrazer_battery(&dev, TID, SHORT), Some((100, false)));
+        assert_eq!(sent.lock().unwrap().len(), 2, "one frame for the level, one for charging");
+    }
+
+    #[test]
+    fn slow_models_get_a_longer_wait() {
+        assert_eq!(openrazer_wait(0x0094), Duration::from_millis(450));
+        assert_eq!(openrazer_wait(0x007D), Duration::from_millis(100));
+    }
+
+    #[test]
+    fn a_headset_never_gets_an_openrazer_id() {
+        let t = |pid, product| Target { vendor_id: RAZER_VID, product_id: pid, interface: 0, usage_page: 0xFF00, usage: 1, product };
+        assert_eq!(openrazer_target_id(&t(0x0565, "Razer BlackShark V2 HS"), true), None);
+        assert_eq!(openrazer_target_id(&t(0x0F1F, "Razer Kraken V3"), true), None, "headset by name");
+        assert_eq!(openrazer_target_id(&t(0x0F1F, "Razer Chroma ARGB"), true), Some(0x1F));
+        assert_eq!(openrazer_target_id(&t(0x0F1F, "Razer Chroma ARGB"), false), None);
     }
 }
