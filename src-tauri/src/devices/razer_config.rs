@@ -168,8 +168,10 @@ pub fn apply(product_id: u16, change: &MouseChange) -> Result<MouseConfig, Strin
     })?;
     // The control endpoint is whichever collection answers the GET.
     for path in paths {
-        let Ok(dev) = hid::open(&path) else {
-            continue;
+        let dev = match hid::open(&path) {
+            Ok(dev) => dev,
+            Err(e) if e == hid::BUSY => return Err(e),
+            Err(_) => continue,
         };
         let Some(current) = read_config(&dev, product_id) else {
             continue;

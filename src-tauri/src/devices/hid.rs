@@ -383,6 +383,10 @@ pub fn infos(filter: impl Fn(&DeviceInfo) -> bool) -> Vec<DeviceInfo> {
     with_api(|api| api.device_list().filter(|info| filter(info)).cloned().collect()).unwrap_or_default()
 }
 
+/// What `open` answers when another thread kept the device for the whole wait.
+/// Every collection shares the lease, so trying the next one only waits again.
+pub const BUSY: &str = "the device is busy with another request";
+
 /// Open one interface by path. Opening needs no fresh enumeration and holds
 /// the shared context only for the open call itself.
 ///
@@ -390,8 +394,11 @@ pub fn infos(filter: impl Fn(&DeviceInfo) -> bool) -> Vec<DeviceInfo> {
 /// before the context, so never call this inside `with_api`, nor while the same
 /// thread still holds a handle to another interface of the device.
 pub fn open(path: &std::ffi::CStr) -> Result<HidDevice, String> {
-    let lease = lease::acquire(lease::key(&path.to_string_lossy()), lease::WAIT)
-        .ok_or("the device is busy with another request")?;
+    open_within(path, lease::WAIT)
+}
+
+fn open_within(path: &std::ffi::CStr, wait: Duration) -> Result<HidDevice, String> {
+    let lease = lease::acquire(lease::key(&path.to_string_lossy()), wait).ok_or(BUSY)?;
     let mut guard = hid_context()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -425,6 +432,18 @@ mod transport_tests {
         );
         assert_eq!(wireless_usb_label("USB Gaming Mouse"), None);
         assert_eq!(wireless_usb_label("USB Input Device"), None);
+    }
+}
+
+#[cfg(test)]
+mod open_tests {
+    use super::*;
+
+    #[test]
+    fn a_leased_device_is_not_opened_again() {
+        let _held = lease::acquire(lease::key(r"\\?\hid#test-open&mi_00#1#{guid}"), Duration::from_secs(1)).unwrap();
+        let sibling = cr"\\?\hid#test-open&mi_01#2#{guid}";
+        assert_eq!(open_within(sibling, Duration::from_millis(10)).err().as_deref(), Some(BUSY));
     }
 }
 
