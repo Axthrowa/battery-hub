@@ -443,7 +443,7 @@ pub fn read_all() -> Vec<DeviceReading> {
                 if poll.answered(RAZER_VID, *pid) {
                     continue;
                 }
-                let Ok(dev) = hid::open(path) else {
+                let Some(dev) = poll.open(RAZER_VID, *pid, || hid::open(path)) else {
                     continue;
                 };
                 if let Some(ok) = ask_headset(&mut poll, &dev, *pid, product) {

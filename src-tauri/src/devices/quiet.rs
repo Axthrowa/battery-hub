@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use super::hid::HidDevice;
+use super::hid::{self, HidDevice};
 
 /// A frame is lost now and then, so a missed poll or two changes nothing.
 const SILENT_POLLS: u32 = 3;
@@ -110,6 +110,8 @@ struct Asked {
     due: bool,
     /// `None` while no collection could be opened.
     answered: Option<bool>,
+    /// Another thread kept the device for the whole wait.
+    busy: bool,
 }
 
 impl Poll {
@@ -121,7 +123,24 @@ impl Poll {
         let reader = self.reader;
         self.asked
             .entry((vendor_id, product_id))
-            .or_insert_with(|| Asked { due: due(&key(reader, vendor_id, product_id)), answered: None })
+            .or_insert_with(|| Asked { due: due(&key(reader, vendor_id, product_id)), answered: None, busy: false })
+    }
+
+    /// Open one collection of a device, unless another one was busy in this
+    /// poll: they share the lease, so it would be the same wait once more.
+    pub fn open(
+        &mut self,
+        vendor_id: u16,
+        product_id: u16,
+        open: impl FnOnce() -> Result<HidDevice, String>,
+    ) -> Option<HidDevice> {
+        let device = self.device(vendor_id, product_id);
+        if device.busy {
+            return None;
+        }
+        let opened = open();
+        device.busy = opened.as_ref().is_err_and(|err| err == hid::BUSY);
+        opened.ok()
     }
 
     /// Open one collection of a device and ask it, unless the device is not
@@ -136,7 +155,7 @@ impl Poll {
         if !self.device(vendor_id, product_id).due {
             return None;
         }
-        let answer = ask(open().ok()?);
+        let answer = ask(self.open(vendor_id, product_id, open)?);
         self.note(vendor_id, product_id, answer.is_some());
         answer
     }
@@ -156,7 +175,8 @@ impl Poll {
 impl Drop for Poll {
     fn drop(&mut self) {
         for ((vendor_id, product_id), device) in &self.asked {
-            if let Some(answered) = device.answered {
+            // A busy device was not asked everywhere, so it is not silent.
+            if let Some(answered) = device.answered.filter(|answered| *answered || !device.busy) {
                 note(&key(self.reader, *vendor_id, *product_id), answered);
             }
         }
@@ -243,5 +263,28 @@ mod tests {
         for _ in 0..3 { note(&key, false); }
         refused();
         assert!(silent(&key), "nor has it answered");
+    }
+
+    #[test]
+    fn a_busy_device_is_waited_for_once_per_poll() {
+        use crate::devices::hid::{BUSY, PAUSED};
+        // What opening each of three collections comes to, and how many are tried.
+        for (opens, tried) in [([Some(BUSY); 3], 1), ([None, Some(BUSY), None], 2), ([Some(PAUSED); 3], 3)] {
+            reset();
+            for _ in 0..5 {
+                let mut opened = 0;
+                let mut poll = Poll::new("t");
+                for refusal in opens {
+                    let open = || {
+                        opened += 1;
+                        refusal.map_or_else(|| Ok(HidDevice::fake(|_| None).0), |e: &str| Err(e.into()))
+                    };
+                    poll.ask(1, 2, open, |_| None::<()>);
+                }
+                assert!(poll.ask(1, 3, || Ok(HidDevice::fake(|_| None).0), |_| Some(())).is_some(), "another product");
+                assert_eq!(opened, tried, "{opens:?}");
+            }
+            assert!(!silent(&key("t", 1, 2)), "not every collection was asked: {opens:?}");
+        }
     }
 }
