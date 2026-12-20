@@ -17,6 +17,7 @@ use super::razer;
 use super::target::Target;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, OnceLock};
+use std::thread;
 use std::time::{Duration, Instant};
 
 const FRAME_LEN: usize = 91;
@@ -39,6 +40,10 @@ const RATE_CODES: [(u16, u8); 3] = [(1000, 0x01), (500, 0x02), (125, 0x08)];
 const SAFE_MAX_DPI: u16 = 16_000;
 
 const CONFIG_TTL: Duration = Duration::from_secs(30);
+
+/// Before the read-back is repeated; the mouse may still be taking a change over.
+const READ_BACK_PAUSE: Duration = Duration::from_millis(800);
+const SILENT: &str = "the mouse did not answer after the change";
 
 fn frame(tid: u8, class: u8, id: u8, size: u8, args: &[u8]) -> [u8; FRAME_LEN] {
     // Byte 0 is the report ID; the OpenRazer struct starts at byte 1.
@@ -116,16 +121,16 @@ fn read_config(dev: &HidDevice, product_id: u16, tid: u8) -> Option<MouseConfig>
 }
 
 /// Settings for a Razer device on an already-open collection, cached briefly.
-/// `tid` is the one `razer::openrazer_target_id` gives for it. Devices that do
-/// not answer the DPI query (keyboards) get `None`.
-pub fn mouse_config(dev: &HidDevice, product_id: u16, tid: u8) -> Option<MouseConfig> {
+/// `battery_id` is the one `razer::openrazer_target_id` gives for it. Devices
+/// that do not answer the DPI query (keyboards) get `None`.
+pub fn mouse_config(dev: &HidDevice, product_id: u16, battery_id: u8) -> Option<MouseConfig> {
     let cached = config_cache().lock().unwrap_or_else(|e| e.into_inner()).get(&product_id).cloned();
     if let Some((config, read_at)) = &cached {
         if read_at.is_some_and(|at| at.elapsed() < CONFIG_TTL) {
             return Some(config.clone());
         }
     }
-    match read_config(dev, product_id, tid) {
+    match read_config(dev, product_id, razer::openrazer_settings_id(product_id, battery_id)) {
         Some(config) => {
             remember(product_id, &Ok(config.clone()));
             Some(config)
@@ -143,7 +148,6 @@ fn write(
     current: &MouseConfig,
     change: &MouseChange,
 ) -> Result<MouseConfig, String> {
-    const SILENT: &str = "the mouse did not answer after the change";
     let within = razer::openrazer_wait(product_id);
     if let Some(dpi) = change.dpi {
         let [hi, lo] = dpi.to_be_bytes();
@@ -155,6 +159,20 @@ fn write(
         transact(dev, within, &frame(tid, CLASS_STANDARD, CMD_SET_RATE, 0x01, &[code]))
             .ok_or("the report rate was refused")?;
     }
+    read_back(dev, product_id, tid, current, change).or_else(|_| {
+        thread::sleep(READ_BACK_PAUSE);
+        read_back(dev, product_id, tid, current, change)
+    })
+}
+
+/// What the mouse holds after `change`, or how that differs from it.
+fn read_back(
+    dev: &HidDevice,
+    product_id: u16,
+    tid: u8,
+    current: &MouseConfig,
+    change: &MouseChange,
+) -> Result<MouseConfig, String> {
     let updated = read_config(dev, product_id, tid).ok_or(SILENT)?;
     let verb = |same| if same { "kept" } else { "went to" };
     let mut differs = Vec::new();
@@ -195,7 +213,10 @@ pub fn apply(product_id: u16, change: &MouseChange) -> Result<MouseConfig, Strin
     let found: Vec<_> = hid::with_api(|api| {
         api.device_list()
             .filter(|d| d.vendor_id() == RAZER_VID && d.product_id() == product_id)
-            .filter_map(|d| Some((d.path().to_owned(), razer::openrazer_target_id(&Target::from(d), true)?)))
+            .filter_map(|d| {
+                let battery_id = razer::openrazer_target_id(&Target::from(d), true)?;
+                Some((d.path().to_owned(), razer::openrazer_settings_id(product_id, battery_id)))
+            })
             .collect()
     })?;
     // The control endpoint is whichever collection answers the GET.
@@ -241,20 +262,49 @@ mod tests {
         assert_eq!(ceiling(26_000), 26_000);
     }
 
-    /// Answers reads with each DPI in turn, staying on the last one.
-    fn showing(dpis: &'static [u16]) -> HidDevice {
+    /// Answers reads with each DPI in turn, staying on the last one. A read
+    /// that comes to a 0 is left unanswered.
+    fn showing(dpis: &'static [u16]) -> (HidDevice, crate::devices::hid::Sent) {
         let mut dpis = dpis.iter();
-        let mut dpi = [0; 2];
+        let mut dpi = 0;
         HidDevice::fake(move |frame| {
-            if frame[8] == CMD_GET_DPI && frame[7] == CLASS_SENSOR {
-                dpi = dpis.next().map_or(dpi, |next| next.to_be_bytes());
-            }
             let mut reply = frame.to_vec();
             reply[1] = OK;
-            reply[10..12].copy_from_slice(&dpi);
+            if (frame[7], frame[8]) == (CLASS_SENSOR, CMD_GET_DPI) {
+                dpi = *dpis.next().unwrap_or(&dpi);
+                reply[10..12].copy_from_slice(&dpi.to_be_bytes());
+                return (dpi != 0).then_some(reply);
+            }
             Some(reply)
         })
-        .0
+    }
+
+    #[test]
+    fn one_late_read_back_is_not_a_failed_change() {
+        let sets = |sent: &crate::devices::hid::Sent| commands(sent).iter().filter(|c| **c == (CLASS_SENSOR, CMD_SET_DPI)).count();
+        let silent = "the mouse did not answer after the change";
+        // The first read is the one before the change.
+        for (shown, expected) in [
+            (&[800, 800, 1600][..], Ok(Some(1600))),
+            (&[800, 0, 1600], Ok(Some(1600))),
+            (&[800, 800, 800, 1600], Err("the mouse kept 800 DPI".to_string())),
+            (&[800, 0, 0, 1600], Err(silent.to_string())),
+        ] {
+            let (dev, sent) = showing(shown);
+            let current = read_config(&dev, PID, table_id()).unwrap();
+            let change = MouseChange { dpi: Some(1600), ..Default::default() };
+            let written = write(&dev, PID, table_id(), &current, &change);
+            assert_eq!(written.map(|config| config.dpi), expected, "{shown:?}");
+            assert_eq!(sets(&sent), 1, "only the reading is repeated: {shown:?}");
+        }
+    }
+
+    #[test]
+    fn a_poll_asks_for_settings_with_the_settings_id() {
+        let (dev, sent) = mouse(true, |_, _| OK); // answers 0x3F alone
+        let config = mouse_config(&dev, 0x006F, 0x1F).expect("a Lancehead Wireless, whose battery is asked with 0x1F");
+        assert_eq!(config.dpi, Some(800));
+        assert!(sent.lock().unwrap().iter().all(|frame| frame[2] == 0x3F));
     }
 
     #[test]
@@ -262,10 +312,10 @@ mod tests {
         // In no table, so no other test shares what these have shown.
         let (high, low) = (0xFFF2, 0xFFF3);
         let top = |dev: &HidDevice, pid| read_config(dev, pid, 0x3F).unwrap().dpi_ranges[0][1];
-        let dev = showing(&[26_000, 800]);
+        let (dev, _) = showing(&[26_000, 800]);
         assert_eq!(top(&dev, high), 26_000);
         assert_eq!(top(&dev, high), 26_000, "now at 800, as a game profile leaves it");
-        assert_eq!(top(&showing(&[800]), low), 16_000, "another model never showed more");
+        assert_eq!(top(&showing(&[800]).0, low), 16_000, "another model never showed more");
     }
 
     #[test]
@@ -280,7 +330,7 @@ mod tests {
 
     #[test]
     fn a_mouse_that_goes_its_own_way_is_said_to_hold_what_it_holds() {
-        let dev = showing(&[800, 10_000]);
+        let (dev, _) = showing(&[800, 10_000]);
         let current = read_config(&dev, 0xFFF5, 0x3F).unwrap();
         let change = MouseChange { dpi: Some(16_000), ..Default::default() };
         assert_eq!(write(&dev, 0xFFF5, 0x3F, &current, &change), Err("the mouse went to 10000 DPI".into()));

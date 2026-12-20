@@ -22,6 +22,7 @@ const CLASS_HEADSET: u8 = 0x80;
 const CLASS_DONGLE: u8 = 0x00;
 const CRC_INDEX: usize = 62;
 const STATUS_OK: u8 = 0x02;
+const TELEPHONY_PAGE: u16 = 0x000B;
 
 /// One setting: the command that reads it and the one that writes it.
 #[derive(Clone, Copy)]
@@ -128,6 +129,13 @@ fn parse(reply: &[u8], tid: u8, cmd: u8, len: usize) -> Option<Option<Vec<u8>>> 
     Some((reply.get(1) == Some(&STATUS_OK)).then(|| data.to_vec()))
 }
 
+/// Whether a Razer product, given by all its connected collections, may be
+/// sent headset commands. The settings window also opens for a headset known
+/// only by its telephony collection, as many have names `is_headset` lacks.
+fn speaks_headset<'a>(mut collections: impl Iterator<Item = Target<'a>>) -> bool {
+    collections.any(|t| is_headset(&t) || t.usage_page == TELEPHONY_PAGE)
+}
+
 enum Answer {
     Data(Vec<u8>),
     Refused,
@@ -142,16 +150,12 @@ struct Link {
 impl Link {
     fn open(product_id: u16) -> Result<Self, String> {
         let path = hid::with_api(|api| {
-            let mut connected = api
-                .device_list()
-                .filter(|d| d.vendor_id() == RAZER_VID && d.product_id() == product_id)
-                .peekable();
-            connected.peek().ok_or("the Razer headset is not connected")?;
-            connected
-                .filter(|d| is_headset(&Target::from(*d)))
-                .max_by_key(|d| device_score(d))
-                .map(|d| d.path().to_owned())
-                .ok_or("this is not a Razer headset")
+            let connected = || api.device_list().filter(|d| d.vendor_id() == RAZER_VID && d.product_id() == product_id);
+            let best = connected().max_by_key(|d| device_score(d)).ok_or("the Razer headset is not connected")?;
+            if !speaks_headset(connected().map(Target::from)) {
+                return Err("this is not a Razer headset");
+            }
+            Ok(best.path().to_owned())
         })??;
         Ok(Self { dev: hid::open(&path)?, tid: 0 })
     }
@@ -348,6 +352,18 @@ mod tests {
         for input in crate::devices::fuzz_inputs(&[]) {
             let _ = parse(&input, 1, 0x13, 10);
         }
+    }
+
+    #[test]
+    fn a_headset_is_known_by_id_name_or_telephony() {
+        let t = |product_id, usage_page, product| Target { vendor_id: RAZER_VID, product_id, interface: 0, usage_page, usage: 1, product };
+        assert!(speaks_headset([t(hid::RAZER_PID_DONGLE, 0xFF14, "")].into_iter()), "BlackShark id");
+        assert!(speaks_headset([t(0x0F1F, 0xFF14, "Razer Kraken V3")].into_iter()), "name");
+        // One collection is enough, wherever it stands in the list.
+        let kaira = [t(0x0F1F, 0xFF14, "Razer Kaira Pro"), t(0x0F1F, 0x000B, "Razer Kaira Pro"), t(0x0F1F, 0x000C, "Razer Kaira Pro")];
+        assert!(speaks_headset(kaira.into_iter()), "telephony");
+        let mouse = [t(0x007D, 0x0001, "Razer DeathAdder V2 Pro"), t(0x007D, 0x000C, "Razer DeathAdder V2 Pro")];
+        assert!(!speaks_headset(mouse.into_iter()));
     }
 
     #[test]

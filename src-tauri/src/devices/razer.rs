@@ -198,8 +198,9 @@ fn build_razer_frame(tid: u8, cmd_class: u8, cmd_id: u8, data_len: u8) -> [u8; 9
     buf
 }
 
-/// Transaction ID the firmware of each product answers to, from OpenRazer's
-/// `razer_attr_read_charge_level` (read from the source 2026-12-20). A frame
+/// Transaction ID the firmware of each product answers a battery query on, from
+/// OpenRazer's `razer_attr_read_charge_level` (read from the source 2026-12-20);
+/// `openrazer_settings_id` has the one for settings. A frame
 /// with another ID is not answered, or is taken for something else, so a model
 /// not listed here is only asked when the experimental switch is on, with the
 /// ID most models use.
@@ -246,6 +247,18 @@ pub(super) fn openrazer_target_id(t: &Target, experimental: bool) -> Option<u8> 
         None
     } else {
         openrazer_id(t.product_id, experimental)
+    }
+}
+
+/// Transaction ID for DPI and report rate, given the one for the battery.
+/// OpenRazer uses the same for both, except on the Lancehead Wireless.
+/// Left as they are, and refused by the mouse if OpenRazer is right: setting
+/// the rate of 0x0044/0x0045 (0x3F there), reading that of 0x0086/0x0088 (0xFF).
+pub(super) fn openrazer_settings_id(product_id: u16, battery_id: u8) -> u8 {
+    if matches!(product_id, 0x006F | 0x0070) {
+        0x3F
+    } else {
+        battery_id
     }
 }
 
@@ -564,6 +577,17 @@ mod transaction_tests {
         assert_eq!(openrazer_id(0x0271, false), Some(0x9F));
         assert_eq!(openrazer_id(0x0F1F, false), None);
         assert_eq!(openrazer_id(0x0F1F, true), Some(0x1F), "unlisted models only when experimental is on");
+    }
+
+    #[test]
+    fn the_lancehead_wireless_takes_settings_on_another_id_than_its_battery() {
+        // (product, battery, settings)
+        for (pid, battery, settings) in
+            [(0x006F, 0x1F, 0x3F), (0x0070, 0x1F, 0x3F), (0x005A, 0x3F, 0x3F), (0x00C1, 0x1F, 0x1F), (0x007B, 0xFF, 0xFF)]
+        {
+            assert_eq!(openrazer_id(pid, true), Some(battery), "{pid:#06x} battery");
+            assert_eq!(openrazer_settings_id(pid, battery), settings, "{pid:#06x} settings");
+        }
     }
 }
 

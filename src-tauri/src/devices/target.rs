@@ -2,7 +2,7 @@
 //! What a reader is about to write to, as plain values.
 //!
 //! Every built-in reader and settings writer that sends a vendor frame decides
-//! from a `Target` alone, so the decision can be pinned by a table instead of
+//! from `Target`s alone, so the decision can be pinned by a table instead of
 //! by hardware. Catalogue rules (`rules.rs`) have a matcher of their own.
 
 use hidapi::DeviceInfo;
