@@ -26,6 +26,10 @@ pub enum Outcome {
     Charging,
     /// The base station answered: the headset itself is off or out of range.
     Offline,
+    /// The device was not asked, only listened to, and said nothing just then.
+    /// That is usual for one that reports on its own, so it is no silence (see
+    /// `quiet`): listening less often would only miss more of what it says.
+    Unheard,
 }
 
 /// One query: bytes written as an output report (byte 0 is the report ID),
@@ -154,7 +158,7 @@ pub fn read(models: &[Model]) -> Vec<DeviceReading> {
                 ),
                 // No decodable answer from this collection: another one of
                 // the same device may still match, so do not record it.
-                None => continue,
+                Some(Outcome::Unheard) | None => continue,
             };
             out.push(reading.measured_on(model.vendor_id, pid).of_kind(model.kind));
         }

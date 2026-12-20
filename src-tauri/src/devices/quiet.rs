@@ -4,10 +4,10 @@
 //! A receiver stays plugged in while its device is off, and nothing it says
 //! tells the two apart: it just does not answer. Asking at full effort on
 //! every poll costs seconds of waiting and radio traffic for nothing, so after
-//! a few silent polls a device is asked less often, or more briefly. Silence
-//! means the device was opened, asked, and gave no usable answer; one that
-//! could not be opened was not asked, and an "I am off" from the receiver is
-//! an answer.
+//! a few silent polls a device is asked less often, or more briefly with a
+//! full attempt every few polls. Silence means the device was opened, asked,
+//! and gave no usable answer; one that could not be opened was not asked, and
+//! an "I am off" from the receiver is an answer.
 //!
 //! Nothing here reaches the readings: a reader reports a device it did not ask
 //! the way it reports one that stayed silent.
@@ -19,6 +19,10 @@ use super::hid::HidDevice;
 
 /// A frame is lost now and then, so a missed poll or two changes nothing.
 const SILENT_POLLS: u32 = 3;
+/// One silent poll in this many is at full effort. A device that is back may
+/// need longer than the brief question waits, and switching it on is no event
+/// that `reset` hears of.
+const FULL_EVERY: u32 = 5;
 /// How long a silent device is left alone between two questions.
 const REST: Duration = Duration::from_secs(30);
 
@@ -31,6 +35,10 @@ struct Silence {
 }
 
 impl Silence {
+    fn brief(&self) -> bool {
+        self.polls >= SILENT_POLLS && !self.polls.is_multiple_of(FULL_EVERY)
+    }
+
     fn due(&self, now: Instant) -> bool {
         self.polls < SILENT_POLLS || self.asked.is_none_or(|asked| now.saturating_duration_since(asked) >= REST)
     }
@@ -63,9 +71,10 @@ pub fn due(key: &str) -> bool {
     with(|all| all.get(key).is_none_or(|silence| silence.due(Instant::now())))
 }
 
-/// Whether the device has missed enough polls to count as off.
+/// Whether the device counts as off and this poll is to ask it briefly. Not so
+/// after every fifth silent poll: the next one then asks at full effort.
 pub fn silent(key: &str) -> bool {
-    with(|all| all.get(key).is_some_and(|silence| silence.polls >= SILENT_POLLS))
+    with(|all| all.get(key).is_some_and(Silence::brief))
 }
 
 /// Note the outcome of one poll. A device has several collections, most of
@@ -83,7 +92,7 @@ pub fn note(key: &str, answered: bool) {
 }
 
 /// Ask every device at full effort again: the user wants a fresh look, or
-/// something was plugged in.
+/// something was plugged in or out.
 pub fn reset() {
     with(HashMap::clear);
 }
@@ -176,6 +185,18 @@ mod tests {
         for _ in 0..3 { note("t:2", false); }
         reset();
         assert!(due("t:2"));
+    }
+
+    #[test]
+    fn every_fifth_silent_poll_is_followed_by_one_at_full_effort() {
+        let after = |polls| {
+            reset();
+            for _ in 0..polls { note("t:1", false); }
+            silent("t:1")
+        };
+        assert_eq!([2, 3, 4, 5, 6, 9, 10, 11].map(after), [false, true, true, false, true, true, false, true]);
+        for _ in 0..4 { note("t:1", false); }
+        assert!(!silent("t:1") && !due("t:1"), "15 silent polls: full effort, but no sooner");
     }
 
     /// One poll of a device with three collections, of which `answering` (if

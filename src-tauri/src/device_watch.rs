@@ -10,7 +10,7 @@
 
 #![cfg(windows)]
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
@@ -34,6 +34,8 @@ fn nudge() -> &'static OnceLock<Nudge> {
 }
 
 static LAST_BURST_MS: AtomicU64 = AtomicU64::new(0);
+/// A HID interface came or went since the last follow-up poll.
+static HID_CHANGED: AtomicBool = AtomicBool::new(false);
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -62,10 +64,13 @@ unsafe extern "system" fn on_change(
     if action != CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL && action != CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL {
         return 0;
     }
-    // Windows announces an interface when its driver starts, not when somebody
-    // opens it, so the polls themselves cannot cause this.
+    // A removal counts too: pulling a mouse's cable removes the wired device,
+    // and the mouse is then on the receiver that was silent while it charged.
+    // Windows announces an interface when its driver starts or stops, not when
+    // somebody opens it, so the polls themselves cannot cause this.
     // SAFETY: `data` is what Windows passed for this interface.
-    if action == CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL && unsafe { is_hid(data) } {
+    if unsafe { is_hid(data) } {
+        HID_CHANGED.store(true, Ordering::Release);
         crate::devices::quiet::reset();
     }
     let Some(poll) = nudge().get() else {
@@ -79,12 +84,21 @@ unsafe extern "system" fn on_change(
     if now.saturating_sub(last) > BURST_MS {
         std::thread::spawn(|| {
             std::thread::sleep(SETTLE);
-            if let Some(poll) = nudge().get() {
-                poll();
-            }
+            follow_up();
         });
     }
     0
+}
+
+/// The poll after the device has settled. The ones before it may have found
+/// the device still silent, which must not keep this one from asking it.
+fn follow_up() {
+    if HID_CHANGED.swap(false, Ordering::AcqRel) {
+        crate::devices::quiet::reset();
+    }
+    if let Some(poll) = nudge().get() {
+        poll();
+    }
 }
 
 /// Start watching; `poll` asks the poll loop for an immediate pass. The
@@ -119,7 +133,7 @@ mod tests {
     }
 
     #[test]
-    fn only_an_arriving_hid_interface_has_silent_devices_asked_at_once() {
+    fn a_hid_interface_that_comes_or_goes_has_silent_devices_asked_at_once() {
         use crate::devices::quiet;
         let still_silent_after = |action, class| {
             for _ in 0..3 {
@@ -135,7 +149,23 @@ mod tests {
         };
         let other = windows::core::GUID::zeroed();
         assert!(!still_silent_after(CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL, GUID_DEVINTERFACE_HID));
-        assert!(still_silent_after(CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL, GUID_DEVINTERFACE_HID));
+        assert!(
+            !still_silent_after(CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL, GUID_DEVINTERFACE_HID),
+            "a mouse taken off its cable is on its receiver, which was silent meanwhile"
+        );
+
+        // The poll after the device has settled asks them too.
+        for _ in 0..3 {
+            quiet::note("t:1", false);
+        }
+        follow_up();
+        assert!(!quiet::silent("t:1"));
+
         assert!(still_silent_after(CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL, other), "a speaker, a drive");
+        for _ in 0..3 {
+            quiet::note("t:1", false);
+        }
+        follow_up();
+        assert!(quiet::silent("t:1"), "no HID interface changed since the last follow-up");
     }
 }

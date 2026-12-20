@@ -246,7 +246,8 @@ fn parse_report05(buf: &[u8]) -> Option<(u8, bool)> {
 const READER: &str = "ajazz";
 
 /// How often to ask in one poll: a receiver whose mouse has been off for a few
-/// polls is asked once, and one answer brings the retries back.
+/// polls is asked once, except on one poll in five, and one answer brings the
+/// retries back.
 fn attempts_for(ids: (u16, u16)) -> u32 {
     if quiet::silent(&quiet::key(READER, ids.0, ids.1)) {
         1

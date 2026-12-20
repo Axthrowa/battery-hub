@@ -147,8 +147,9 @@ fn note_write(last: &mut Option<String>, marker: u8, outcome: Result<(), String>
 }
 
 /// Once a device has missed a few polls in a row it is treated as off and
-/// gets a single frame per poll, so a switched-off keyboard stops slowing every
-/// refresh down. One answer puts it straight back on the full budget.
+/// gets a single frame on four polls out of five, so a switched-off keyboard
+/// stops slowing every refresh down. One answer puts it straight back on the
+/// full budget.
 fn retries_for(ids: (u16, u16)) -> u32 {
     if quiet::silent(&quiet::key(READER, ids.0, ids.1)) {
         1

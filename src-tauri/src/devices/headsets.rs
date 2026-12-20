@@ -89,14 +89,21 @@ fn decode_inzone_buds(frame: &[u8]) -> Option<Outcome> {
     (level <= 100).then_some(Outcome::Level { percent: level, charging: false })
 }
 
-fn inzone_buds(dev: &HidDevice, _: &DeviceInfo) -> Option<Outcome> {
-    // Listen briefly; a poll that misses the push simply has no reading.
+/// Listen briefly; a poll that misses the push simply has no reading.
+fn hear_buds(dev: &HidDevice) -> Outcome {
     for _ in 0..4 {
-        if let Some(outcome) = decode_inzone_buds(&receive(dev, 64)?) {
-            return Some(outcome);
+        let Some(frame) = receive(dev, 64) else {
+            break;
+        };
+        if let Some(outcome) = decode_inzone_buds(&frame) {
+            return outcome;
         }
     }
-    None
+    Outcome::Unheard
+}
+
+fn inzone_buds(dev: &HidDevice, _: &DeviceInfo) -> Option<Outcome> {
+    Some(hear_buds(dev))
 }
 
 // ---------------------------------------------------------------------------
@@ -402,6 +409,19 @@ mod tests {
     }
 
     use super::*;
+    use crate::devices::quiet;
+
+    #[test]
+    fn buds_that_sent_nothing_are_not_silent() {
+        let key = quiet::key("known", 0x054C, 0x0EC2);
+        for _ in 0..5 {
+            let (dev, sent) = HidDevice::fake(|_| None);
+            let heard = quiet::Poll::new("known").ask(0x054C, 0x0EC2, || Ok(dev), |dev| Some(hear_buds(&dev)));
+            assert_eq!(heard, Some(Outcome::Unheard));
+            assert!(sent.lock().unwrap().is_empty(), "they are only listened to");
+            assert!(quiet::due(&key) && !quiet::silent(&key));
+        }
+    }
 
     /// A Sony event as the dongle would frame it.
     fn sony_event(event: u8, kind: u8, tid: u16, payload: &[u8]) -> Vec<u8> {

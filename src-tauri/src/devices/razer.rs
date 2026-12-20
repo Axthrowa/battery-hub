@@ -129,10 +129,10 @@ const READER: &str = "razer";
 /// A dongle left plugged into a desktop is the normal case, and a headset that
 /// is switched off answers none of these queries: at full timeouts that is
 /// five seconds burned on every poll, which is most of what the refresh button
-/// waits for. Once it is clearly off the same queries are asked briefly, and a
-/// single answer puts the full budget back.
-fn budget(full: u64, product_id: u16) -> u64 {
-    if quiet::silent(&quiet::key(READER, RAZER_VID, product_id)) {
+/// waits for. Once it is clearly off the same queries are asked briefly, except
+/// on one poll in five, and a single answer puts the full budget back.
+fn budget(full: u64, silent: bool) -> u64 {
+    if silent {
         (full / 8).max(60)
     } else {
         full
@@ -140,12 +140,12 @@ fn budget(full: u64, product_id: u16) -> u64 {
 }
 
 /// One round of questions, up to the level.
-fn headset_level(dev: &HidDevice, product_id: u16, dongle: bool) -> Option<u8> {
-    let _ = query_byte(dev, CMD_LINK, dongle, budget(500, product_id));
+fn headset_level(dev: &HidDevice, dongle: bool, silent: bool) -> Option<u8> {
+    let _ = query_byte(dev, CMD_LINK, dongle, budget(500, silent));
 
-    let mut percent = query_byte(dev, CMD_BATTERY, dongle, budget(1200, product_id));
+    let mut percent = query_byte(dev, CMD_BATTERY, dongle, budget(1200, silent));
     if percent.is_none() && dongle {
-        percent = query_byte(dev, CMD_BATTERY, false, budget(800, product_id));
+        percent = query_byte(dev, CMD_BATTERY, false, budget(800, silent));
     }
     percent
 }
@@ -159,15 +159,18 @@ fn try_open(dev: &HidDevice, product_id: u16, product: &str) -> Option<DeviceRea
         product
     };
 
+    // Asked once, so that both rounds wait equally long.
+    let silent = quiet::silent(&quiet::key(READER, RAZER_VID, product_id));
     // The wake frame goes out over the air, so only to a headset that needs it.
-    let percent = headset_level(dev, product_id, dongle).or_else(|| {
+    let percent = headset_level(dev, dongle, silent).or_else(|| {
         let mut wake = [0u8; REPORT_LEN];
         wake[0] = RF_WAKE;
         let _ = write_report(dev, &wake);
         thread::sleep(Duration::from_millis(40));
-        headset_level(dev, product_id, dongle)
+        headset_level(dev, dongle, silent)
     })?;
-    let charging = query_byte(dev, CMD_CHARGING, dongle, budget(800, product_id)).unwrap_or(0) > 0;
+    // It has just answered, so this is worth the full wait: a miss says "not charging".
+    let charging = query_byte(dev, CMD_CHARGING, dongle, 800).unwrap_or(0) > 0;
 
     Some(
         DeviceReading::ok(
@@ -184,7 +187,7 @@ fn try_open(dev: &HidDevice, product_id: u16, product: &str) -> Option<DeviceRea
 }
 
 /// Asks one collection of a headset and notes whether it answered. A silent
-/// headset is still asked on every poll, only more briefly (see `budget`).
+/// headset is still asked on every poll, only most of them are brief (see `budget`).
 fn ask_headset(poll: &mut quiet::Poll, dev: &HidDevice, product_id: u16, product: &str) -> Option<DeviceReading> {
     let reading = try_open(dev, product_id, product);
     poll.note(RAZER_VID, product_id, reading.is_some());
@@ -603,7 +606,7 @@ mod tests {
 
     #[test]
     fn three_silent_polls_shorten_the_wait_for_a_headset_and_one_answer_restores_it() {
-        let wait = || budget(1200, RAZER_PID_DONGLE);
+        let wait = || budget(1200, quiet::silent(&quiet::key(READER, RAZER_VID, RAZER_PID_DONGLE)));
         for _ in 0..3 {
             assert_eq!(wait(), 1200);
             assert_eq!(poll(&HidDevice::refusing()), None);
@@ -621,6 +624,15 @@ mod tests {
 
         assert_eq!(poll(&HidDevice::fake(|f| answer_battery(f, 80)).0), Some(80));
         assert_eq!(wait(), 1200);
+    }
+
+    #[test]
+    fn a_headset_that_is_back_gets_the_full_wait_for_its_charging_state() {
+        for _ in 0..3 { poll(&HidDevice::refusing()); }
+        let (dev, _) = HidDevice::fake(|f| answer_battery(f, 80).filter(|_| f[10] != CMD_CHARGING));
+        let started = Instant::now();
+        assert_eq!(poll(&dev), Some(80));
+        assert!(started.elapsed() >= Duration::from_millis(800));
     }
 
     #[test]
