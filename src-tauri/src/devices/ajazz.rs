@@ -24,9 +24,13 @@ use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Last sensor settings per product ID, with when they were read.
-fn config_cache() -> &'static Mutex<HashMap<u16, (MouseConfig, Instant)>> {
-    static CACHE: OnceLock<Mutex<HashMap<u16, (MouseConfig, Instant)>>> = OnceLock::new();
+/// Settings with when they were read; `None` once a failed change has put them
+/// in doubt.
+type ReadConfig = (MouseConfig, Option<Instant>);
+
+/// Last sensor settings per product ID.
+fn config_cache() -> &'static Mutex<HashMap<u16, ReadConfig>> {
+    static CACHE: OnceLock<Mutex<HashMap<u16, ReadConfig>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -68,7 +72,7 @@ fn wired_config(dev: &HidDevice, product_id: u16) -> Option<MouseConfig> {
     config_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(product_id, (config.clone(), Instant::now()));
+        .insert(product_id, (config.clone(), Some(Instant::now())));
     Some(config)
 }
 
@@ -77,12 +81,12 @@ fn wired_config(dev: &HidDevice, product_id: u16) -> Option<MouseConfig> {
 fn mouse_config(dev: &HidDevice, product_id: u16) -> Option<MouseConfig> {
     let mut cache = config_cache().lock().unwrap_or_else(|e| e.into_inner());
     let cached = cache.get(&product_id).cloned();
-    if !ajazz_config::is_stale(cached.as_ref().map(|(_, at)| *at)) {
+    if !ajazz_config::is_stale(cached.as_ref().and_then(|(_, at)| *at)) {
         return cached.map(|(config, _)| config);
     }
     match ajazz_config::read_config(dev, via_receiver(product_id), product_id) {
         Some(config) => {
-            cache.insert(product_id, (config.clone(), Instant::now()));
+            cache.insert(product_id, (config.clone(), Some(Instant::now())));
             Some(config)
         }
         None => cached.map(|(config, _)| config),
@@ -121,12 +125,25 @@ pub fn apply(product_id: u16, change: &MouseChange) -> Result<MouseConfig, Strin
     }
     let current = current.ok_or("the mouse did not answer; is it awake?")?;
     mouse::validate(&current, change)?;
-    let updated = ajazz_config::write(&dev, via_receiver, product_id, &current, change)?;
-    config_cache()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(product_id, (updated.clone(), Instant::now()));
-    Ok(updated)
+    let written = ajazz_config::write(&dev, via_receiver, product_id, &current, change);
+    remember(product_id, &written);
+    written
+}
+
+/// Part of a failed change may have reached the mouse, so the next poll asks
+/// it again; until it answers, the last settings stay on the card.
+fn remember(product_id: u16, written: &Result<MouseConfig, String>) {
+    let mut cache = config_cache().lock().unwrap_or_else(|e| e.into_inner());
+    match written {
+        Ok(config) => {
+            cache.insert(product_id, (config.clone(), Some(Instant::now())));
+        }
+        Err(_) => {
+            if let Some((_, read_at)) = cache.get_mut(&product_id) {
+                *read_at = None;
+            }
+        }
+    }
 }
 
 const PRODUCT_FALLBACK: &str = "AJAZZ 2.4G 8K";
@@ -491,6 +508,31 @@ mod tests {
         let change = MouseChange { polling_hz: Some(500), ..Default::default() };
         let err = apply(0x40AA, &change).unwrap_err();
         assert!(err.contains("model"), "{err}");
+    }
+
+    #[test]
+    fn a_failed_change_has_the_next_poll_ask_the_mouse() {
+        let pid = 0x4026;
+        let held = MouseConfig {
+            target: ajazz_config::target(pid),
+            dpi: Some(800),
+            stage: Some(0),
+            stages: vec![800],
+            dpi_ranges: Vec::new(),
+            polling_hz: Some(1000),
+            polling_choices: Vec::new(),
+            volatile: false,
+            verified: true,
+            buttons: Vec::new(),
+        };
+        let (dev, sent) = HidDevice::fake(|_| None);
+        remember(pid, &Ok(held.clone()));
+        assert_eq!(mouse_config(&dev, pid), Some(held.clone()));
+        assert!(sent.lock().unwrap().is_empty(), "just read, so not asked again");
+
+        remember(pid, &Err("the rate could not be sent".into()));
+        assert_eq!(mouse_config(&dev, pid), Some(held), "still shown while the mouse is silent");
+        assert!(!sent.lock().unwrap().is_empty(), "asked at once");
     }
 
     #[test]

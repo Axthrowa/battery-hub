@@ -21,8 +21,10 @@
 //! from the mouse's own reply. The firmware also has reset, flash erase and
 //! bootloader opcodes; nothing in this module can produce them.
 //!
-//! A SET replaces the whole block in flash, so it is built only from a reply
-//! the mouse gave twice in a row, and only sent when something changes.
+//! A SET replaces the whole block in flash, so it is only sent when something
+//! changes, and built only from bytes the mouse gave twice in a row. Through
+//! the receiver the other block is asked for in between: a dropped relay hands
+//! back the receiver's previous reply, which would otherwise confirm itself.
 
 use super::mouse::{MouseChange, MouseConfig};
 use super::hid::HidDevice;
@@ -160,19 +162,40 @@ fn query(dev: &HidDevice, via_receiver: bool, bytes: &[u8]) -> Option<[u8; FRAME
     (reply[0] == frame[0]).then_some(reply)
 }
 
+const SILENT: &str = "the mouse did not answer";
+const UNSETTLED: &str = "the mouse did not give the same answer twice; nothing was changed";
+
 /// A reply good enough to write back: the same GET, asked up to three times,
-/// until two answers in a row agree in every byte. The frame's checksum covers
-/// only its first seven bytes, so a garbled one can look like any other.
-pub fn settled(dev: &HidDevice, via_receiver: bool, bytes: &[u8]) -> Option<[u8; FRAME_LEN]> {
+/// until two answers in a row would be written back the same. The bytes a SET
+/// leaves out are not compared, as nothing says they hold still.
+pub fn settled(dev: &HidDevice, via_receiver: bool, bytes: &[u8]) -> Result<[u8; FRAME_LEN], &'static str> {
+    let rate_block = bytes.first() == Some(&CMD_GET_OPTION0);
+    let other = if rate_block { CMD_GET_OPTION1 } else { CMD_GET_OPTION0 };
+    let written = |reply: &[u8; FRAME_LEN]| {
+        if rate_block {
+            option0_frame(reply, reply[9])
+        } else {
+            option1_frame(reply, 0, reply[2], None)
+        }
+    };
     let mut last = None;
+    let mut failure = SILENT;
     for _ in 0..3 {
+        // Its answer is of no use beyond this: without it the receiver may
+        // still hold the first reply, so that one cannot be confirmed any more.
+        if via_receiver && last.is_some() && query(dev, via_receiver, &[other]).is_none() {
+            last = None;
+        }
         let reply = query(dev, via_receiver, bytes);
-        if reply.is_some() && reply == last {
-            return reply;
+        if let Some(reply) = reply {
+            if last.is_some_and(|last| written(&last) == written(&reply)) {
+                return Ok(reply);
+            }
+            failure = UNSETTLED;
         }
         last = reply;
     }
-    None
+    Err(failure)
 }
 
 const RATE_CODES: [(u16, u8); 7] = [
@@ -316,12 +339,21 @@ fn option1_frame(reply: &[u8; FRAME_LEN], profile: u8, stage: u8, dpi: Option<u1
     with_checksum(&bytes)
 }
 
-/// Whether a read-back shows what was asked for; `stage` is the one a DPI went
-/// to. Nothing else is compared, as the mouse's own button may have moved it.
-fn holds(config: &MouseConfig, change: &MouseChange, stage: u8) -> bool {
-    change.polling_hz.is_none_or(|hz| config.polling_hz == Some(hz))
-        && change.stage.is_none_or(|stage| config.stage == Some(stage))
-        && change.dpi.is_none_or(|dpi| config.stages.get(usize::from(stage)) == Some(&dpi))
+/// Which of the settings asked for a read-back does not show; `stage` is the
+/// one a DPI went to. Nothing else is compared, as the mouse's own button may
+/// have moved it.
+fn kept(config: &MouseConfig, change: &MouseChange, stage: u8) -> Vec<&'static str> {
+    let mut kept = Vec::new();
+    if change.polling_hz.is_some_and(|hz| config.polling_hz != Some(hz)) {
+        kept.push("report rate");
+    }
+    if change.stage.is_some_and(|stage| config.stage != Some(stage)) {
+        kept.push("DPI stage");
+    }
+    if change.dpi.is_some_and(|dpi| config.stages.get(usize::from(stage)) != Some(&dpi)) {
+        kept.push("DPI");
+    }
+    kept
 }
 
 /// Apply a change that `mouse::validate` has accepted against `current`, then
@@ -333,10 +365,9 @@ pub fn write(
     current: &MouseConfig,
     change: &MouseChange,
 ) -> Result<MouseConfig, String> {
-    const UNSETTLED: &str = "the mouse did not give the same answer twice; nothing was changed";
     // Both blocks are read and checked before either is sent, so a bad reply
     // never leaves half of a change behind.
-    let option0 = settled(dev, via_receiver, &[CMD_GET_OPTION0]).ok_or(UNSETTLED)?;
+    let option0 = settled(dev, via_receiver, &[CMD_GET_OPTION0])?;
     let profile = option0[8];
     if profile > 8 || rate_hz(option0[9]).is_none() {
         return Err("the mouse reported an impossible profile or rate; nothing was changed".into());
@@ -349,14 +380,15 @@ pub fn write(
     let mut stage = 0;
     let mut dpi_frame = None;
     if change.dpi.is_some() || change.stage.is_some() {
-        let option1 = settled(dev, via_receiver, &[CMD_GET_OPTION1, profile]).ok_or(UNSETTLED)?;
-        let (active, count) = (option1[2], option1[3]);
-        if usize::from(count) > DPI_SLOTS || active >= count {
-            return Err("the mouse reported an impossible DPI stage; nothing was changed".into());
-        }
+        let option1 = settled(dev, via_receiver, &[CMD_GET_OPTION1, profile])?;
+        // A count `parse_option1` had to correct is as garbled as an empty table.
+        let (active, stages) = parse_option1(&option1)
+            .filter(|(active, stages)| stages.len() == usize::from(option1[3]) && usize::from(*active) < stages.len())
+            .ok_or("the mouse reported an impossible DPI stage table; nothing was changed")?;
         stage = change.stage.unwrap_or(active);
-        if stage >= count {
-            return Err("no such stage".into());
+        let held = stages.get(usize::from(stage)).ok_or("no such stage")?;
+        if *held == 0 && change.dpi.is_none() {
+            return Err(format!("stage {} is switched off", stage + 1));
         }
         let frame = option1_frame(&option1, profile, stage, change.dpi);
         dpi_frame = (stage != active || frame[8..] != option1[8..]).then_some(frame);
@@ -378,13 +410,17 @@ pub fn write(
     // and its first answer may still be the old setting.
     let (mut silent, mut old) = (0, 0);
     loop {
-        match read_config(dev, via_receiver, product_id) {
-            Some(config) if holds(&config, change, stage) => return Ok(config),
-            Some(_) => old += 1,
-            None => silent += 1,
-        }
-        if old == 2 {
-            return Err("the mouse kept its old setting".into());
+        if let Some(config) = read_config(dev, via_receiver, product_id) {
+            let kept = kept(&config, change, stage);
+            if kept.is_empty() {
+                return Ok(config);
+            }
+            old += 1;
+            if old == 2 {
+                return Err(format!("the mouse kept its old {}", kept.join(" and ")));
+            }
+        } else {
+            silent += 1;
         }
         if silent == 5 {
             return Err("the mouse did not answer after the change".into());
@@ -504,9 +540,9 @@ mod tests {
         option0: Vec<[u8; FRAME_LEN]>,
         mut option1: [u8; FRAME_LEN],
         stale: usize,
-    ) -> (HidDevice, crate::devices::hid::Sent) {
+    ) -> impl FnMut(&[u8]) -> Option<Vec<u8>> + Send {
         let mut option0 = std::collections::VecDeque::from(option0);
-        HidDevice::fake(move |sent| {
+        move |sent| {
             let frame = &sent[1..];
             let reply = match frame[0] {
                 CMD_GET_OPTION0 if option0.len() > 1 => option0.pop_front().unwrap(),
@@ -529,6 +565,42 @@ mod tests {
                 other => panic!("unexpected command {other:#04x}"),
             };
             Some([&[0u8][..], &reply].concat())
+        }
+    }
+
+    /// The same mouse behind its receiver, which relays one selected frame at a
+    /// time and hands over whatever reply it holds. `drops(command, n)` loses
+    /// the mouse's answer to the n-th frame of that command, counted from 1.
+    fn relaying(
+        mut mouse: impl FnMut(&[u8]) -> Option<Vec<u8>> + Send + 'static,
+        drops: impl Fn(u8, usize) -> bool + Send + 'static,
+    ) -> (HidDevice, crate::devices::hid::Sent) {
+        let mut held = None;
+        let mut selected = false;
+        let mut relayed = std::collections::HashMap::new();
+        HidDevice::fake(move |sent| match sent[1] {
+            RX_STATUS => {
+                let mut status = vec![0u8; FRAME_LEN + 1];
+                status[1 + STATUS_REPLY_WAITING] = 1;
+                status[1 + STATUS_ACCEPTS_RELAY] = 1;
+                Some(status)
+            }
+            RX_SELECT => {
+                selected = sent[2] == RX_TARGET_MOUSE;
+                None
+            }
+            RX_RELEASE => held.clone(),
+            command => {
+                assert!(std::mem::take(&mut selected), "{command:#04x} was sent without selecting the mouse");
+                let n = relayed.entry(command).or_insert(0);
+                *n += 1;
+                if !drops(command, *n) {
+                    if let Some(reply) = mouse(sent) {
+                        held = Some(reply);
+                    }
+                }
+                None
+            }
         })
     }
 
@@ -536,12 +608,12 @@ mod tests {
     const KEPT: usize = 20;
 
     fn mouse(option0: Vec<[u8; FRAME_LEN]>, option1: [u8; FRAME_LEN]) -> (HidDevice, crate::devices::hid::Sent) {
-        scripted(option0, option1, 0)
+        HidDevice::fake(scripted(option0, option1, 0))
     }
 
     /// The same mouse, but a SET leaves its state alone.
     fn stubborn(option0: [u8; FRAME_LEN], option1: [u8; FRAME_LEN]) -> (HidDevice, crate::devices::hid::Sent) {
-        scripted(vec![option0], option1, KEPT)
+        HidDevice::fake(scripted(vec![option0], option1, KEPT))
     }
 
     fn commands(sent: &crate::devices::hid::Sent) -> Vec<u8> {
@@ -643,18 +715,103 @@ mod tests {
     }
 
     #[test]
-    fn a_kept_dpi_or_stage_is_an_error_too() {
-        for (stage, dpi) in [(None, Some(900)), (Some(1), None)] {
+    fn the_error_names_what_the_mouse_kept() {
+        for (polling_hz, stage, dpi, kept) in [
+            (Some(500), None, Some(800), "the mouse kept its old report rate"),
+            (None, Some(0), Some(900), "the mouse kept its old DPI"),
+            (None, Some(1), None, "the mouse kept its old DPI stage"),
+            (Some(500), None, Some(900), "the mouse kept its old report rate and DPI"),
+        ] {
             let (dev, _) = stubborn(option0(1000), option1(&[800, 1600], 0));
             let current = read_config(&dev, false, 0x4026).unwrap();
-            let err = write(&dev, false, 0x4026, &current, &MouseChange { stage, dpi, ..Default::default() }).unwrap_err();
-            assert!(err.contains("kept"), "{err}");
+            let change = MouseChange { polling_hz, stage, dpi, ..Default::default() };
+            assert_eq!(write(&dev, false, 0x4026, &current, &change), Err(kept.into()));
         }
     }
 
     #[test]
+    fn a_silent_mouse_is_said_to_be_silent() {
+        let current = read_config(&mouse(vec![option0(1000)], option1(&[800], 0)).0, false, 0x4026).unwrap();
+        let change = MouseChange { polling_hz: Some(500), ..Default::default() };
+        let (dev, _) = HidDevice::fake(|_| None);
+        assert_eq!(write(&dev, false, 0x4026, &current, &change), Err("the mouse did not answer".into()));
+    }
+
+    #[test]
+    fn a_torn_reply_cannot_confirm_itself_through_the_receiver() {
+        let mut torn = option0(1000);
+        torn[30] ^= 0xFF;
+        let current = read_config(&mouse(vec![option0(1000)], option1(&[800], 0)).0, false, 0x4026).unwrap();
+        let change = MouseChange { polling_hz: Some(500), ..Default::default() };
+        // The second answer is lost; then also the one asked for in between,
+        // which leaves the receiver holding the torn reply all along.
+        for between_is_lost in [false, true] {
+            let (dev, sent) = relaying(scripted(vec![torn, option0(1000)], option1(&[800], 0), 0), move |command, n| {
+                (command, n) == (CMD_GET_OPTION0, 2) || (between_is_lost && (command, n) == (CMD_GET_OPTION1, 1))
+            });
+            let written = write(&dev, true, 0x5007, &current, &change);
+            assert_eq!(sets(&sent), 0);
+            assert!(written.is_err());
+            assert_eq!(commands(&sent).iter().filter(|c| **c == CMD_GET_OPTION0).count(), 3, "asked three times, no more");
+        }
+    }
+
+    #[test]
+    fn a_change_goes_through_the_receiver() {
+        let (dev, sent) = relaying(scripted(vec![option0(1000)], option1(&[800, 1600], 0), 0), |_, _| false);
+        let current = read_config(&dev, true, 0x5007).unwrap();
+        let change = MouseChange { polling_hz: Some(4000), stage: Some(1), dpi: Some(3200), ..Default::default() };
+        let updated = write(&dev, true, 0x5007, &current, &change).unwrap();
+        assert_eq!((updated.polling_hz, updated.stage, updated.stages), (Some(4000), Some(1), vec![800, 3200]));
+        assert_eq!(sets(&sent), 2);
+    }
+
+    #[test]
+    fn only_the_bytes_that_go_back_have_to_settle() {
+        // Unwritten bytes that move on every reply, as a counter would.
+        for (block, at) in [(option0(1000), 18), (option1(&[800], 0), 5)] {
+            let mut reply = block;
+            let (dev, _) = HidDevice::fake(move |_| {
+                reply[at] += 1;
+                Some([&[0u8][..], &reply].concat())
+            });
+            assert!(settled(&dev, false, &[block[0]]).is_ok(), "{:#04x} byte {at}", block[0]);
+        }
+        // The checked and written ones still have to.
+        for (block, at) in [(option0(1000), 8), (option0(1000), 9), (option0(1000), 60), (option1(&[800], 0), 2), (option1(&[800], 0), 3), (option1(&[800], 0), 63)] {
+            let mut reply = block;
+            let (dev, _) = HidDevice::fake(move |_| {
+                reply[at] += 1;
+                Some([&[0u8][..], &reply].concat())
+            });
+            assert!(settled(&dev, false, &[block[0]]).is_err(), "{:#04x} byte {at}", block[0]);
+        }
+    }
+
+    #[test]
+    fn an_empty_dpi_table_is_not_written_back() {
+        let current = read_config(&mouse(vec![option0(1000)], option1(&[800, 1600], 0)).0, false, 0x4026).unwrap();
+        let (dev, sent) = mouse(vec![option0(1000)], option1(&[0, 0], 0));
+        let change = MouseChange { dpi: Some(900), ..Default::default() };
+        assert!(write(&dev, false, 0x4026, &current, &change).is_err());
+        assert_eq!(sets(&sent), 0);
+    }
+
+    #[test]
+    fn a_switched_off_stage_is_only_chosen_with_a_dpi_for_it() {
+        let (dev, sent) = mouse(vec![option0(1000)], option1(&[800, 0], 0));
+        let current = read_config(&dev, false, 0x4026).unwrap();
+        let change = MouseChange { stage: Some(1), ..Default::default() };
+        let err = write(&dev, false, 0x4026, &current, &change).unwrap_err();
+        assert!(err.contains("switched off"), "{err}");
+        assert_eq!(sets(&sent), 0);
+        let updated = write(&dev, false, 0x4026, &current, &MouseChange { dpi: Some(900), ..change }).unwrap();
+        assert_eq!((updated.stage, updated.stages), (Some(1), vec![800, 900]));
+    }
+
+    #[test]
     fn one_old_answer_while_the_mouse_relinks_is_not_a_refusal() {
-        let (dev, _) = scripted(vec![option0(1000)], option1(&[800], 0), 1);
+        let (dev, _) = HidDevice::fake(scripted(vec![option0(1000)], option1(&[800], 0), 1));
         let current = read_config(&dev, false, 0x4026).unwrap();
         let updated = write(&dev, false, 0x4026, &current, &MouseChange { polling_hz: Some(500), ..Default::default() }).unwrap();
         assert_eq!(updated.polling_hz, Some(500));
@@ -705,5 +862,42 @@ mod tests {
             println!("PID {pid:#06x} via_receiver={via_receiver}: {config:?}");
         }
         assert!(!found.is_empty(), "no 0x3151 control collection found");
+    }
+
+    /// Against real hardware, GET commands only: which bytes of the two option
+    /// blocks change while nobody changes a setting. One that moves and is
+    /// written back would keep `settled` from ever settling.
+    /// `cargo test ajazz_live_steady -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn ajazz_live_steady() {
+        let found: Vec<_> = crate::devices::hid::with_api(|api| {
+            api.device_list()
+                .filter(|d| d.vendor_id() == 0x3151 && d.usage_page() == 0xFFFF && d.usage() == 2)
+                .map(|d| (d.path().to_owned(), d.product_id()))
+                .collect()
+        })
+        .unwrap();
+        assert!(!found.is_empty(), "no 0x3151 control collection found");
+        for (path, pid) in found {
+            let dev = crate::devices::hid::open(&path).unwrap();
+            let via_receiver = pid != 0x4026;
+            let profile = query(&dev, via_receiver, &[CMD_GET_OPTION0]).map_or(0, |reply| reply[8]);
+            let mut blocks = [(vec![CMD_GET_OPTION0], Vec::new()), (vec![CMD_GET_OPTION1, profile], Vec::new())];
+            for _ in 0..10 {
+                for (get, replies) in &mut blocks {
+                    replies.extend(query(&dev, via_receiver, get));
+                }
+            }
+            for (get, replies) in &blocks {
+                println!("PID {pid:#06x} {:#04x}: {} of 10 answered", get[0], replies.len());
+                for at in 0..FRAME_LEN {
+                    let values: Vec<u8> = replies.iter().map(|reply| reply[at]).collect();
+                    if values.iter().any(|value| *value != values[0]) {
+                        println!("  byte {at}: {values:02X?}");
+                    }
+                }
+            }
+        }
     }
 }

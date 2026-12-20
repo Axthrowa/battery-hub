@@ -24,7 +24,7 @@ import type {
 } from "../lib/bridge";
 import { deviceCapabilities } from "../lib/capabilities";
 import { deviceIdentity } from "../lib/identity";
-import { dpiBounds, snapDpi } from "../lib/mouseDpi";
+import { dpiBounds, sensorChange, snapDpi } from "../lib/mouseDpi";
 
 interface DeviceSettingsModalProps {
   device: DeviceReading | null;
@@ -59,12 +59,7 @@ function MouseSection({ config }: { config: MouseConfig }) {
     if (value) setDpi(value);
   };
 
-  // Only what differs from the mouse is sent; the rest stays untouched.
-  const change: MouseChange = {};
-  if (rate !== null && rate !== config.pollingHz) change.pollingHz = rate;
-  if (hasStages && stage !== config.stage) change.stage = stage;
-  const baseline = hasStages ? config.stages[stage] || null : config.dpi;
-  if (dpi !== null && dpi !== baseline) change.dpi = dpi;
+  const change = sensorChange(config, { stage, dpi, rate });
   // One change per analog button, again only for what moved.
   const buttonChanges: AnalogChange[] = buttons.flatMap((button, index) => {
     const was = config.buttons[index];
