@@ -3,19 +3,51 @@ use crate::devices::hid::Sent;
 
 #[test]
 fn two_identical_receivers_are_not_guessed_between() {
-    let at = |score, path: &str| (score, CString::new(path).unwrap());
-    let one = vec![at(40, "a-col01"), at(100, "a-col02")];
-    assert_eq!(best_path(one.clone()), Ok(CString::new("a-col02").unwrap()), "siblings score lower");
-    let two = [one, vec![at(40, "b-col01"), at(100, "b-col02")]].concat();
-    assert_eq!(best_path(two), Err("two identical receivers are connected; unplug one to change settings".into()));
+    let usb = |col: u8, instance: &str| {
+        let path = format!(r"\\?\HID#VID_046D&PID_C54D&MI_02&Col0{col}#{instance}&0&000{}#{{guid}}", col - 1);
+        (if col == 2 { 100 } else { 40 }, CString::new(path).unwrap())
+    };
+    let one = vec![usb(1, "8&1a2b3c"), usb(2, "8&1a2b3c")];
+    assert_eq!(best_path(one.clone()), Ok(one[1].1.clone()), "siblings score lower");
+    let two = [one, vec![usb(1, "8&9f9f9f"), usb(2, "8&9f9f9f")]].concat();
+    let refused = Err("two identical receivers are connected; unplug one to change settings".into());
+    assert_eq!(best_path(two), refused);
     assert_eq!(best_path(Vec::new()), Err("the mouse is not connected".into()));
+    // Over Bluetooth the address in the path differs as well.
+    let bluetooth = |address: &str| {
+        let path = format!(r"\\?\hid#{{00001812}}_dev_vid&02046d_pid&b034_rev&0007_{address}&col02#9&{address}&0&0001#{{guid}}");
+        (30, CString::new(path).unwrap())
+    };
+    assert_eq!(best_path(vec![bluetooth("aa01"), bluetooth("aa02")]), refused);
+}
+
+#[test]
+fn equal_collections_of_one_device_are_not_two_receivers() {
+    let at = |interface: &str| (20, CString::new(format!(r"\\?\hid#vid_046d&pid_c54d&{interface}&0&0000#{{guid}}")).unwrap());
+    let collections = vec![at("mi_02&col03#8&1a2b3c"), at("mi_02&col04#8&1a2b3c")];
+    assert_eq!(best_path(collections.clone()), Ok(collections[0].1.clone()), "the one the card is read from");
+    let interfaces = vec![at("mi_01#8&1a2b3c"), at("mi_02#8&4d5e6f")];
+    assert_eq!(best_path(interfaces.clone()), Ok(interfaces[0].1.clone()));
 }
 
 /// A mouse at 1600 DPI with Adjustable DPI at `dpi_at` and onboard profiles at
 /// 7, which takes the return to onboard mode without ever answering it.
 fn scripted(dpi_at: u8) -> (HidDevice, Sent) {
-    let features = [(0x0001u16, 1), (0x2201, dpi_at), (0x8100, 7)];
+    scripted_with(dpi_at, 7, |_| false)
+}
+
+/// The same mouse with onboard profiles elsewhere (0 for none), leaving the
+/// frames `lost` picks unanswered.
+fn scripted_with(
+    dpi_at: u8,
+    onboard_at: u8,
+    mut lost: impl FnMut(&[u8]) -> bool + Send + 'static,
+) -> (HidDevice, Sent) {
+    let features = [(0x0001u16, 1), (0x2201, dpi_at), (0x8100, onboard_at)];
     HidDevice::fake(move |frame| {
+        if lost(frame) {
+            return None;
+        }
         let mut reply = frame.to_vec();
         match (frame[2], frame[3] >> 4) {
             (0, 0) => {
@@ -49,7 +81,7 @@ fn choose_800_dpi(dev: &HidDevice, index: u8) -> Slot {
 }
 
 fn remembered_features(key: &Slot) -> Option<Features> {
-    feature_cache().lock().unwrap().get(key).map(|(features, _)| features.clone())
+    feature_cache().lock().unwrap().get(key).and_then(|(learned, _)| learned.clone().ok())
 }
 
 // The caches are shared by every test, so each of these uses a slot of its own.
@@ -81,8 +113,69 @@ fn another_mouse_gets_nothing_of_the_one_before_it() {
         assert!(sent.iter().all(|f| f[2] != 9), "the old index is not used");
         assert!(sent.iter().all(|f| !(f[2] == 10 && f[3] >> 4 == 3)), "800 DPI was chosen on another mouse");
         assert!(!wanted().lock().unwrap().contains_key(&key));
-        assert_eq!(remembered_features(&key), Some(logitech_config::features(&other, index)));
+        assert_eq!(remembered_features(&key), logitech_config::features(&other, index).ok());
     }
+}
+
+#[test]
+fn a_change_chosen_for_another_mouse_is_refused() {
+    let dpi = MouseChange { dpi: Some(800), ..Default::default() };
+    let onboard = MouseChange { onboard: true, ..Default::default() };
+    for (index, change) in [(8, dpi), (9, onboard)] {
+        let key = choose_800_dpi(&scripted(9).0, index);
+        let (other, sent) = scripted(10);
+        assert_eq!(change_settings(&other, 0xC54D, index, &change), Err(logitech_config::TABLE_CHANGED.into()));
+        assert!(sent.lock().unwrap().iter().all(|f| f[2] == 0x00), "only root lookups were sent");
+        assert_eq!(last_config(&key), None);
+        assert_eq!(mouse_config(&other, 0xC54D, index).and_then(|c| c.dpi), Some(1600), "the next poll learns it");
+        assert!(!wanted().lock().unwrap().contains_key(&key));
+    }
+}
+
+#[test]
+fn one_lost_reply_while_relearning_costs_nothing_the_user_chose() {
+    // The onboard lookup and the DPI list: a missing feature and a short list.
+    for (index, lost) in [(10, [0x00, 0x00, 0x81]), (11, [0x09, 0x01, 0x00])] {
+        let key = choose_800_dpi(&scripted(9).0, index);
+        feature_cache().lock().unwrap().remove(&key);
+        let mut left = 1;
+        let (dev, sent) = scripted_with(9, 7, move |f| {
+            let drop = left > 0 && [f[2], f[3] >> 4, f[4]] == lost;
+            left -= i32::from(drop);
+            drop
+        });
+        let set_800 = |sent: &Sent| sent.lock().unwrap().iter().any(|f| f[2] == 9 && f[3] >> 4 == 3 && f[5..7] == [0x03, 0x20]);
+        assert_eq!(mouse_config(&dev, 0xC54D, index).and_then(|c| c.dpi), Some(800), "the last settings stay shown");
+        assert!(wanted().lock().unwrap().contains_key(&key));
+        assert!(!set_800(&sent), "not re-applied through half a table");
+
+        sent.lock().unwrap().clear();
+        mouse_config(&dev, 0xC54D, index);
+        assert!(sent.lock().unwrap().is_empty(), "asked again later, not on every poll");
+
+        feature_cache().lock().unwrap().get_mut(&key).unwrap().1 = Instant::now() - EMPTY_FEATURES_RETRY;
+        mouse_config(&dev, 0xC54D, index);
+        assert!(set_800(&sent));
+        assert!(wanted().lock().unwrap().contains_key(&key));
+    }
+}
+
+#[test]
+fn a_change_does_not_wait_for_the_next_learning() {
+    let key = choose_800_dpi(&scripted(9).0, 12);
+    feature_cache().lock().unwrap().remove(&key);
+    mouse_config(&HidDevice::fake(|_| None).0, 0xC54D, 12);
+    let change = MouseChange { dpi: Some(800), ..Default::default() };
+    assert!(change_settings(&scripted(9).0, 0xC54D, 12, &change).is_ok());
+}
+
+#[test]
+fn a_refused_return_to_onboard_forgets_nothing() {
+    let (dev, _) = scripted_with(9, 0, |_| false);
+    let key = choose_800_dpi(&dev, 13);
+    let onboard = MouseChange { onboard: true, ..Default::default() };
+    assert_eq!(change_settings(&dev, 0xC54D, 13, &onboard), Err("this mouse has no onboard mode".into()));
+    assert!(wanted().lock().unwrap().contains_key(&key));
 }
 
 #[test]

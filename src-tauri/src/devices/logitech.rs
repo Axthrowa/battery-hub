@@ -9,7 +9,7 @@
 
 use super::hid::{self, LOGITECH_VID};
 use super::logitech_config::{self, Features};
-use super::mouse::{self, MouseChange, MouseConfig};
+use super::mouse::{self, MouseChange, MouseConfig, NO_ONBOARD_MODE};
 #[cfg(test)]
 use super::mouse::AnalogChange;
 use super::{Brand, DeviceReading};
@@ -18,7 +18,7 @@ use super::hid::HidDevice;
 use super::target::Target;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -160,7 +160,7 @@ fn pid_allowed(pid: u16) -> bool {
 }
 
 mod hidpp;
-pub(super) use hidpp::{drain, read_matching_as, unified_battery_direct, write_msg};
+pub(super) use hidpp::{drain, read_answer_as, unified_battery_direct, write_msg};
 use hidpp::*;
 
 /// Last real level per receiver slot.
@@ -458,7 +458,9 @@ fn slot(dev: &HidDevice, index: u8) -> Slot {
     (dev.path().to_owned(), index)
 }
 
-type FeatureCache = HashMap<Slot, (Features, Instant)>;
+/// What a device was learned to have, or why it could not be.
+type Learned = Result<Features, &'static str>;
+type FeatureCache = HashMap<Slot, (Learned, Instant)>;
 
 /// Sensor features per device slot, with when they were looked up.
 fn feature_cache() -> &'static Mutex<FeatureCache> {
@@ -490,17 +492,19 @@ fn wanted() -> &'static Mutex<HashMap<Slot, Wanted>> {
 
 const REAPPLY_GAP: Duration = Duration::from_secs(60);
 const CONFIG_TTL: Duration = Duration::from_secs(30);
-/// An empty lookup is usually a timed-out one (a busy link, a sleeping
-/// mouse), so it is asked again after this instead of being kept for good.
+/// A lookup that came back empty or went unanswered (a busy link, a sleeping
+/// mouse) is asked again after this instead of being kept for good.
 const EMPTY_FEATURES_RETRY: Duration = Duration::from_secs(60);
 
-fn known_features(key: &Slot) -> Option<Features> {
+/// What was learned before; an empty or failed result only until `retry`.
+fn known_features(key: &Slot, retry: Duration) -> Option<Learned> {
     let cache = feature_cache().lock().unwrap_or_else(|e| e.into_inner());
-    let (found, at) = cache.get(key)?;
-    (!found.is_empty() || at.elapsed() < EMPTY_FEATURES_RETRY).then(|| found.clone())
+    let (learned, at) = cache.get(key)?;
+    let settled = learned.as_ref().is_ok_and(|found| !found.is_empty());
+    (settled || at.elapsed() < retry).then(|| learned.clone())
 }
 
-fn learn_features(dev: &HidDevice, index: u8) -> Features {
+fn learn_features(dev: &HidDevice, index: u8) -> Learned {
     let found = logitech_config::features(dev, index);
     feature_cache()
         .lock()
@@ -512,29 +516,33 @@ fn learn_features(dev: &HidDevice, index: u8) -> Features {
 /// The features as last seen, to show. Talking through their indices takes
 /// `confirmed_features`.
 fn features_for(dev: &HidDevice, index: u8) -> Features {
-    known_features(&slot(dev, index)).unwrap_or_else(|| learn_features(dev, index))
+    known_features(&slot(dev, index), EMPTY_FEATURES_RETRY)
+        .unwrap_or_else(|| learn_features(dev, index))
+        .unwrap_or_default()
 }
 
 /// The features for a conversation on this handle: just looked up, or
 /// remembered and confirmed. A mouse that answers with another table is not
-/// the one remembered, so it is learned afresh and inherits nothing; one that
-/// does not answer is an error and stays known.
-fn confirmed_features(dev: &HidDevice, index: u8) -> Result<Features, &'static str> {
+/// the one remembered: that one is forgotten and the caller told, and the
+/// next call learns the new one. A mouse that does not answer stays known.
+fn confirmed_features(dev: &HidDevice, index: u8, retry: Duration) -> Learned {
     let key = slot(dev, index);
-    let features = match known_features(&key) {
-        None => learn_features(dev, index),
-        Some(known) => match logitech_config::confirm(dev, index, &known) {
-            Ok(()) => known,
-            Err(logitech_config::TABLE_CHANGED) => {
+    let features = match known_features(&key, retry) {
+        None => learn_features(dev, index)?,
+        Some(known) => {
+            let known = known?;
+            let confirmed = logitech_config::confirm(dev, index, &known);
+            if confirmed == Err(logitech_config::TABLE_CHANGED) {
+                feature_cache().lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
                 config_cache().lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
-                learn_features(dev, index)
             }
-            Err(silent) => return Err(silent),
-        },
+            confirmed?;
+            known
+        }
     };
     // Also catches a mouse paired while its receiver was unplugged: the
     // features were forgotten then, so there was nothing to confirm. Empty
-    // ones say nothing (a timeout looks the same) and are never written to.
+    // ones are never written to, so they decide nothing.
     let mut wanted = wanted().lock().unwrap_or_else(|e| e.into_inner());
     if !features.is_empty() && wanted.get(&key).is_some_and(|want| want.features != features) {
         wanted.remove(&key);
@@ -564,7 +572,11 @@ fn mouse_config(dev: &HidDevice, product_id: u16, index: u8) -> Option<MouseConf
             return Some(config);
         }
     }
-    let Ok(features) = confirmed_features(dev, index) else {
+    let features = match confirmed_features(dev, index, EMPTY_FEATURES_RETRY) {
+        Err(logitech_config::TABLE_CHANGED) => confirmed_features(dev, index, EMPTY_FEATURES_RETRY),
+        other => other,
+    };
+    let Ok(features) = features else {
         return last_config(&key).map(|(config, _)| config);
     };
     if features.is_empty() {
@@ -595,17 +607,28 @@ fn mouse_config(dev: &HidDevice, product_id: u16, index: u8) -> Option<MouseConf
     }
 }
 
+/// Which of its device's interfaces and collections a path opens. The rest of
+/// the path cannot say whether two belong to one device: the instance part
+/// differs per interface, and over Bluetooth there is an address in it. But no
+/// device has the same interface and collection twice.
+fn collection(path: &CStr) -> Vec<String> {
+    let path = path.to_string_lossy().to_ascii_lowercase();
+    path.split(['#', '&']).filter(|part| part.starts_with("mi_") || part.starts_with("col")).map(str::to_owned).collect()
+}
+
 /// The best-scored interface of one product. Only the path tells two receivers
 /// of one model apart and the target does not carry it, so with both connected
 /// the change is refused rather than sent to a guess.
 fn best_path(candidates: Vec<(i32, CString)>) -> Result<CString, String> {
     let best = candidates.iter().map(|(score, _)| *score).max();
-    let mut top = candidates.into_iter().filter(|(score, _)| Some(*score) == best).map(|(_, path)| path);
-    match (top.next(), top.next()) {
-        (Some(path), None) => Ok(path),
-        (Some(_), Some(_)) => Err("two identical receivers are connected; unplug one to change settings".into()),
-        (None, _) => Err("the mouse is not connected".into()),
+    let top: Vec<CString> =
+        candidates.into_iter().filter(|(score, _)| Some(*score) == best).map(|(_, path)| path).collect();
+    let mut seen = HashSet::new();
+    if !top.iter().all(|path| seen.insert(collection(path))) {
+        return Err("two identical receivers are connected; unplug one to change settings".into());
     }
+    // The first of equals, which is also the one `read_all` shows.
+    top.into_iter().next().ok_or_else(|| "the mouse is not connected".into())
 }
 
 /// Change a Logitech mouse's DPI or report rate, or return it to its onboard
@@ -621,12 +644,16 @@ pub fn apply(product_id: u16, index: u8, change: &MouseChange) -> Result<MouseCo
 }
 
 fn change_settings(dev: &HidDevice, product_id: u16, index: u8, change: &MouseChange) -> Result<MouseConfig, String> {
-    let features = confirmed_features(dev, index)?;
+    // Someone is waiting for this one, so a failed learning is not left for later.
+    let features = confirmed_features(dev, index, Duration::ZERO)?;
     let current = logitech_config::read_config(dev, index, product_id, &features)
         .ok_or("the mouse did not answer; is it awake?")?;
     mouse::validate(&current, change)?;
     let key = slot(dev, index);
     if change.onboard {
+        if features.onboard.is_none() {
+            return Err(NO_ONBOARD_MODE.into());
+        }
         // Before the release: one that timed out may still have worked, and
         // the re-apply would take the mouse back to host mode.
         wanted().lock().unwrap_or_else(|e| e.into_inner()).remove(&key);

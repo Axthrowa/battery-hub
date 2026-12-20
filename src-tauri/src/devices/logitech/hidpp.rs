@@ -32,25 +32,34 @@ pub(super) fn read_matching(
     fn_id: u8,
     timeout_ms: u64,
 ) -> Option<Vec<u8>> {
-    read_matching_as(dev, report_id, device_index, feature_index, (fn_id << 4) | SW_ID, timeout_ms)
+    read_answer_as(dev, report_id, device_index, feature_index, (fn_id << 4) | SW_ID, timeout_ms).ok().flatten()
+}
+
+/// Whether an error frame says the device could not be reached or was busy,
+/// which is no answer from it: the HID++ 1.0 codes a receiver sends for a
+/// device that is off the link (connect failed, busy, unknown device,
+/// resource error), and HID++ 2.0 "busy".
+fn is_transient_error(marker: u8, code: Option<&u8>) -> bool {
+    matches!((marker, code), (0x8F, Some(0x04 | 0x07 | 0x08 | 0x09)) | (0xFF, Some(0x08)))
 }
 
 /// Wait for the reply to one call, identified by its whole third byte
-/// (function and software id), skipping anything else on the pipe.
-pub(in crate::devices) fn read_matching_as(
+/// (function and software id), skipping anything else on the pipe. `Ok(None)`
+/// is the device refusing the call; `Err` is no answer at all.
+pub(in crate::devices) fn read_answer_as(
     dev: &HidDevice,
     report_id: u8,
     device_index: u8,
     feature_index: u8,
     call: u8,
     timeout_ms: u64,
-) -> Option<Vec<u8>> {
+) -> Result<Option<Vec<u8>>, ()> {
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     let mut buf = [0u8; 64];
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return None;
+            return Err(());
         }
         let wait = (remaining.as_millis() as i32).clamp(1, 200);
         let Ok(n) = dev.read_timeout(&mut buf, wait) else {
@@ -74,12 +83,13 @@ pub(in crate::devices) fn read_matching_as(
         if id != report_id {
             continue;
         }
-        // HID++ error frame: [device, 0x8F, feature index, call byte, code].
+        // HID++ error frame: [device, marker, feature index, call byte, code],
+        // where the marker is 0x8F in HID++ 1.0 and 0xFF in 2.0.
         // Only an error about this call ends the wait; one about somebody
         // else's (another program on the same receiver) is not our answer.
-        if function_at == 0x8F {
+        if matches!(function_at, 0x8F | 0xFF) {
             if at == device_index && call_at == feature_index && body.get(3) == Some(&call) {
-                return None;
+                return if is_transient_error(function_at, body.get(4)) { Err(()) } else { Ok(None) };
             }
             continue;
         }
@@ -94,7 +104,7 @@ pub(in crate::devices) fn read_matching_as(
         if call_at != call {
             continue;
         }
-        return Some(body.to_vec());
+        return Ok(Some(body.to_vec()));
     }
 }
 
