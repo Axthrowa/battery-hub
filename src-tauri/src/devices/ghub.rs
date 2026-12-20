@@ -15,6 +15,7 @@
 //! While it flashes, no Logitech device is opened from here (`hid::pause`).
 
 use std::net::{SocketAddr, TcpStream};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -322,6 +323,11 @@ fn start_paused(vendor_id: u16, updates: &[String], wait: Duration, start: impl 
 /// Has G HUB install the ready update of the device, and of its receiver when
 /// that has one too. Not started while G HUB names a blocker.
 pub fn start_update(product_id: u16, name: &str) -> Result<(), String> {
+    // One start at a time, from the look at the state on: a second one that
+    // overlaps would have its pause lifted when the first does not happen.
+    // Taken before any other lock, so never call this while holding one.
+    static STARTING: Mutex<()> = Mutex::new(());
+    let _starting = STARTING.lock().unwrap_or_else(|e| e.into_inner());
     let status = firmware(product_id, name, false).ok_or("G HUB is not running or does not list this device")?;
     if status.state != "STATE_READY" {
         return Err(format!("no update is ready ({})", status.state));

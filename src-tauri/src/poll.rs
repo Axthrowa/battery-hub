@@ -50,7 +50,7 @@ pub(crate) fn effective_poll_seconds(
 }
 
 fn is_logitech(device: &DeviceReading) -> bool {
-    device.vendor_id == LOGITECH_VID || device.brand_label.eq_ignore_ascii_case("logitech")
+    device.vendor_id == LOGITECH_VID || (device.vendor_id == 0 && device.brand_label.eq_ignore_ascii_case("logitech"))
 }
 
 /// During a firmware update G HUB or Windows may still give a level for a
@@ -58,13 +58,12 @@ fn is_logitech(device: &DeviceReading) -> bool {
 /// lower and goes by another id, which would look like a charge that finished
 /// or a second low battery.
 ///
-/// Windows may name a Bluetooth device without its maker. One that was `here`
-/// as a Logitech by the same name is that device.
+/// Windows may name a Bluetooth device without its maker. One that would merge
+/// with a Logitech that was `here` is that device.
 fn mark_unasked(snapshot: &mut DeviceSnapshot, here: &[DeviceReading]) {
     for device in &mut snapshot.devices {
         device.unasked = is_logitech(device)
-            || (device.brand_label == devices::Brand::generic().label()
-                && here.iter().any(|known| known.product.eq_ignore_ascii_case(&device.product)));
+            || (device.vendor_id == 0 && here.iter().any(|known| devices::same_device(known, device)));
     }
 }
 
@@ -348,6 +347,28 @@ mod tests {
         assert_eq!(snapshot.devices[0].percent, Some(60));
         let judged: Vec<bool> = snapshot.devices.iter().map(can_alert_for).collect();
         assert_eq!(judged, [false, false, true], "no alert, sample or charge history");
+    }
+
+    #[test]
+    fn a_reading_without_a_maker_is_a_stand_in_for_what_it_would_merge_with() {
+        let mine = headset("Logitech MX Master 3S", "Bluetooth").measured_on(LOGITECH_VID, 0xB034);
+        let windows = headset("MX Master 3S", "Bluetooth");
+        let marked = |reading: DeviceReading| {
+            let mut snapshot = snapshot_of(vec![reading]);
+            mark_unasked(&mut snapshot, std::slice::from_ref(&mine));
+            snapshot.devices[0].unasked
+        };
+        assert!(marked(windows.clone()));
+        assert!(!marked(headset("MX Anywhere 3S", "Bluetooth")));
+    }
+
+    #[test]
+    fn a_reading_with_the_id_of_another_vendor_is_no_stand_in() {
+        let mine = DeviceReading { brand_label: "Logitech".into(), ..headset("MX Master 3S", "Bluetooth") };
+        let others = [headset("MX Master 3S", "Bluetooth"), mine.clone()].map(|d| d.measured_on(0x1532, 1));
+        let mut snapshot = snapshot_of(others.to_vec());
+        mark_unasked(&mut snapshot, &[mine]);
+        assert!(snapshot.devices.iter().all(|d| !d.unasked), "only Logitech's ids are paused");
     }
 
     #[test]

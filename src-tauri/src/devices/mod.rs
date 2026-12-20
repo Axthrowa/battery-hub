@@ -51,7 +51,7 @@ mod replay_tests;
 mod wireless_inventory;
 mod write_gate;
 
-pub(crate) use merge::generic_model;
+pub(crate) use merge::{generic_model, same_device};
 pub use brand::Brand;
 pub use kind::DeviceKind;
 pub use mouse::{MouseChange, MouseConfig};
