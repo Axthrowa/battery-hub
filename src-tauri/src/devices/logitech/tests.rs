@@ -251,6 +251,33 @@ fn the_same_mouse_gets_its_settings_back() {
 }
 
 #[test]
+fn a_choice_g_hub_overrides_is_not_brought_back_later() {
+    // Due for a re-apply, and re-applied just now.
+    for (index, last) in [(20, None), (21, Some(Instant::now()))] {
+        let (dev, sent) = scripted(9);
+        let key = choose_800_dpi(&dev, index);
+        wanted().lock().unwrap().get_mut(&key).unwrap().last = last;
+        let shown = write_gate::while_running(&["lghub_agent.exe"], || mouse_config(&dev, 0xC54D, index));
+        assert_eq!(shown.and_then(|c| c.dpi), Some(1600), "what G HUB set");
+        assert!(!wanted().lock().unwrap().contains_key(&key));
+
+        // G HUB is closed; the next read leaves the mouse as it was set there.
+        config_cache().lock().unwrap().get_mut(&key).unwrap().1 = Instant::now() - CONFIG_TTL;
+        mouse_config(&dev, 0xC54D, index);
+        assert!(sent.lock().unwrap().iter().all(|f| !(f[2] == 9 && f[3] >> 4 == 3)));
+    }
+}
+
+#[test]
+fn a_choice_the_mouse_still_holds_outlives_g_hub() {
+    let (dev, _) = scripted(9);
+    let key = choose_800_dpi(&dev, 22);
+    wanted().lock().unwrap().get_mut(&key).unwrap().change.dpi = Some(1600);
+    write_gate::while_running(&["lghub_agent.exe"], || mouse_config(&dev, 0xC54D, 22));
+    assert!(wanted().lock().unwrap().contains_key(&key));
+}
+
+#[test]
 fn a_silent_mouse_keeps_what_is_known_about_it() {
     let key = choose_800_dpi(&scripted(9).0, 6);
     let known = remembered_features(&key);

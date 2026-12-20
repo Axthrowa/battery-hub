@@ -12,7 +12,7 @@ use super::logitech_config::{self, Features};
 use super::mouse::{self, MouseChange, MouseConfig, NO_ONBOARD_MODE};
 #[cfg(test)]
 use super::mouse::AnalogChange;
-use super::{Brand, DeviceReading};
+use super::{write_gate, Brand, DeviceReading};
 use hidapi::DeviceInfo;
 use super::hid::HidDevice;
 use super::target::Target;
@@ -604,15 +604,31 @@ fn mouse_config(dev: &HidDevice, product_id: u16, index: u8) -> Option<MouseConf
     }
     let mut config = logitech_config::read_config(dev, index, product_id, &features);
     if let Some(current) = &config {
-        let mut wanted = wanted().lock().unwrap_or_else(|e| e.into_inner());
         // Nobody asked for this write just now, so it waits for a full look.
-        if let Some(want) = wanted.get_mut(&key).filter(|_| !features.incomplete) {
-            let missing = drift(current, &want.change);
-            if !missing.is_empty() && want.last.is_none_or(|at| at.elapsed() >= REAPPLY_GAP) {
-                want.last = Some(Instant::now());
-                if logitech_config::write(dev, index, &features, &missing).is_ok() {
-                    config = logitech_config::read_config(dev, index, product_id, &features).or(config);
+        let missing = wanted()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .filter(|_| !features.incomplete)
+            .map(|want| drift(current, &want.change))
+            .unwrap_or_default();
+        if !missing.is_empty() {
+            // Asked even when the re-apply is not due yet: G HUB can be closed
+            // again by then, and what the user set there would be overwritten.
+            let refused = write_gate::check(LOGITECH_VID).is_err();
+            let due = {
+                let mut wanted = wanted().lock().unwrap_or_else(|e| e.into_inner());
+                if refused {
+                    wanted.remove(&key);
                 }
+                wanted
+                    .get_mut(&key)
+                    .filter(|want| want.last.is_none_or(|at| at.elapsed() >= REAPPLY_GAP))
+                    .map(|want| want.last = Some(Instant::now()))
+                    .is_some()
+            };
+            if due && logitech_config::write(dev, index, &features, &missing).is_ok() {
+                config = logitech_config::read_config(dev, index, product_id, &features).or(config);
             }
         }
     }

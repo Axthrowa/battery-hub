@@ -205,22 +205,38 @@ pub(crate) fn desktop_change(before: &Before, settings: &GameProfileSettings, mo
     }
 }
 
-/// `carried`: what the mice had before a game that restarted itself, which
-/// is still what to go back to.
-fn enter(app: &AppHandle, shared: &Shared, rule: GameRule, carried: Option<HashMap<String, Before>>) -> Running {
-    devices::diagnostics::emit_line(&format!("[game] {} started", rule.exe));
-    let mut before = carried.unwrap_or_default();
+/// What each mouse had before the game, and the changes the game asks for.
+/// A mouse that may not be written gets neither: its settings are in other
+/// hands, and what it has now must not be put back over them later.
+pub(crate) fn plan_entry(
+    mice: &[MouseConfig],
+    rule: &GameRule,
+    mut before: HashMap<String, Before>,
+    writable: impl Fn(&str) -> bool,
+) -> (HashMap<String, Before>, Vec<(String, MouseChange)>) {
     let mut plan = Vec::new();
-    for mouse in mice(shared) {
+    for mouse in mice.iter().filter(|mouse| writable(&mouse.target)) {
         before.entry(mouse.target.clone()).or_insert(Before {
             rate_hz: mouse.polling_hz,
             dpi: mouse.dpi,
             stage: mouse.stage,
         });
-        if let Some(change) = game_change(&mouse, &rule) {
+        if let Some(change) = game_change(mouse, rule) {
             plan.push((mouse.target.clone(), change));
         }
     }
+    (before, plan)
+}
+
+/// `carried`: what the mice had before a game that restarted itself, which
+/// is still what to go back to.
+fn enter(app: &AppHandle, shared: &Shared, rule: GameRule, carried: Option<HashMap<String, Before>>) -> Running {
+    devices::diagnostics::emit_line(&format!("[game] {} started", rule.exe));
+    let (before, plan) = plan_entry(&mice(shared), &rule, carried.unwrap_or_default(), |target| {
+        devices::writable(target)
+            .inspect_err(|err| devices::diagnostics::emit_line(&format!("[game] {target} left alone: {err}")))
+            .is_ok()
+    });
     // Written down before the mouse is touched; see the module note.
     save_restore(app, &before);
     let mut raised = HashMap::new();

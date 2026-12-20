@@ -162,6 +162,10 @@ export interface MouseChange {
 export const setExperimentalDevices = (enabled: boolean) =>
   safeInvoke<void>("set_experimental_devices", { enabled });
 
+/** Never write a setting to any device, only read. */
+export const setDeviceReadOnly = (enabled: boolean) =>
+  safeInvoke<void>("set_device_read_only", { enabled });
+
 /** What the passive learner is doing for one device it watches. */
 export interface Learning {
   vendorId: number;

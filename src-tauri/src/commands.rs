@@ -191,6 +191,12 @@ pub(crate) fn set_experimental_devices(state: State<'_, Arc<Shared>>, enabled: b
     state.nudge(true);
 }
 
+/// Keep every device's settings as they are: this app then only reads.
+#[tauri::command]
+pub(crate) fn set_device_read_only(enabled: bool) {
+    devices::set_read_only(enabled);
+}
+
 /// Store a sound the user picked, or clear it when given nothing.
 #[tauri::command]
 pub(crate) fn set_notification_sound_file(kind: SoundKind, data: Option<Vec<u8>>) -> Result<bool, String> {

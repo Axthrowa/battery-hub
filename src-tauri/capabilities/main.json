@@ -32,6 +32,7 @@
     "allow-set-poll-seconds",
     "allow-set-notification-sound",
     "allow-set-experimental-devices",
+    "allow-set-device-read-only",
     "allow-assistant-status",
     "allow-assistant-retry",
     "allow-create-device-report",

@@ -251,8 +251,9 @@ pub const LOGITECH_PID_OVERRIDE: Option<u16> = None;
 // AJAZZ — 2.4 GHz OEM receivers (Usage Page 0xFF00 / 0xFFFF / Battery 0x85)
 // ---------------------------------------------------------------------------
 
+pub const AJAZZ_VID: u16 = 0x3151;
 pub const AJAZZ_VIDS: &[u16] = &[
-    0x3151, // AJAZZ 2.4G 8K (this machine)
+    AJAZZ_VID, // AJAZZ 2.4G 8K (this machine)
     // 0x3554 and 0x258A were here until the Aula reader was written. Both are
     // Compx, and this reader probes by writing 0xF7 frames to every candidate
     // it can reach: aimed at an Aula receiver those frames leave its own

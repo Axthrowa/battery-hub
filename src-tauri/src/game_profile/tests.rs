@@ -169,6 +169,26 @@ fn a_game_gets_its_rate_and_dpi_and_the_desktop_gets_them_back() {
 }
 
 #[test]
+fn a_mouse_that_may_not_be_written_is_left_out_of_the_game() {
+    let free = mouse();
+    let held = MouseConfig { target: "logitech:c54d:1".into(), ..mouse() };
+    let mice = [free.clone(), held.clone()];
+    let writable = |target: &str| target == free.target;
+    let rule = rules().remove(0);
+
+    let (before, plan) = plan_entry(&mice, &rule, HashMap::new(), writable);
+    assert_eq!(before.keys().collect::<Vec<_>>(), [&free.target], "nothing to put back on the other");
+    assert_eq!(plan.iter().map(|(target, _)| target).collect::<Vec<_>>(), [&free.target]);
+
+    // From before the game restarted itself, when both could be written.
+    let had = Before { rate_hz: Some(500), dpi: Some(400), stage: None };
+    let carried = HashMap::from([(free.target.clone(), had), (held.target.clone(), had)]);
+    let (before, plan) = plan_entry(&mice, &rule, carried.clone(), writable);
+    assert_eq!(before, carried, "still what to go back to");
+    assert_eq!(plan.len(), 1);
+}
+
+#[test]
 fn detected_games_join_the_listed_ones_unless_ignored() {
     let settings = GameProfileSettings {
         rules: rules(),

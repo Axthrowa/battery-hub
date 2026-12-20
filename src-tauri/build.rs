@@ -46,6 +46,7 @@ const APP_COMMANDS: &[&str] = &[
     "set_poll_seconds",
     "set_notification_sound",
     "set_experimental_devices",
+    "set_device_read_only",
     "assistant_status",
     "assistant_retry",
     "create_device_report",

@@ -160,9 +160,11 @@ const tr = {
   deviceSupportHint: "Sürücü gerekmeden ayar desteği ve yeni cihazların eklenmesi",
   autoLearnDevices: "Pil seviyesini kendi öğren",
   autoLearnDevicesHint: "Pil seviyesi okunamayan bağlı cihazları 5 dakikada bir okur ve pil gibi davranan baytı saatler içinde kendi bulur. Cihaza hiçbir şey yazılmaz; bir cihaz okumadan sonra iki kez koparsa ona bir daha dokunulmaz.",
+  deviceReadOnly: "Cihaz ayarlarını değiştirme",
+  deviceReadOnlyHint: "Açıkken Battery Hub yalnızca pili okur: DPI, yoklama hızı, kulaklık ayarları ve oyun profilleri cihaza yazılmaz.",
   experimentalDevices: "Deneysel cihaz desteği",
   experimentalDevicesHint:
-    "Protokolü yayımlanmış ama bu uygulamada donanımda denenmemiş markalarda (şimdilik Razer) DPI/Hz ayarlarını açar. Cihaz komutu tanımazsa değişiklik reddedilir.",
+    "Protokolü yayımlanmış ama bu uygulamada donanımda denenmemiş markalarda (şimdilik Razer) DPI/Hz ayarlarını açar. Cihaz komutu tanımazsa değişiklik reddedilir. Açıkken, uygulamanın doğrulanmış listesinde olmayan Razer modellerinin pili de okunur.",
   deviceReport: "Cihaz raporu",
   deviceReportHint:
     "Ayarları desteklenmeyen bir cihazın eklenebilmesi için cihaz kimliklerini ve HID yapılarını masaüstüne bir dosyaya yazar. Cihaza hiçbir komut gönderilmez; seri numarası, cihaz yolları ve Bluetooth adresleri dosyaya girmez. Bluetooth cihazları, ses çıkışları, çalışan üretici uygulamaları ve Battery Hub'ın cihazlarla son alışverişi de dosyaya yazılır. Göndermeden önce dosyayı açıp bakabilirsin.",

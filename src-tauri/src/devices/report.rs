@@ -154,7 +154,7 @@ fn vendor_apps() -> Vec<String> {
 }
 
 #[cfg(windows)]
-fn process_names() -> Vec<String> {
+pub(super) fn process_names() -> Vec<String> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
@@ -178,7 +178,7 @@ fn process_names() -> Vec<String> {
 }
 
 #[cfg(not(windows))]
-fn process_names() -> Vec<String> {
+pub(super) fn process_names() -> Vec<String> {
     Vec::new()
 }
 

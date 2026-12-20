@@ -229,6 +229,12 @@ pub(crate) fn load_settings_from_store(app: &AppHandle, shared: &Shared) {
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
     );
+    devices::set_read_only(
+        value
+            .get("deviceReadOnly")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+    );
     if let Some(updates) = app.try_state::<Arc<updater::UpdateState>>() {
         updates.set_auto_check(
             value

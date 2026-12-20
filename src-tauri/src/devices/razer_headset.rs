@@ -13,6 +13,7 @@ use super::hid::{self, RAZER_VID};
 use super::razer::{device_score, drain, is_headset, write_report, REPORT_ID, REPORT_LEN};
 use super::hid::HidDevice;
 use super::target::Target;
+use super::write_gate;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
@@ -319,6 +320,7 @@ fn changed_bands(want: &HeadsetSettings, have: &HeadsetSettings) -> Option<Vec<i
 }
 
 pub fn apply(product_id: u16, want: &HeadsetSettings) -> Result<HeadsetSettings, String> {
+    write_gate::check(RAZER_VID)?;
     Link::open(product_id)?.apply(want)
 }
 
