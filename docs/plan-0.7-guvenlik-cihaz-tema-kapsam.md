@@ -1,6 +1,6 @@
 # Battery Hub 0.7 — Güvenlik, cihaz güvenliği, cihaz kapsamı ve temalar: geliştirme planı
 
-Tarih: 2026-12-20 · Taban: 0.6.2 (`7b0d48d`) · Durum: taslak, onay bekliyor
+Tarih: 2026-12-20 · Taban: 0.6.2 (`7b0d48d`) · Durum: Faz 1 kodda bitti, donanımda denenmedi; öbür fazlar taslak, onay bekliyor
 
 ## 1. Amaç
 
@@ -81,7 +81,7 @@ Bugün okunanlar: Logitech fare/klavye (HID++), 15 Logitech kulaklık, Razer Bla
 | K12 | Dizüstü pili tek toplu kart; UPS bilerek süzülüyor; HID sayfa `0x84` ayrıştırılmıyor. | `windows_battery.rs:384-426`, `hid_battery.rs:191-198` |
 | K13 | Testlerde soru-cevap dökümü (transcript) yeniden oynatma düzeneği yok; tek rapor fixture'ı var. | `devices/replay_tests.rs` |
 
-Belge sapması: `docs/cihaz-protokolleri.md:99` OpenRazer sorgusunun uygulanmadığını söylüyor; uygulanmış (C7).
+Belge sapması: `docs/cihaz-protokolleri.md:99` OpenRazer sorgusunun uygulanmadığını söylüyor; uygulanmış (C7). Faz 1'de düzeltildi.
 
 ### 3.4 Temalar
 
@@ -111,18 +111,67 @@ Her faz tek başına yayınlanabilir. Her fazın sonunda `npm run build`, Rust t
 
 ### Faz 1 — Cihaz güvenliği (0.7.0)
 
-| İş | Kapsam | Bitti sayılır |
-|---|---|---|
-| 1.1 Hedef eşleştirme (C1, C7, C11) | Ajazz yazımı VID+PID+kullanım sayfası tablosuna bağlanır; `1A2C`, `093A`, `18F8` için kanıtlı PID yoksa yazma yok. OpenRazer sorgusu bilinen PID tablosuna ve o PID'in işlem kimliğine bağlanır; tablo dışı cihazlar deneysel bayrağın arkasına. Sony `GET_FEATURE` yalnızca oyun kolu PID'lerine. | "Kime yazılır" testi: sahte cihaz listesiyle her okuyucunun yazdığı VID/PID/arayüz kümesi sabit bir beklentiyle karşılaştırılır; yeni bir yazma hedefi testi kırar |
-| 1.2 Cihaz kilidi (C2) | HID yoluna göre tek kilit; poll, ayar yazımı ve oyun profili işçisi aynı kilidi alır. `razer.rs:65` kilidi buna taşınır. | İki iş parçacıklı test: çok çerçeveli yazma dizisinin arasına poll çerçevesi girmiyor |
-| 1.3 Logitech indeks güvenliği (C3) | Önbellek anahtarına HID yolu eklenir; her SET öncesi indeksin beklenen özellik kimliğini gösterdiği tek istekle doğrulanır. | Kaydırılmış özellik tablosu veren sahte cihazda SET gönderilmiyor |
-| 1.4 Ajazz yazımı (C4) | Yanıt uzunluğu ve içeriği denetlenmeden blok yeniden kurulmaz; değer değişmediyse flash'a yazılmaz; geri okuma istekle karşılaştırılır, uyuşmazlık hata olarak döner. Bilinmeyen PID'de 12000 varsayılanı yerine yazma reddedilir. | Bozuk yanıtla yazma yapılmıyor; aynı değerle ikinci çağrı çerçeve göndermiyor |
-| 1.5 Satıcı uygulaması ve host modu (C5, C9) | Yazmadan önce G HUB / Synapse / iCUE süreci aranır; çalışıyorsa yazma yapılmaz ve kartta nedeni yazar. "İstenen" ayar silinince fare onboard moduna geri alınır. G HUB firmware yazarken o cihazın poll'u durur; `blocker` doluysa güncelleme başlatılmaz. | Süreç listesi taklit edilerek test edilir |
-| 1.6 Aralıklar (C6) | Razer DPI/hız PID tablosundan; Razer kulaklık alanları aralık denetimli; `set_razer_headset_settings` yalnızca bilinen PID'leri kabul eder. | Aralık dışı her değer için ret testi |
-| 1.7 Kural kısıtı (C8) | Kural, arayüz ya da satıcı kullanım sayfası (`≥ 0xFF00`) belirtmek zorunda; belirtmeyen kural yüklenmez. | `Rule::validate` testi |
-| 1.8 Poll maliyeti (C10) | Dört okuyucudaki geri çekilme tek ortak yardımcıya alınır ve hepsine uygulanır. Razer uyandırma çerçevesi yalnızca yanıt gelmeyince. BLE keşfi önbelleklenir (Faz 3.4 ile birlikte). | Yanıt vermeyen sahte cihaza giden çerçeve sayısı zamanla düşüyor |
-| 1.9 Değer hataları (C11) | DS4 dalı düzeltilir, HID++ `0x1000` eşlemesi düzeltilir, G930 sıfır yanıtı reddedilir. | Her biri için çözücü testi |
-| 1.10 Salt okunur kip | Ayarlar > Genel: "Cihaz ayarlarını değiştirme". Açıkken hiçbir ayar yazımı ve oyun profili uygulanmaz. | Açıkken `set_mouse_setting` hata döner |
+| İş | Kapsam | Bitti sayılır | Durum |
+|---|---|---|---|
+| 1.1 Hedef eşleştirme (C1, C7, C11) | Ajazz yazımı VID+PID+kullanım sayfası tablosuna bağlanır; `1A2C`, `093A`, `18F8` için kanıtlı PID yoksa yazma yok. OpenRazer sorgusu bilinen PID tablosuna ve o PID'in işlem kimliğine bağlanır; tablo dışı cihazlar deneysel bayrağın arkasına. Sony `GET_FEATURE` yalnızca oyun kolu PID'lerine. | "Kime yazılır" testi: sahte cihaz listesiyle her okuyucunun yazdığı VID/PID/arayüz kümesi sabit bir beklentiyle karşılaştırılır; yeni bir yazma hedefi testi kırar | Bitti, farklı |
+| 1.2 Cihaz kilidi (C2) | HID yoluna göre tek kilit; poll, ayar yazımı ve oyun profili işçisi aynı kilidi alır. `razer.rs:65` kilidi buna taşınır. | İki iş parçacıklı test: çok çerçeveli yazma dizisinin arasına poll çerçevesi girmiyor | Bitti, farklı |
+| 1.3 Logitech indeks güvenliği (C3) | Önbellek anahtarına HID yolu eklenir; her SET öncesi indeksin beklenen özellik kimliğini gösterdiği tek istekle doğrulanır. | Kaydırılmış özellik tablosu veren sahte cihazda SET gönderilmiyor | Bitti, genişledi |
+| 1.4 Ajazz yazımı (C4) | Yanıt uzunluğu ve içeriği denetlenmeden blok yeniden kurulmaz; değer değişmediyse flash'a yazılmaz; geri okuma istekle karşılaştırılır, uyuşmazlık hata olarak döner. Bilinmeyen PID'de 12000 varsayılanı yerine yazma reddedilir. | Bozuk yanıtla yazma yapılmıyor; aynı değerle ikinci çağrı çerçeve göndermiyor | Bitti, genişledi |
+| 1.5 Satıcı uygulaması ve host modu (C5, C9) | Yazmadan önce G HUB / Synapse / iCUE süreci aranır; çalışıyorsa yazma yapılmaz ve kartta nedeni yazar. "İstenen" ayar silinince fare onboard moduna geri alınır. G HUB firmware yazarken o cihazın poll'u durur; `blocker` doluysa güncelleme başlatılmaz. | Süreç listesi taklit edilerek test edilir | Bitti, farklı |
+| 1.6 Aralıklar (C6) | Razer DPI/hız PID tablosundan; Razer kulaklık alanları aralık denetimli; `set_razer_headset_settings` yalnızca bilinen PID'leri kabul eder. | Aralık dışı her değer için ret testi | Bitti, farklı |
+| 1.7 Kural kısıtı (C8) | Kural, arayüz ya da satıcı kullanım sayfası (`≥ 0xFF00`) belirtmek zorunda; belirtmeyen kural yüklenmez. | `Rule::validate` testi | Bitti |
+| 1.8 Poll maliyeti (C10) | Dört okuyucudaki geri çekilme tek ortak yardımcıya alınır ve hepsine uygulanır. Razer uyandırma çerçevesi yalnızca yanıt gelmeyince. BLE keşfi önbelleklenir (Faz 3.4 ile birlikte). | Yanıt vermeyen sahte cihaza giden çerçeve sayısı zamanla düşüyor | Kısmen bitti |
+| 1.9 Değer hataları (C11) | DS4 dalı düzeltilir, HID++ `0x1000` eşlemesi düzeltilir, G930 sıfır yanıtı reddedilir. | Her biri için çözücü testi | Bitti |
+| 1.10 Salt okunur kip | Ayarlar > Genel: "Cihaz ayarlarını değiştirme". Açıkken hiçbir ayar yazımı ve oyun profili uygulanmaz. | Açıkken `set_mouse_setting` hata döner | Bitti |
+
+**Durum (2026-12-20).** Aşağıdakilerin hepsi yazıldı ve sahte cihazlarla sınandı. **Bu fazda yapılan hiçbir şey gerçek donanımda denenmedi.** Yayından önce aşağıdaki denemeler yapılmalı. Davranışın ayrıntısı `docs/cihaz-protokolleri.md` içinde.
+
+#### Plandan farklı yapılanlar
+
+- **1.1:** Ajazz'ın pil sorgusu PID tablosuna değil, VID `3151` ile `FFFF`/2 koleksiyonuna bağlandı; tablo, aynı çipi kullanan ve bugün okunan başka markaları karttan silerdi. PID tablosu yalnızca ayar yazımında var (`5007`, `5008`, `4026`). `1A2C` Aula okuyucusunda kaldı; Ajazz çerçevesi artık gitmiyor. OpenRazer sorgusu kulaklıklara deneysel destek açıkken de gitmez.
+- **1.2:** Kilidin anahtarı HID yolunun kendisi değil, yoldaki cihaz kimliği. Böylece bir cihazın bütün arayüzleri tek sırada bekler; aynı modelden iki cihaz da sırayı paylaşır. Bekleyenler geliş sırasıyla alınır, 8 saniye sonra "meşgul" hatası döner.
+- **1.3:** İndeks yalnızca yazmadan değil, ayar okumadan önce de doğrulanır; yanlış özellikte okuma numarası bir yazma olabilir. Aynı model iki alıcı takılıysa ayar değişikliği reddedilir.
+- **1.4:** Bir blok ancak fare iki kez aynı cevabı verirse yazılır. Alıcı üzerinden, iki okumanın arasında öteki blok da sorulur; yoksa alıcının eski cevabı kendini doğrulayabilirdi.
+- **1.5:** Ret nedeni kartta değil ayarlar penceresinde görünür; oyun profilinde günlüğe yazılır. Onboard moduna dönüş kendiliğinden değil, fare ayarlarındaki "Farenin kendi profiline dön" düğmesiyle olur; kendiliğinden dönüş her yeniden başlatmada DPI'ı değiştirirdi. iCUE aranmaz, çünkü Corsair'e ayar yazan kod yok. Firmware sırasında tek cihaz değil bütün Logitech cihazları duraklar, çünkü PID'ler yükleme sırasında değişir. Güncelleme başlamadan önce süren konuşmaların bitmesi beklenir.
+- **1.6:** Razer DPI tavanı PID tablosundan gelmez; OpenRazer'da böyle bir tablo yok. Tavan, 16.000 ile farenin program açıldığından beri gösterdiği en yüksek DPI'dan büyük olanı. Kulaklık ayarı sabit bir PID listesine değil, adıyla ya da telefon kullanım sayfasıyla kulaklık olduğu anlaşılan bağlı Razer ürünlerine açık.
+- **1.8:** Ortak yardımcı Aula, Ajazz, Razer, `known.rs` modelleri ve imzalı kurallarda kullanılıyor. Logitech'in yuva taraması ve soundcore kendi zamanlayıcılarında kaldı; onlar cevapsız poll saymıyor, süreyle çalışıyor. Geri çekilen Razer kulaklık, Ajazz ve Aula beş sessiz poll'da bir yine tam süreyle sorulur. BLE keşif önbelleği yapılmadı, 3.4'te.
+- **1.10:** Kip yalnızca ayar yazımını kapatır. G HUB'a firmware yükletmek açık kalır, çünkü kullanıcı bunu ayrıca onaylar.
+
+#### Bırakılanlar ve ertelenenler
+
+Kullanıcıyı etkileyenler:
+
+1. **Karar gerekiyor:** Oyun profili bitince farenin eski DPI'ını ve hızını geri yazar. Kullanıcı önceden "Farenin kendi profiline dön" demişse fare bununla yeniden host moduna geçer.
+2. Logitech'te seçilen değerler alıcının USB girişine bağlıdır. Alıcı başka girişe takılırsa yeni bir seçime kadar yeniden uygulanmaz.
+3. G HUB iki okuma arasında (bir dakikaya kadar; fare cevap vermiyorsa daha uzun) açılıp kapatılırsa fark edilmez ve orada yapılan ayarın üstüne eski seçim yazılır.
+4. Firmware duraklamasını erken bitiren tek yer cihaz ayarları penceresi; kapalıysa 10 dakika beklenir. Arka planda izleme, G HUB'ın gerçek bir güncellemede bildirdiği durumlar görülünce yapılmalı (aşağıda 8. deneme).
+5. `--json`, `--scan-devices` ve yeniden başlatılan uygulama duraklamayı bilmez. Çözüm: açılışta G HUB'a `/dfu/info` sormak.
+6. Razer farenin gösterdiği en yüksek DPI yalnızca bellekte. Program oyun sırasında çökerse ve farenin eski DPI'ı 16.000'in üstündeyse, sonraki açılışta geri yükleme hızla birlikte bütünüyle reddedilir.
+7. Reddedilmiş bir oyun geri yüklemesi saklanır ve kullanıcının sonradan yaptığı seçimden eski olabilir. Kayıt model ve yuvayla tutulduğu için aynı modelden başka bir fareye de gidebilir.
+8. Kapalı bir cihaz pencere kapalıyken açılırsa kartı 5 dakika kadar gecikebilir. Kapalı bir Razer kulaklık takılıyken `--json` 5–6 saniye sürer.
+9. Oyun göstergesi, yazma reddedilen farede de kuralın hızını gösterir. Reddetme nedenleri her dilde İngilizce çıkar.
+
+Sonraki fazları ilgilendirenler:
+
+1. **Elle tarama (C12)** hiçbir fazın işi değil ve açık: her arayüze hâlâ `GET_FEATURE 0–15` gidiyor.
+2. **3.3 için:** Özellik sorusunu HID++ hatasıyla geri çeviren eski Logitech cihazlarında sıra HID++ 1.0 pil okumasına gelmiyor.
+3. **3.8 ve 4.2 için:** Kilit ve geri çekilme VID ve PID ile çalışır. Aynı modelden iki alıcıdan birinin cevabı ikisini de "cevap veriyor" sayar.
+4. **Ajazz `5008` alıcısı** elde yok. `5007` ile aynı koleksiyonu ve sınırları kullandığı varsayıldı.
+
+#### Donanımda denenecekler
+
+Her maddede cihaza ayar yazılıp yazılmadığı belirtildi. "Yalnızca okur" denen denemeler de cihaza sorgu çerçevesi gönderir ama hiçbir ayarı değiştirmez. Yazan denemelerden önce cihazın DPI ve hızını not et.
+
+1. **Ajazz AJ159, salt okuma testi. Yalnızca okur; önce bu yapılmalı.** Battery Hub'ı tepsiden kapat; test ayrı süreçtir ve cihaz sırasını uygulamayla paylaşmaz. `src-tauri` klasöründe `cargo test ajazz_live_steady -- --ignored --nocapture` çalıştır (`dist/` yoksa önce kökte `npm run build`). Bir kez yalnızca alıcıyla (`0x5007`), bir kez kablo takılıyken (`0x4026`; bu sırada alıcının satırında cevap çıkmayabilir). Her blok için `10 of 10 answered` beklenir. `byte N:` satırı çıkarsa çıktıyı sakla ve incelenmeden 2. denemeye geçme: kendi kendine değişen bir bayt geri yazılanlardansa her ayar değişikliği reddedilir.
+2. **Ajazz AJ159, DPI ve hız birlikte. Cihaza yazar.** Alıcıda ve kabloda ayrı ayrı: pil görünüyor, DPI ile hız tek seferde değişiyor, aynı DPI ikinci kez uygulanınca hata çıkmıyor. Ayar uygulanırken panoyu yenile; uygulama yine de başarılı olmalı.
+3. **Logitech PRO X 2 SUPERSTRIKE. Cihaza yazar.** G HUB kapalıyken (tepsiden de) DPI değişiyor; "Farenin kendi profiline dön" fareyi kendi profiline alıyor ve değerler bir dakika sonra geri gelmiyor. G HUB açıkken ayar, nedeni yazılarak reddediliyor.
+4. **Razer BlackShark V2 HyperSpeed, ayarlar. Cihaza yazar.** Pil ve ayarlar okunuyor; Synapse kapalıyken bir ayar değişiyor, Synapse açıkken reddediliyor.
+5. **Razer BlackShark V2 HyperSpeed, kapalı kulaklık. Yalnızca okur.** Pencere açıkken kulaklığı 2 dakika kapatıp aç: kart yaklaşık 30 saniye içinde dönmeli. Sonra pencere kapalıyken 5 dakika kapatıp aç: kart en geç 5 dakika kadar sonra dönmeli.
+6. **Aula klavye. Yalnızca okur.** Pil okunuyor, klavye susmuyor.
+7. **Razer fare, varsa. İlk adım yalnızca okur, ikincisi cihaza yazar.** Önce pil: deneysel destek kapalıyken okunuyor mu, değer doğru mu? Sonra deneysel destek açıkken ve Synapse kapalıyken DPI ile hız.
+8. **Gerçek bir G HUB güncellemesi. Battery Hub yalnızca G HUB'a sorar; firmware'i cihaza G HUB yazar.** Bir güncelleme zaten çıkmışsa yapılmalı. Güncellemeyi Battery Hub'ın cihaz ayarları penceresinden başlat ve pencereyi açık bırak. Güncelleme boyunca G HUB'ın yerel API'sinden (`127.0.0.1:9010`) birkaç saniyede bir `GET /dfu/info` cevabı kaydedilmeli: fare ve alıcı için `STATE_IN_PROGRESS` görünüyor mu, sonunda ne geliyor? Bu kaydı tutan bir araç henüz yok. Güncelleme sürerken `--json` çalıştırma ve Battery Hub'ı yeniden başlatma.
+9. **Poll süresi. Yalnızca okur.** `%LOCALAPPDATA%\Battery Hub\diagnostics.log` içindeki `[timing] slow poll` satırları eskisinden sık ya da uzun olmamalı. Kapalı bir Razer kulaklık takılıyken beş poll'da bir uzun satır beklenir.
+10. **`093A` veya `18F8` kimlikli bir alıcı, varsa. Yalnızca okur.** Ajazz okuyucusu bunları artık sormuyor; karttaki ad ve pil durumu doğru mu?
 
 ### Faz 2 — Güvenlik (0.7.0, Faz 1 ile aynı sürüm)
 

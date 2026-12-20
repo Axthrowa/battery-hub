@@ -19,7 +19,7 @@ Bir cihazın pil yüzdesi bilgisayara beş yoldan biriyle gelir. Battery Hub hep
 | Üreticiye özel HID komutu (feature/output raporu gönder, cevabı oku) | 2.4 GHz alıcılı oyun fareleri ve kulaklıkları | Marka modülleri: `logitech.rs`, `razer.rs`, `ajazz.rs`, `aula.rs`, `known.rs` motoru |
 | Üreticiye özel Bluetooth RFCOMM servisi | Telefon uygulamasıyla konuşan hoparlör ve kulaklıklar | `soundcore_rfcomm.rs` |
 | Üretici uygulamasının yerel API'si (yedek) | G HUB veya iCUE açıkken, Battery Hub'ın kendisi soramadığı cihazlar | `ghub.rs`: G HUB'ın `127.0.0.1:9010` WebSocket'i (alt protokol `json`), yalnızca `GET /devices/list` ve `GET /battery/<id>/state`. `icue.rs`: iCUE SDK v4 `CDPI_BatteryLevel`; DLL (`iCUESDK.x64_2019.dll`) paketle gelmez, kullanıcı exe'nin yanına koyarsa ve deneysel cihazlar açıksa yüklenir. İkisi de doğrudan okumanın altında sıralanır; aynı cihaz tek kart olur |
-| İmzalı sorgu kuralları (`device-queries.json`) | Yeni bir modelin pil sorgusu, uygulama sürümü beklemeden | `rules.rs` + `remote_queries.rs`: tek istek (output/feature), cevapta desen, seviye baytı ve aralığı, isteğe bağlı şarj ve kapalı baytı. Dosya updater anahtarıyla imzalı; bilinmeyen alan ve düşük sürüm reddedilir. Yalnızca takılı ve özel okuyucusu olmayan cihazlara uygulanır. Biçim: `RELEASE.md` |
+| İmzalı sorgu kuralları (`device-queries.json`) | Yeni bir modelin pil sorgusu, uygulama sürümü beklemeden | `rules.rs` + `remote_queries.rs`: tek istek (output/feature), cevapta desen, seviye baytı ve aralığı, isteğe bağlı şarj ve kapalı baytı. Dosya updater anahtarıyla imzalı; bilinmeyen alan ve düşük sürüm reddedilir. Yalnızca takılı ve özel okuyucusu olmayan cihazlara uygulanır. Kural, yazacağı arayüzün numarasını ya da bir vendor sayfasını (`0xFF00` ve üstü) belirtmek zorundadır; belirtmeyen kural yüklenmez, çünkü baytları cihazın standart fare ve klavye koleksiyonlarına da giderdi. Biçim: `RELEASE.md` |
 
 Hiçbiri tutmazsa iki yedek yol var:
 
@@ -27,6 +27,65 @@ Hiçbiri tutmazsa iki yedek yol var:
 - **Otomatik öğrenme:** Bağlı ama okunamayan bir alıcının yalnızca kendi tanımladığı feature raporları altı saat boyunca izlenir. Pil gibi davranan tek bayt varsa yeri kaydedilir (`autolearn.rs`). Cihaza hiçbir şey yazılmaz.
 
 Bazı cihazlar yüzde değil basamak verir, örneğin soundcore'da 0–5. Bu durumda `stepped.rs` basamak içinde zamana göre bir tahmin yürütür.
+
+### Hangi üretici çerçevesi kime gider
+
+Yanlış cihaza giden tek bir çerçeve o cihazı susturabilir. Bu yüzden her okuyucu, hedefini VID, PID, arayüz ve kullanım sayfasına bakarak seçer. `target.rs` içindeki bir test bu seçimi sabit bir cihaz listesiyle karşılaştırır.
+
+| Okuyucu | Kime yazar |
+|---|---|
+| `ajazz.rs` | Yalnızca VID `0x3151`, yalnızca `0xFFFF`/2 koleksiyonu |
+| `aula.rs` | VID `0x3554`, `0x258A`, `0x372E`, `0x1A2C`, `0x24AE`, `0x3696`; yalnızca `0xFF00` ve `0xFF02` sayfaları |
+| `logitech.rs` | VID `0x046D`; `0xFF00` sayfasında usage 1 ve 2 ile daha yüksek vendor sayfaları. Önyükleyici kipindeki bilinen alıcı ve farelere (`AAAA`, `AAAC`, `AAAD`, `AAAE`, `AAE5`, `AAF8`, `AB07`) hiçbir şey gönderilmez |
+| `razer.rs`, kulaklık çerçevesi | BlackShark V2 HyperSpeed (`0565`, `056E`) ve adı kulaklık olduğunu söyleyen Razer ürünleri |
+| `razer.rs`, OpenRazer çerçevesi | İşlem kimliği bilinen modeller (bölüm 4, Razer); listede olmayanlar yalnızca deneysel destek açıkken; kulaklıklara hiçbir zaman |
+| `known.rs` modelleri | Kayıttaki VID ve PID; kayıt arayüz ya da sayfa belirtiyorsa yalnızca orası |
+| `hid_battery.rs`, Sony sorgusu | Yalnızca DualShock 4 (`05C4`, `09CC`, `0BA0`) ve DualSense (`0CE6`, `0DF2`) |
+
+Ajazz okuyucusu eskiden `0x1A2C`, `0x093A` ve `0x18F8` VID'lerine de `0xF7` çerçevesi yazıyordu. Bunlar Ajazz'ın değil, birbiriyle ilgisiz klavye ve farelerin paylaştığı OEM kimlikleridir. Aynı çerçeve daha önce Compx tabanlı Aula alıcılarını kendi sorgularına cevap veremez hale getirmişti. `0x1A2C` bugün yalnızca Aula okuyucusunun listesindedir; o, kendi `0x13` raporunu gönderir. `0x093A` ve `0x18F8` için özel okuyucu kalmadı; bu cihazlar otomatik öğrenmeye ve imzalı kurallara açıktır.
+
+Tablonun dışında kalan tek yol, kullanıcının başlattığı "Cihaz ekle" taramasıdır (`discover.rs`). Üretici çerçevesi göndermez; ama pilini kendisi bildirmeyen ve özel okuyucudan değer almayan her cihazın bütün arayüzlerinden 0–15 numaralı feature raporlarını ister.
+
+### Cihaz başına tek konuşma (`lease.rs`)
+
+Okuyucular yan yana çalışır, ayarlar da başka iş parçacıklarından yazılır. İkisi aynı cihazla aynı anda konuşursa birbirlerinin cevabını okur. Bu yüzden bir cihazı açan, işi bitene kadar sırayı elinde tutar.
+
+- Sıra cihaz başınadır. Bir cihazın bütün arayüzleri ve koleksiyonları aynı sıradadır; aynı modelden iki cihaz da tek sırayı paylaşır. Farklı modeller birbirini bekletmez.
+- Sıra geliş sırasına göre işler. Uygulanan bir ayar, süren okumanın bitmesini bekler.
+- Bekleme en çok 8 saniyedir. Sonra ayar "cihaz meşgul" hatası verir, okuyucu da o turda cihazı atlar.
+- Sıra yalnızca çalışan uygulamanın içindedir. `--json` ile açılan ikinci kopya, G HUB ve Synapse bu sırayı görmez.
+
+### Cevap vermeyen cihazlar (`quiet.rs`)
+
+Cihaz kapalıyken alıcısı takılı kalır ve sorgular boşa gider. Üst üste 3 sessiz turdan sonra cihaz daha az yorulur:
+
+| Okuyucu | 3 sessiz turdan sonra |
+|---|---|
+| Razer kulaklık | Her turda sorulur ama cevap sekizde bir süreyle (en az 60 ms) beklenir |
+| Ajazz, Aula | Tur başına tek deneme (normalde 4 ve 3) |
+| `known.rs` modelleri, OpenRazer, imzalı kurallar | En çok 30 saniyede bir sorulur |
+
+İlk iki satırda beş sessiz turdan biri yine tam süreyle sorulur; çünkü cihazın açılması Windows'ta bir olay üretmez ve uyanan cihaz kısa süreye yetişemeyebilir. Pencere kapalıyken tur aralığı en çok 60 saniyedir, yani geri gelen bir cihaz en geç 5 dakika kadar sonra tam süreyle sorulur.
+
+Sayaç şu durumlarda sıfırlanır: cihaz cevap verince, pano yenilenince (Yenile düğmesi, panonun açılması ya da öne gelmesi) ve bilgisayara herhangi bir HID arayüzü takılıp çıkarılınca.
+
+Sessizlik sayılmayanlar: açılamayan cihaz (meşgul ya da duraklatılmış), alıcının "cihaz kapalı" cevabı ve yalnızca dinlenen Sony INZONE Buds. Logitech'in yuva taraması ile soundcore kendi zamanlayıcılarını kullanır.
+
+### G HUB firmware yüklerken
+
+Firmware'i Battery Hub yazmaz, G HUB yazar. Araya giren bir çerçeve yüklemeyi bozabileceği için bu sırada Battery Hub hiçbir Logitech cihazını açmaz (`hid.rs`, `pause`). Tek cihaz yerine bütün üretici duraklatılır, çünkü cihaz da alıcısı da yükleme sırasında PID değiştirir.
+
+- **Başlangıç:** Güncelleme Battery Hub'dan başlatılınca ya da cihaz ayarları penceresi, G HUB'ın `/dfu/info` cevabında `STATE_IN_PROGRESS` görünce. Battery Hub başlatmadan önce süren Logitech konuşmalarının bitmesini bekler; 8 saniyede bitmezse başlatmaz. G HUB bir engel bildiriyorsa (`startBlocker`) da başlatmaz.
+- **Bitiş:** Pencere, beklenen güncellemelerin sürdüğünü ve sonra bittiğini görünce. Pencere kapalıysa bunu gören olmaz; duraklama, güncellemenin başlatılmasından ya da son görülmesinden 10 dakika sonra kendiliğinden kalkar.
+- **Kart:** G HUB'ın ya da Windows'un verdiği değer görünmeye devam edebilir. Bu değerden bildirim, şarj bitişi ya da bağlantı kopması sonucu çıkarılmaz.
+
+Duraklama sırasında Logitech cihazlarına yine de ulaşabilenler:
+
+- HID listesinin yenilenmesi: bunun için her arayüz kısaca açılır ve adı sorulur.
+- Ayrı süreçte çalışan `--json` ve `--scan-devices`: duraklamayı bilmezler.
+- Yeniden başlatılan uygulama: duraklama yalnızca bellekte tutulur.
+
+G HUB'ın içinden başlatılan bir güncelleme de, o cihazın ayarlar penceresi açık değilse fark edilmez.
 
 ## 2. Üretici sürücüleri nasıl çalışır
 
@@ -48,17 +107,26 @@ Oyun çevre birimlerinin "sürücüsü" çoğunlukla bir Windows çekirdek sür�
 Ayarın gittiği iki yer var. Kullanıcının ayarın kalıcı olup olmadığını anlaması bu ikisinin farkına bağlı.
 
 - **Cihazın kendi belleği (onboard):** Ayar farenin içindeki profile yazılır. Fare başka bir bilgisayara takılınca da geçerlidir. Web sürücülü markaların çoğu, değişikliği anında cihazın belleğine yazar (örnek: Scyrox).
-- **Ana bilgisayar modu (host mode):** Ayar yalnızca yazılım çalışırken geçerlidir. Cihaz kapanıp açılınca veya alıcı yeniden takılınca kaybolur; yazılımın yeniden uygulaması gerekir. Logitech'in HID++ host modu böyledir.
+- **Ana bilgisayar modu (host mode):** Ayar yalnızca yazılım çalışırken geçerlidir. Cihaz kapanıp açılınca veya alıcı yeniden takılınca kaybolur; yazılımın yeniden uygulaması gerekir. Logitech'in HID++ host modu böyledir; fare, ayarlar penceresindeki "Farenin kendi profiline dön" düğmesiyle kendi profiline geri verilir.
 
 Battery Hub'ın ayar yazdığı yerler (kodda olan):
 
 | Marka | Ne yazılır | Nasıl | Kalıcılık |
 |---|---|---|---|
-| Logitech (`logitech_config.rs`) | DPI: `0x2202` Extended Adjustable DPI veya eski farelerde `0x2201`. Yoklama hızı: `0x8061` (8 kHz'e kadar indeksler) veya `0x8060` (milisaniye) | HID++ 2.0, büyük-endian değerler | Fare onboard profildeyse (`0x8100`, mod 1) host yazımı tutmaz. Battery Hub önce host moduna (2) geçirir, değerleri kendisi hatırlar ve yeniden uygular |
-| Razer (`razer_config.rs`) | DPI ve yoklama hızı | OpenRazer protokolü: 90 baytlık feature raporu, işlem kimliği, komut sınıfı ve kimliği, en çok 80 argüman baytı, XOR sağlama toplamı | Fare önce eşleşen GET'e başarılı cevap vermeli. Razer donanımında denenmediği için ayar "doğrulanmadı" olarak gösterilir |
-| RongYuan çipli fareler: Ajazz AJ159 APEX ve aynı çipi kullanan markalar (`ajazz_config.rs`) | Seçenek yazımları `0x53`, `0x54` | 64 baytlık feature raporu, `0xFFFF`/2 koleksiyonu. "Bit7" sağlama: bayt 0–6 toplanır, `0xFF - toplam` bayt 7'ye yazılır. Alıcı üzerinden: `0xF7` ile durum, `[0xF6, 5]` ile fare seçimi, kare, `0xF7` ile cevap bekleme, `0xFC` ile bırakma | Firmware'in sıfırlama, flash silme ve önyükleyici komutları da var; bu modül bunları üretemez. Yazım, cihazın kendi cevabından kurulur |
+| Logitech (`logitech_config.rs`) | DPI: `0x2202` Extended Adjustable DPI veya eski farelerde `0x2201`. Yoklama hızı: `0x8061` (8 kHz'e kadar indeksler) veya `0x8060` (milisaniye). Analog tuşlar: `0x1B0C` | HID++ 2.0, büyük-endian değerler | Fare onboard profildeyse (`0x8100`, mod 1) host yazımı tutmaz. Battery Hub, DPI ya da hız yazmadan önce fareyi host moduna (2) geçirir. Değerleri açık kaldığı sürece hatırlar ve fare yeniden bağlanınca yeniden uygular |
+| Razer (`razer_config.rs`) | DPI ve yoklama hızı (125, 500, 1000 Hz) | OpenRazer protokolü: 90 baytlık feature raporu, işlem kimliği, komut sınıfı ve kimliği, en çok 80 argüman baytı, XOR sağlama toplamı | DPI farenin kalıcı değişken deposuna yazılır. Ayar yalnızca deneysel destek açıkken sunulur ve Razer faresinde denenmediği için "doğrulanmadı" olarak gösterilir |
+| RongYuan çipli fareler: Ajazz AJ159 APEX ve aynı çipi kullanan markalar (`ajazz_config.rs`) | Seçenek yazımları `0x53`, `0x54` | 64 baytlık feature raporu, `0xFFFF`/2 koleksiyonu. "Bit7" sağlama: bayt 0–6 toplanır, `0xFF - toplam` bayt 7'ye yazılır. Alıcı üzerinden: `0xF7` ile durum, `[0xF6, 5]` ile fare seçimi, kare, `0xF7` ile cevap bekleme, `0xFC` ile bırakma | Farenin flash belleğine yazılır, kalıcıdır. Firmware'in sıfırlama, flash silme ve önyükleyici komutları da var; bu modül bunları üretemez. Yazım, cihazın kendi cevabından kurulur |
 
-Oyun profilleri (`game_profile/`): bir oyun açılınca farenin önceki ayarları kaydedilir, oyunun ayarı yazılır, oyun kapanınca eskisi geri yüklenir. Program kapanırken de geri yüklenir.
+Oyun profilleri (`game_profile/`): bir oyun açılınca farenin önceki ayarları kaydedilir, oyunun ayarı yazılır, oyun kapanınca eskisi geri yüklenir. Program kapanırken de geri yüklenir. Yazmaya izin verilmeyen bir fareye (aşağıya bak) oyunun ayarı gönderilmez, önceki ayarı da kaydedilmez. Geri yükleme reddedilirse kayıt silinmez; sonraki oyunun bitişinde ya da programın sonraki açılışında yeniden denenir.
+
+### Yazma izni (`write_gate.rs`)
+
+Her ayar yazımından önce iki şeye bakılır. Biri tutarsa yazılmaz ve nedeni gösterilir:
+
+1. **Salt okunur kip:** Ayarlar > Genel > Cihaz desteği altındaki "Cihaz ayarlarını değiştirme" seçeneği. Açıkken hiçbir cihaza ayar yazılmaz.
+2. **Üreticinin uygulaması:** Logitech için `lghub_agent.exe` veya `lghub.exe`, Razer için `RazerAppEngine.exe` veya `Razer Synapse 3.exe` çalışıyorsa o markaya ayar yazılmaz. `lghub_updater.exe` sayılmaz; o, G HUB kapalıyken de çalışan bir servistir. Windows süreç listesini vermezse yazmaya izin verilir.
+
+Denetim; fare ve Razer kulaklık ayarlarını, oyun profillerini, oyun sonrası geri yüklemeyi ve Logitech ayarının kendiliğinden yeniden uygulanmasını kapsar. Yeniden uygulama reddedilirse hatırlanan değer de silinir; yoksa G HUB kapanınca orada yapılan seçimin üstüne yazılırdı. Pil sorguları etkilenmez. Firmware güncellemesini başlatmak salt okunur kipte de mümkündür, çünkü firmware'i G HUB yazar ve kullanıcı ayrıca onaylar. Corsair cihazlarına ayar yazılmadığı için iCUE'ye bakılmaz.
 
 ## 4. Kodda olan markalar
 
@@ -66,9 +134,16 @@ Oyun profilleri (`game_profile/`): bir oyun açılınca farenin önceki ayarlar�
 
 - **Fare ve klavye (`logitech.rs`):** HID++ 2.0.
   - Doğru yüzde UnifiedBattery (`0x1004`) fonksiyon 1'den gelir; uzun rapor koleksiyonunda, usage 2.
-  - Eski cihazlar: `0x1000` Battery Status, `0x1001` Battery Voltage (eğriyle yüzdeye çevrilir).
+  - Eski cihazlar: `0x1000` Battery Status, ondan sonra HID++ 1.0 register `0x0D`. Bunlar yalnızca cihaz `0x1004`'ün olmadığını söylerse sorulur; cevapsız kalan bir sorgu "yok" sayılmaz. `0x1000`'de seviye 0 "bilinmiyor" demektir.
+  - `0x1001` Battery Voltage farelerde kullanılmaz, çünkü yüzde değil milivolt verir.
   - Alıcı (Lightspeed `0xC54D` vb.) ve doğrudan HID++ arayüzü (örn. `0xC0A8`) ayrı ayrı denenir.
   - HID++ hata baytlarını yüzde sanmak eskiden sahte %13 veriyordu, düzeltildi.
+- **Ayarlar (`logitech_config.rs`):** Bir özelliğin indeksi her cihazda farklıdır. Yanlış indekse giden çerçeve başka bir özelliğe yazar; bir farede okuma olan fonksiyon numarası ötekinde yazma olabilir.
+  - İndeksler root'tan sorulur ve cihazın kendi özellik listesinden (`0x0001`) doğrulanır. Sonuç HID yolu ve yuva başına hatırlanır; PID yetmez, çünkü aynı model iki alıcı aynı PID'i taşır.
+  - Hatırlanan indeksler her ayar okumasından ve yazımından önce root'a yeniden sorulur. Biri değişmişse hiçbir şey yazılmaz, o yuvada hatırlanan ayarlar bırakılır ve fare baştan öğrenilir. Cevap gelmemesi değişiklik sayılmaz, ama o sırada ayar da yazılmaz.
+  - Takılı iki alıcı aynı modelse ayar değişikliği reddedilir; hangi fareye gideceği bilinemez.
+  - Hatırlanan DPI ve hız, fare onları tutmuyorsa en çok dakikada bir yeniden yazılır. Alıcı başka bir USB girişine takılırsa yolu değişir ve yeni bir seçime kadar yeniden uygulanmaz.
+  - "Farenin kendi profiline dön" düğmesi önce hatırlanan değerleri siler, sonra `0x8100` ile fareyi onboard moduna (1) alır.
 - **Kulaklıklar (`logitech_headset.rs`):**
 
   | Model | Pil verisi |
@@ -88,15 +163,34 @@ Oyun profilleri (`game_profile/`): bir oyun açılınca farenin önceki ayarlar�
   - Komutlar: `0x21` pil, `0x2A` şarj, `0x20` bağlantı.
   - Bayt 62 XOR sağlama toplamı.
   - Cevaplar yalnızca `0xFF14` vendor sayfasında gelir.
+  - Önce bağlantı ve pil sorulur. Seviye gelmezse uyandırma raporu (ID `0x05`) gönderilir ve aynı sorgular 40 ms sonra bir kez daha sorulur; cevap veren kulaklığa uyandırma gitmez. Şarj durumu yalnızca seviye gelince sorulur.
 - **Kulaklık ayarları (`razer_headset.rs`):** Synapse 4'ün `AudioMxicDevice` protokolü, aynı çerçeve. Okuma `cmd`, yazma çoğunlukla `cmd | 0x80`. Durum `0x02` tamam, `0x05` desteklenmiyor; uygulama her ayarı sorar, yalnızca cevaplananları gösterir.
   - `0x1E/0x9E` donanım EQ açık, `0x13/0x93` EQ ön ayarı (0 varsayılan, 7 oyun, 8 müzik, 9 film, 250–254 e-spor, 255 özel).
   - `0x15/0x95` özel EQ'nun 10 bandı. Yazarken 0..10 (5 düz), okurken −5..5 dB. Yazma yalnızca özel ön ayar seçiliyken kabul edilir (cihazda ölçüldü).
   - `0x18/0x98` sidetone, `0x19/0x99` sidetone seviyesi 0..15, `0x2C/0xAC` otomatik kapanma (dakika, 0 kapalı), `0x27/0xA7` rahatsız etme.
-  - `0x12/0x92` ANC (0 kapalı, 1..10, 255 ortam), `0x55/0xE9` mikrofon sessiz, `0x56/0xD6` mikrofon hassasiyeti (kapalı/düşük/yüksek), `0x16/0x96` mikrofon ön ayarı.
+  - `0x12/0x92` ANC (0 kapalı, 1..10, 255 ortam), `0x55` mikrofon sessiz (yalnızca okunur; BlackShark V2 HyperSpeed yazma komutu `0xE9`'u reddediyor), `0x56/0xD6` mikrofon hassasiyeti (kapalı/düşük/yüksek), `0x16/0x96` mikrofon ön ayarı.
   - `0x66/0xE6` dongle ışığı; sınıf baytı `0x00` (alıcının kendi komutu).
   - BlackShark V2 HyperSpeed: EQ, sidetone, otomatik kapanma, rahatsız etme, mikrofon sessiz ve dongle ışığı destekli; ANC, mikrofon hassasiyeti/ön ayarı ve e-spor ön ayarları desteklenmiyor.
   - Synapse açıkken donanım EQ'sunu kapatıp THX'i yazılımda çalıştırır.
-- **Fareler:** Ayarlar OpenRazer protokolüyle yazılır (yukarıdaki tablo). Fare pili henüz bu yoldan okunmuyor; OpenRazer pil için sınıf `0x07`, komut `0x80` kullanır (aday).
+  - İlk yazımdan önce: ürün `0565`, `056E`, adı kulaklık olduğunu söyleyen ya da telefon kullanım sayfası (`0x000B`) bulunan bağlı bir Razer ürünü olmalı; kulaklık ayar sorgularına cevap vermeli; değişecek her değer aralığında olmalı (otomatik kapanma 0–60 dakika, dongle ışığı 0 veya 255). Bir değer bile aralık dışındaysa hiçbiri yazılmaz.
+  - Kulaklığın sunmadığı ya da zaten tuttuğu değer gönderilmez. Sonda bütün ayarlar yeniden okunur ve pencere kulaklığın tuttuğunu gösterir.
+- **Fareler ve klavyeler, pil (`razer.rs`):** OpenRazer protokolü, sınıf `0x07`, komut `0x80`; seviye 0–255 aralığında gelir ve yüzdeye çevrilir. Şarj durumu komut `0x84` ile sorulur. OpenRazer'ın kaynağından yazıldı, Razer faresinde ya da klavyesinde denenmedi.
+  - Her modelin firmware'i belli bir işlem kimliğine cevap verir. Uygulamanın listesi (PID'ler onaltılık):
+
+    | İşlem kimliği | Modeller |
+    |---|---|
+    | `0x3F` | `0059`, `005A`, `0072`, `0073`, `007C`, `007D`, `025A` |
+    | `0xFF` | `001F`, `0024`, `0025`, `0032`, `003E`, `003F`, `0044`, `0045`, `007A`, `007B`, `0083` |
+    | `0x9F` | `025C`, `0271`, `02BA`, `0290`, `0296`, `02D5`, `02D2` |
+    | `0x1F` | `008F`, `0090`, `0088`, `0086`, `006F`, `0070`, `0062`, `0094`, `0095`, `00E0`, `0077`, `0080`, `009C`, `00A6`, `00A5`, `009E`, `009F`, `00DB`, `00DA`, `00B0`, `00AF`, `00B7`, `00B6`, `00C3`, `00C2`, `00C4`, `00C5`, `00B3`, `00AA`, `00AB`, `00CB`, `00CC`, `00CD`, `00D6`, `00D7`, `009A`, `00A7`, `00A8`, `00B4`, `00B8`, `00B9`, `00D4`, `00D3`, `00BE`, `00BF`, `00E5`, `00E6`, `00C0`, `00C1`, `00DE`, `00DF`, `00C8`, `00C7`, `00D0`, `00D1`, `0258`, `02B9`, `02CD`, `0292`, `0298`, `02D7`, `02D4` |
+
+  - Listedeki modellerin pili her zaman okunur. Listede olmayan bir model yalnızca "Deneysel cihaz desteği" açıkken, `0x1F` ile sorulur.
+  - Cevap 100 ms, yavaş dört modelde (`0062`, `0094`, `0095`, `00E0`) 450 ms beklenir. Süre dolduğunda hâlâ "meşgul" diyen ama seviye taşıyan cevap pil için kabul edilir, ayarlar için edilmez.
+- **Fare ayarları (`razer_config.rs`):** Yalnızca deneysel destek açıkken.
+  - İşlem kimliği pilinkiyle aynıdır. Tek istisna Lancehead Wireless'tır (`006F`, `0070`): pil `0x1F`, ayarlar `0x3F`.
+  - Fare önce DPI sorgusuna, aynı komutu taşıyan başarılı bir cevap vermelidir; vermeyene yazılmaz.
+  - DPI tavanı 16.000'dir. Fare program açıldığından beri daha yüksek bir DPI gösterdiyse tavan o değerdir.
+  - Yazılan değer geri okunur ve istenenle karşılaştırılır. Tutmazsa 0,8 saniye sonra bir kez daha okunur; yine tutmazsa hata, farenin hangi değerde kaldığını söyler.
 - **Sürücü:** Razer Synapse. Ayarlar onboard belleğe veya Synapse profiline yazılır.
 
 ### SteelSeries (VID `0x1038`, `steelseries.rs`)
@@ -124,12 +218,22 @@ Oyun profilleri (`game_profile/`): bir oyun açılınca farenin önceki ayarlar�
 
 ### Ajazz, RongYuan çipi (VID `0x3151`, `ajazz.rs`)
 
+Pil, VID `0x3151` taşıyan ve `0xFFFF`/2 koleksiyonu olan her cihaza sorulur; PID'e bakılmaz, çünkü aynı çip birçok markada var.
+
 1. `0xFFFF`/`0x02` koleksiyonu açılır (MI_02).
 2. `SET_FEATURE [00 F7 …]` 2.4 GHz telemetrisini uyandırır.
 3. 50–80 ms beklenir.
 4. `GET_FEATURE 0x05` → `05 00 00 NN 01 LL …`. `NN` yüzde, `LL` farenin bağlantıda olup olmadığı.
 
-Aynı çip birçok markada var. Ayarlar ve kalıcılık için yukarıdaki RongYuan satırına bak.
+Ayar çerçeveleri için bölüm 3'teki RongYuan satırına bak. Ayar yazımı flash belleğe bütün bir blok yazar; bloğun içinde aydınlatma, uyku ve tuşlar da vardır. Bu yüzden (`ajazz_config.rs`):
+
+- Ayar yalnızca sınırları bilinen modellere yazılır: `5007`, `5008` ve `4026` (AJ159 APEX; DPI en çok 42.000, hız alıcıda 8000 Hz'e, kabloda 1000 Hz'e kadar). Başka modellerin ayarları gösterilir, değiştirilmez.
+- Blok, fare üst üste iki kez aynı cevabı vermeden yazılmaz; en çok üç kez sorulur. Yalnızca geri yazılacak baytlar karşılaştırılır.
+- Alıcı üzerinden sorarken iki okumanın arasında öteki blok da sorulur (`0xD3` hız, `0xD4` DPI). Aktarma düşerse alıcı bir önceki cevabı geri verir; arada başka bir soru olmasa o cevap kendi kendini doğrulardı.
+- Değişecek bütün bloklar, ilki yazılmadan önce okunur. İmkânsız bir profil, hız ya da DPI kademe tablosu gelirse hiçbir şey yazılmaz.
+- Fare istenen değeri zaten tutuyorsa yazma çerçevesi gönderilmez.
+- Önce DPI, sonra hız yazılır; hız değişince fare alıcısına yeniden bağlanır.
+- Sonuç geri okunur ve istenenle karşılaştırılır. İstenen değer iki okumada da görünmezse hata, hangi ayarın tutmadığını söyler.
 
 ### Aula / Compx klavyeler (VID `0x3554`, `aula.rs`)
 
@@ -374,14 +478,17 @@ Bu yazılımlar PC'ye kurulursa aynı yöntem uygulanmalı: kurulum klasöründe
 4. **Logitech `0x8103` GlobalDeviceSettings:** Yeni farelerde ve kulaklıklarda güç kapatma ve güç tasarrufu zaman aşımı. Tag tabanlı okuma/yazma; biçim çözülmeli.
 5. **Logitech `0x80E0` BunnyHopping:** Bu PC'deki farede var. G HUB'da tek anahtar ve zaman aşımı. Protokol çözülmeli.
 6. **Işık:** Önce Windows Dynamic Lighting (LampArray); bu, üreticiden bağımsız standart yoldur. Logitech `0x8070`/`0x8071` ancak ondan sonra.
-7. **Razer fare pili ve uyku zamanlayıcısı:** Bir Razer fare bağlanınca Synapse önbelleğinden doğrulanmalı.
+7. **Razer fare uyku zamanlayıcısı:** Bir Razer fare bağlanınca Synapse önbelleğinden doğrulanmalı. Fare pili artık okunuyor (bölüm 4), o da aynı yolla doğrulanmalı.
 8. **SteelSeries / Corsair / HyperX ayarları:** Donanım ve yazılım olmadan HeadsetControl'e göre yazılabilir, ama doğrulanmadan "doğrulanmadı" olarak gösterilmeli.
 
 ## 7. Güvenlik kuralları (kodda uygulanan)
 
-- Yalnızca bilinen bir modele, o modelin kendi arayüzünde, kendi sorgusu gönderilir. Tanımadığı cihaza bir şey gönderilmez.
-- Pil için yalnızca okuma sorguları gönderilir.
-- Ayar yazımı, cihaz önce eşleşen okuma isteğine doğru cevap verdikten sonra yapılır. Yazılan değer cihazın kendi cevabından kurulur.
+- Üretici çerçevesi yalnızca okuyucusunun tanıdığı hedefe, o hedefin kendi koleksiyonunda gönderilir (bölüm 1'deki tablo). İmzalı kural da hedefini belirtmek zorundadır.
+- Bir cihazla aynı anda tek konuşma yapılır.
+- Pil için yalnızca okuma sorguları gönderilir. Cevap vermeyen cihaz daha seyrek ya da daha kısa sorulur.
+- Ayar yazımı, cihaz önce eşleşen okuma isteğine doğru cevap verdikten sonra yapılır. Aralık dışı değer gönderilmez.
+- Salt okunur kipte ve üreticinin uygulaması (G HUB, Synapse) çalışırken o cihazlara ayar yazılmaz.
+- G HUB firmware yüklerken Logitech cihazları açılmaz.
 - Çözülemeyen cevap "okuma yok" sayılır.
 - Otomatik öğrenme cihaza hiçbir şey yazmaz.
 
