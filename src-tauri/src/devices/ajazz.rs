@@ -95,6 +95,9 @@ const RELINK_WAIT: Duration = Duration::from_millis(800);
 /// Change a mouse's DPI or report rate. The mouse is read fresh first, so the
 /// change is checked against what it holds now, and read again afterwards.
 pub fn apply(product_id: u16, change: &MouseChange) -> Result<MouseConfig, String> {
+    if !ajazz_config::writable(product_id) {
+        return Err("this mouse model is not known well enough to change its settings".into());
+    }
     let path = hid::with_api(|api| {
         api.device_list()
             .filter(|d| writes_to(&Target::from(*d)) && d.product_id() == product_id)
@@ -481,6 +484,13 @@ mod tests {
         assert_eq!(restored.polling_hz, before.polling_hz);
         assert_eq!(restored.stage, before.stage);
         assert_eq!(restored.stages, before.stages);
+    }
+
+    #[test]
+    fn a_model_we_do_not_know_is_refused_before_any_device_is_listed() {
+        let change = MouseChange { polling_hz: Some(500), ..Default::default() };
+        let err = apply(0x40AA, &change).unwrap_err();
+        assert!(err.contains("model"), "{err}");
     }
 
     #[test]

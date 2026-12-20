@@ -136,6 +136,8 @@ function MouseSection({ config }: { config: MouseConfig }) {
                   role="radio"
                   aria-checked={stage === slot}
                   className={stage === slot ? "is-active" : undefined}
+                  // No accepted DPI values: a model that is shown but not changed.
+                  disabled={!bounds}
                   onClick={() => pickStage(slot)}
                 >
                   {slot === stage && dpi !== null ? dpi : value}
