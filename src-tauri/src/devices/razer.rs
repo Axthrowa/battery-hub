@@ -294,10 +294,9 @@ fn await_reply(
     accept_busy: bool,
 ) -> Option<[u8; 91]> {
     let deadline = Instant::now() + within;
-    let mut busy = None;
     loop {
         let (buf, n) = read()?;
-        busy = None;
+        let mut busy = None;
         match judge(&buf, n, tid, cmd_id) {
             Reply::Done => return Some(buf),
             Reply::Failed => return None,
