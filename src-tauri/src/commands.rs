@@ -3,6 +3,7 @@
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Instant;
 
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_notification::NotificationExt;
@@ -110,21 +111,26 @@ pub(crate) fn set_razer_headset_settings(
     Ok(applied)
 }
 
+/// Put a mouse's new settings into the published snapshot, and keep them for a
+/// poll that is still running.
+pub(crate) fn patch_mouse_config(state: &Shared, config: devices::MouseConfig) -> Option<DeviceSnapshot> {
+    let mut guard = state.last_snapshot.locked();
+    let patched = guard.as_mut().map(|snapshot| {
+        for device in snapshot.devices.iter_mut() {
+            if device.mouse_config.as_ref().is_some_and(|c| c.target == config.target) {
+                device.mouse_config = Some(config.clone());
+            }
+        }
+        snapshot.clone()
+    });
+    state.applied_configs.locked().insert(config.target.clone(), (config, Instant::now()));
+    patched
+}
+
 /// Put a mouse's new settings into the published snapshot at once, so every
 /// window shows them without waiting for the next poll.
 pub(crate) fn publish_mouse_config(app: &AppHandle, state: &Shared, config: devices::MouseConfig) {
-    let patched = {
-        let mut guard = state.last_snapshot.locked();
-        guard.as_mut().map(|snapshot| {
-            for device in snapshot.devices.iter_mut() {
-                if device.mouse_config.as_ref().is_some_and(|c| c.target == config.target) {
-                    device.mouse_config = Some(config.clone());
-                }
-            }
-            snapshot.clone()
-        })
-    };
-    if let Some(snapshot) = patched {
+    if let Some(snapshot) = patch_mouse_config(state, config) {
         if listener_alive(app) {
             let _ = app.emit(EVENT_DEVICES, &snapshot);
         }

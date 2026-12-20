@@ -84,6 +84,24 @@ fn still_here(here: &mut Vec<DeviceReading>, snapshot: &DeviceSnapshot, paused: 
     out
 }
 
+/// Make the snapshot of the poll that began at `poll_started` the current one.
+/// The poll may have read a mouse before its settings were changed here, so
+/// settings applied since then take the place of what it read. The `complete`
+/// snapshot is the poll's last, and the next poll reads them from the mouse.
+fn store_snapshot(shared: &Shared, snapshot: &mut DeviceSnapshot, poll_started: Instant, complete: bool) {
+    let mut current = shared.last_snapshot.locked();
+    let mut applied = shared.applied_configs.locked();
+    for config in snapshot.devices.iter_mut().filter_map(|device| device.mouse_config.as_mut()) {
+        if let Some((newer, _)) = applied.get(&config.target).filter(|(_, at)| *at >= poll_started) {
+            *config = newer.clone();
+        }
+    }
+    if complete {
+        applied.clear();
+    }
+    *current = Some(snapshot.clone());
+}
+
 pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
     let mut logitech_here = Vec::new();
     loop {
@@ -106,7 +124,7 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
             devices::plausibility::apply(&mut displayed, false);
             devices::keep_known_names(&mut displayed);
             name_system_battery(&shared, &mut displayed);
-            *shared.last_snapshot.locked() = Some(displayed.clone());
+            store_snapshot(&shared, &mut displayed, poll_started, false);
             *shared.last.locked() = Some(displayed.primary.clone());
             apply_tray(&app, &shared);
             if listener_alive(&app) {
@@ -150,7 +168,7 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
             devices::diagnostics::emit_line(&line);
         }
         *shared.last.locked() = Some(snapshot.primary.clone());
-        *shared.last_snapshot.locked() = Some(snapshot.clone());
+        store_snapshot(&shared, &mut snapshot, poll_started, true);
         apply_tray(&app, &shared);
         // Hidden devices are still read, recorded and served by the API; they
         // only stop speaking up.
@@ -167,7 +185,9 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
 
         if listener_alive(&app) {
             let _ = app.emit(EVENT_BATTERY, &snapshot.primary);
-            let _ = app.emit(EVENT_DEVICES, &snapshot);
+            // Not this poll's own: a setting may have been applied since it was stored.
+            let latest = shared.last_snapshot.locked().clone();
+            let _ = app.emit(EVENT_DEVICES, &latest);
         }
 
         let present_shown = crate::notify::shown(&shared, &present);
@@ -307,6 +327,48 @@ mod tests {
             let keys: Vec<String> = online.into_iter().map(|(key, _)| key).collect();
             (came, left, self.audio.observe(&keys).1.len())
         }
+    }
+
+    /// A mouse that a poll read at this DPI.
+    fn mouse_at(dpi: u16) -> devices::MouseConfig {
+        devices::MouseConfig {
+            target: "ajazz:5007".into(),
+            dpi: Some(dpi),
+            stage: None,
+            stages: Vec::new(),
+            dpi_ranges: Vec::new(),
+            polling_hz: None,
+            polling_choices: Vec::new(),
+            volatile: false,
+            verified: true,
+            buttons: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_poll_does_not_undo_a_setting_applied_while_it_ran() {
+        let shared = Shared::new();
+        let apply = |dpi| crate::commands::patch_mouse_config(&shared, mouse_at(dpi));
+        // What a poll read, stored; the DPI on the card, in the poll's own
+        // snapshot and in the one the game profiles read.
+        let store = |read: u16, poll_started, complete| {
+            let mut snapshot = snapshot_of(vec![DeviceReading { mouse_config: Some(mouse_at(read)), ..own() }]);
+            store_snapshot(&shared, &mut snapshot, poll_started, complete);
+            let shown = |snapshot: &DeviceSnapshot| snapshot.devices[0].mouse_config.as_ref().and_then(|c| c.dpi);
+            assert_eq!(shown(&snapshot), shown(shared.last_snapshot.locked().as_ref().unwrap()));
+            shown(&snapshot).unwrap()
+        };
+
+        let first = Instant::now();
+        assert!(apply(1600).is_none(), "nothing is published yet");
+        assert_eq!(store(800, first, false), 1600);
+        apply(400);
+        assert_eq!([store(800, first, false), store(800, first, true)], [400, 400]);
+        assert!(shared.applied_configs.locked().is_empty(), "no poll is left that could have read it before");
+
+        // Applied between two polls; the second one sees the mouse's button.
+        apply(1600);
+        assert_eq!(store(3200, Instant::now(), true), 3200);
     }
 
     #[test]

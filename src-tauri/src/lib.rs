@@ -79,6 +79,10 @@ struct Shared {
     locale: Mutex<String>,
     last: Mutex<Option<BatteryReading>>,
     last_snapshot: Mutex<Option<DeviceSnapshot>>,
+    /// Mouse settings applied here, by target, and when, until the polls that
+    /// may have read the mouse before that are over; see `poll::store_snapshot`.
+    /// Locked only while `last_snapshot` is.
+    applied_configs: Mutex<HashMap<String, (devices::MouseConfig, Instant)>>,
     last_tooltip: Mutex<String>,
     last_tray_fingerprint: Mutex<String>,
     connected: AtomicBool,
@@ -146,6 +150,7 @@ impl Shared {
             locale: Mutex::new("tr".to_string()),
             last: Mutex::new(None),
             last_snapshot: Mutex::new(None),
+            applied_configs: Mutex::new(HashMap::new()),
             last_tooltip: Mutex::new(String::new()),
             last_tray_fingerprint: Mutex::new(String::new()),
             connected: AtomicBool::new(false),
