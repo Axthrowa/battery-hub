@@ -810,6 +810,15 @@ mod tests {
     }
 
     #[test]
+    fn a_dpi_for_a_stage_the_mouse_does_not_have_is_refused_whole() {
+        let (dev, sent) = mouse(vec![option0(1000)], option1(&[800, 1600], 0));
+        let current = read_config(&dev, false, 0x4026).unwrap();
+        let change = MouseChange { polling_hz: Some(500), stage: Some(2), dpi: Some(400), ..Default::default() };
+        assert_eq!(write(&dev, false, 0x4026, &current, &change), Err("no such stage".into()));
+        assert_eq!(sets(&sent), 0);
+    }
+
+    #[test]
     fn one_old_answer_while_the_mouse_relinks_is_not_a_refusal() {
         let (dev, _) = HidDevice::fake(scripted(vec![option0(1000)], option1(&[800], 0), 1));
         let current = read_config(&dev, false, 0x4026).unwrap();

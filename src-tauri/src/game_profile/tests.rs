@@ -154,9 +154,10 @@ fn a_game_gets_its_rate_and_dpi_and_the_desktop_gets_them_back() {
     let mut rule = rules().remove(0);
     rule.dpi = Some(800);
     let change = game_change(&mouse(), &rule).unwrap();
-    assert_eq!((change.polling_hz, change.dpi, change.stage), (Some(4000), Some(800), None));
-    rule.rate_hz = 1000;
+    assert_eq!((change.polling_hz, change.dpi, change.stage), (Some(4000), Some(800), Some(2)));
     rule.dpi = None;
+    assert_eq!(game_change(&mouse(), &rule).unwrap().stage, None, "a rate alone is for no stage");
+    rule.rate_hz = 1000;
     assert_eq!(game_change(&mouse(), &rule), None, "already right");
 
     let before = Before { rate_hz: Some(1000), dpi: Some(1600), stage: Some(2) };
@@ -166,6 +167,86 @@ fn a_game_gets_its_rate_and_dpi_and_the_desktop_gets_them_back() {
     let settings = GameProfileSettings { desktop_rate_hz: Some(500), desktop_dpi: Some(1210), ..Default::default() };
     let back = desktop_change(&before, &settings, Some(&mouse()));
     assert_eq!((back.polling_hz, back.dpi), (Some(500), Some(1200)), "desktop settings, snapped");
+}
+
+/// What an Ajazz mouse does with a change: a stage named in it becomes the
+/// active one, a DPI goes into that stage, or without one into the active
+/// stage, and a stage the mouse does not have is refused.
+fn take(stages: &mut [u16], active: &mut u8, change: &MouseChange) -> bool {
+    let stage = change.stage.unwrap_or(*active);
+    let Some(slot) = stages.get_mut(usize::from(stage)) else { return false };
+    *slot = change.dpi.unwrap_or(*slot);
+    *active = stage;
+    true
+}
+
+fn reading(stages: &[u16], stage: u8) -> MouseConfig {
+    MouseConfig { dpi: stages.get(usize::from(stage)).copied(), stage: Some(stage), stages: stages.to_vec(), ..mouse() }
+}
+
+fn game_at_400_dpi() -> GameRule {
+    GameRule { dpi: Some(400), ..rules().remove(0) }
+}
+
+#[test]
+fn a_stage_changed_after_the_last_reading_keeps_its_dpi() {
+    let (mut stages, mut active) = ([800, 1600], 0);
+    let last_reading = reading(&stages, active);
+    active = 1; // the mouse's button
+    let (before, plan) = plan_entry(&[last_reading], &game_at_400_dpi(), None, None, |_| true);
+    assert!(take(&mut stages, &mut active, &plan[0].1));
+    assert_eq!((stages, active), ([400, 1600], 0));
+    let back = desktop_change(&before[&plan[0].0], &GameProfileSettings::default(), Some(&reading(&stages, active)));
+    assert!(take(&mut stages, &mut active, &back));
+    assert_eq!((stages, active), ([800, 1600], 0));
+}
+
+/// The entry, carried or saved, gives one stage its DPI back, so that is the
+/// only one a game may write to.
+#[test]
+fn a_stage_changed_in_the_game_before_keeps_its_dpi() {
+    let had = Before { rate_hz: Some(1000), dpi: Some(800), stage: Some(0) };
+    let kept = HashMap::from([(mouse().target, had)]);
+    let saved = serde_json::to_value(&kept).unwrap();
+    for (carried, saved) in [(Some(kept.clone()), None), (None, Some(saved))] {
+        let (mut stages, mut active) = ([400, 1600], 1);
+        let (before, plan) = plan_entry(&[reading(&stages, active)], &game_at_400_dpi(), carried, saved, |_| true);
+        assert_eq!(before, kept);
+        assert!(take(&mut stages, &mut active, &plan[0].1));
+        let back = desktop_change(&before[&plan[0].0], &GameProfileSettings::default(), Some(&reading(&stages, active)));
+        assert!(take(&mut stages, &mut active, &back));
+        assert_eq!(stages, [800, 1600]);
+    }
+}
+
+#[test]
+fn a_chosen_desktop_dpi_goes_to_one_stage_too() {
+    let settings = GameProfileSettings { desktop_dpi: Some(1200), ..Default::default() };
+    let before = Before { rate_hz: Some(1000), dpi: Some(800), stage: Some(0) };
+    let change = desktop_change(&before, &settings, Some(&reading(&[400, 1600], 1)));
+    assert_eq!((change.dpi, change.stage), (Some(1200), Some(0)), "where the game's DPI is");
+    let rate_only = Before { dpi: None, stage: None, ..before };
+    let change = desktop_change(&rate_only, &settings, Some(&reading(&[800, 1600], 1)));
+    assert_eq!((change.dpi, change.stage), (Some(1200), Some(1)), "the one last read, not whichever is active");
+}
+
+#[test]
+fn a_stage_that_is_gone_is_not_owed_anything() {
+    let had = Before { rate_hz: Some(1000), dpi: Some(1600), stage: Some(2) };
+    for stages in [&[800, 1200][..], &[800, 1200, 0]] {
+        let now = reading(stages, 0);
+        let back = desktop_change(&had, &GameProfileSettings::default(), Some(&now));
+        assert_eq!((back.polling_hz, back.dpi, back.stage), (Some(1000), None, None), "{stages:?}");
+        let chosen = GameProfileSettings { desktop_dpi: Some(1000), ..Default::default() };
+        let back = desktop_change(&had, &chosen, Some(&now));
+        assert_eq!((back.dpi, back.stage), (Some(1000), Some(0)), "{stages:?}");
+
+        // Else this game's DPI would stay: the mouse refuses the old stage.
+        let saved = serde_json::to_value(HashMap::from([(now.target.clone(), had)])).unwrap();
+        let (before, plan) = plan_entry(std::slice::from_ref(&now), &game_at_400_dpi(), None, Some(saved), |_| true);
+        assert_eq!(before[&now.target], Before { rate_hz: Some(1000), dpi: Some(800), stage: Some(0) });
+        assert_eq!(plan[0].1.stage, Some(0));
+    }
 }
 
 #[test]

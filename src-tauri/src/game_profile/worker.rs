@@ -18,9 +18,14 @@ pub(crate) enum Signal {
 pub(crate) struct Before {
     pub(crate) rate_hz: Option<u16>,
     pub(crate) dpi: Option<u16>,
-    /// Ajazz writes DPI into the active stage; the stage goes back too, so a
-    /// stage changed mid-match by the mouse's button is not overwritten.
+    /// The Ajazz stage `dpi` is from. A game's DPI goes into that stage and no
+    /// other, so one chosen meanwhile by the mouse's button is not overwritten.
     pub(crate) stage: Option<u8>,
+}
+
+/// Whether the mouse still has this stage; one that is switched off holds 0.
+fn has_stage(mouse: &MouseConfig, stage: u8) -> bool {
+    mouse.stages.get(usize::from(stage)).is_some_and(|dpi| *dpi != 0)
 }
 
 struct Running {
@@ -171,7 +176,8 @@ fn apply(app: &AppHandle, shared: &Shared, target: &str, change: &MouseChange) -
 }
 
 /// The change that gives `mouse` this game's rate and DPI, as near as it
-/// allows; `None` when it already has them.
+/// allows; `None` when it already has them. The DPI names the stage that was
+/// read: the mouse's button may have moved it to another one since.
 pub(crate) fn game_change(mouse: &MouseConfig, rule: &GameRule) -> Option<MouseChange> {
     let rate = mouse
         .polling_hz
@@ -181,12 +187,19 @@ pub(crate) fn game_change(mouse: &MouseConfig, rule: &GameRule) -> Option<MouseC
         .dpi
         .and_then(|wanted| nearest_dpi(&mouse.dpi_ranges, wanted))
         .filter(|dpi| mouse.dpi.is_some() && Some(*dpi) != mouse.dpi);
-    (rate.is_some() || dpi.is_some()).then(|| MouseChange { polling_hz: rate, dpi, ..Default::default() })
+    let stage = mouse.stage.filter(|_| dpi.is_some());
+    (rate.is_some() || dpi.is_some()).then(|| MouseChange { polling_hz: rate, dpi, stage, ..Default::default() })
 }
 
 /// The change that puts a mouse back: the desktop settings when chosen,
 /// otherwise what it had before the game.
 pub(crate) fn desktop_change(before: &Before, settings: &GameProfileSettings, mouse: Option<&MouseConfig>) -> MouseChange {
+    let mut before = *before;
+    // A stage the mouse no longer has cannot get its DPI back, and the mouse
+    // would refuse the rate along with it.
+    if before.stage.is_some_and(|stage| mouse.is_some_and(|mouse| !has_stage(mouse, stage))) {
+        (before.dpi, before.stage) = (None, None);
+    }
     let rate = settings.desktop_rate_hz.or(before.rate_hz);
     let rate = match mouse {
         Some(mouse) if !mouse.polling_choices.is_empty() => rate.and_then(|hz| best_rate(&mouse.polling_choices, hz)),
@@ -200,7 +213,7 @@ pub(crate) fn desktop_change(before: &Before, settings: &GameProfileSettings, mo
     MouseChange {
         polling_hz: rate,
         dpi,
-        stage: before.stage.filter(|_| dpi.is_some()),
+        stage: before.stage.or(mouse.and_then(|mouse| mouse.stage)).filter(|_| dpi.is_some()),
         ..Default::default()
     }
 }
@@ -225,12 +238,18 @@ pub(crate) fn plan_entry(
     let mut before = carried.unwrap_or_else(|| saved_before(saved));
     let mut plan = Vec::new();
     for mouse in mice.iter().filter(|mouse| writable(&mouse.target)) {
-        before.entry(mouse.target.clone()).or_insert(Before {
+        let had = before.entry(mouse.target.clone()).or_insert(Before {
             rate_hz: mouse.polling_hz,
             dpi: mouse.dpi,
             stage: mouse.stage,
         });
-        if let Some(change) = game_change(mouse, rule) {
+        if had.stage.is_some_and(|stage| !has_stage(mouse, stage)) {
+            (had.dpi, had.stage) = (mouse.dpi, mouse.stage);
+        }
+        if let Some(mut change) = game_change(mouse, rule) {
+            // An entry from an earlier game may be for another stage than the
+            // mouse is on now, and only that one gets its own DPI back.
+            change.stage = had.stage.or(change.stage).filter(|_| change.dpi.is_some());
             plan.push((mouse.target.clone(), change));
         }
     }
