@@ -160,37 +160,36 @@ fn write(dev: &HidDevice, tid: u8, change: &MouseChange) -> Result<(), String> {
 }
 
 pub fn apply(product_id: u16, change: &MouseChange) -> Result<MouseConfig, String> {
-    hid::with_api(|api| {
-        let paths: Vec<_> = api
-            .device_list()
+    let paths: Vec<_> = hid::with_api(|api| {
+        api.device_list()
             .filter(|d| d.vendor_id() == RAZER_VID && d.product_id() == product_id)
             .map(|d| d.path().to_owned())
-            .collect();
-        // The control endpoint is whichever collection answers the GET.
-        for path in paths {
-            let Ok(dev) = api.open_path(&path).map(HidDevice::from) else {
-                continue;
-            };
-            let Some(current) = read_config(&dev, product_id) else {
-                continue;
-            };
-            mouse::validate(&current, change)?;
-            let tid = transaction_ids()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&product_id)
-                .copied()
-                .ok_or("the mouse did not answer")?;
-            write(&dev, tid, change)?;
-            let updated = read_config(&dev, product_id).ok_or("the mouse did not answer after the change")?;
-            config_cache()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(product_id, (updated.clone(), Instant::now()));
-            return Ok(updated);
-        }
-        Err("the mouse did not answer; is it awake?".to_string())
-    })?
+            .collect()
+    })?;
+    // The control endpoint is whichever collection answers the GET.
+    for path in paths {
+        let Ok(dev) = hid::open(&path) else {
+            continue;
+        };
+        let Some(current) = read_config(&dev, product_id) else {
+            continue;
+        };
+        mouse::validate(&current, change)?;
+        let tid = transaction_ids()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&product_id)
+            .copied()
+            .ok_or("the mouse did not answer")?;
+        write(&dev, tid, change)?;
+        let updated = read_config(&dev, product_id).ok_or("the mouse did not answer after the change")?;
+        config_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(product_id, (updated.clone(), Instant::now()));
+        return Ok(updated);
+    }
+    Err("the mouse did not answer; is it awake?".to_string())
 }
 
 #[cfg(test)]

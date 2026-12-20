@@ -536,36 +536,35 @@ fn mouse_config(dev: &HidDevice, product_id: u16, index: u8) -> Option<MouseConf
 
 /// Change a Logitech mouse's DPI or report rate, addressed by its target.
 pub fn apply(product_id: u16, index: u8, change: &MouseChange) -> Result<MouseConfig, String> {
-    hid::with_api(|api| {
-        let path = api
-            .device_list()
+    let path = hid::with_api(|api| {
+        api.device_list()
             .filter(|d| d.vendor_id() == LOGITECH_VID && d.product_id() == product_id)
             .filter(|d| is_hidpp_interface(d.usage_page(), d.usage()))
             .max_by_key(|d| device_score(d))
             .map(|d| d.path().to_owned())
-            .ok_or("the mouse is not connected")?;
-        let dev = api.open_path(&path).map(HidDevice::from).map_err(|e| e.to_string())?;
-        let features = features_for(&dev, product_id, index);
-        let current = logitech_config::read_config(&dev, index, product_id, &features)
-            .ok_or("the mouse did not answer; is it awake?")?;
-        mouse::validate(&current, change)?;
-        logitech_config::write(&dev, index, &features, change)?;
-        let target = logitech_config::target(product_id, index);
-        {
-            let mut wanted = wanted().lock().unwrap_or_else(|e| e.into_inner());
-            let entry = wanted.entry(target.clone()).or_insert((MouseChange::default(), None));
-            entry.0.dpi = change.dpi.or(entry.0.dpi);
-            entry.0.polling_hz = change.polling_hz.or(entry.0.polling_hz);
-            entry.1 = Some(Instant::now());
-        }
-        let updated = logitech_config::read_config(&dev, index, product_id, &features)
-            .ok_or("the mouse did not answer after the change")?;
-        config_cache()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(target, (updated.clone(), Instant::now()));
-        Ok(updated)
     })?
+    .ok_or("the mouse is not connected")?;
+    let dev = hid::open(&path)?;
+    let features = features_for(&dev, product_id, index);
+    let current = logitech_config::read_config(&dev, index, product_id, &features)
+        .ok_or("the mouse did not answer; is it awake?")?;
+    mouse::validate(&current, change)?;
+    logitech_config::write(&dev, index, &features, change)?;
+    let target = logitech_config::target(product_id, index);
+    {
+        let mut wanted = wanted().lock().unwrap_or_else(|e| e.into_inner());
+        let entry = wanted.entry(target.clone()).or_insert((MouseChange::default(), None));
+        entry.0.dpi = change.dpi.or(entry.0.dpi);
+        entry.0.polling_hz = change.polling_hz.or(entry.0.polling_hz);
+        entry.1 = Some(Instant::now());
+    }
+    let updated = logitech_config::read_config(&dev, index, product_id, &features)
+        .ok_or("the mouse did not answer after the change")?;
+    config_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(target, (updated.clone(), Instant::now()));
+    Ok(updated)
 }
 
 pub fn receiver_present() -> bool {

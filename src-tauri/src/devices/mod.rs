@@ -20,6 +20,7 @@ mod hid_descriptor;
 mod hyperx;
 mod kind;
 pub mod learned;
+mod lease;
 pub mod ghub;
 mod icue;
 mod logitech;

@@ -7,6 +7,7 @@
 //!   AJAZZ 2.4G 8K                       VID=0x3151 PID=0x5007
 //!   soundcore Select 4 Go              (Bluetooth name match)
 
+use super::lease::{self, Lease};
 use hidapi::{BusType, DeviceInfo, HidApi, HidResult};
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
@@ -53,6 +54,9 @@ pub fn trace() -> Vec<TraceEntry> {
 pub struct HidDevice {
     inner: Io,
     tag: String,
+    /// Declared after `inner` so the handle is closed before the next
+    /// conversation starts. Only `open` takes one.
+    _lease: Option<Lease>,
 }
 
 enum Io {
@@ -102,7 +106,7 @@ impl From<hidapi::HidDevice> for HidDevice {
             .get_device_info()
             .map(|i| format!("{:04x}:{:04x} {:04x}", i.vendor_id(), i.product_id(), i.usage_page()))
             .unwrap_or_else(|_| "?".into());
-        Self { inner: Io::Real(inner), tag }
+        Self { inner: Io::Real(inner), tag, _lease: None }
     }
 }
 
@@ -127,7 +131,7 @@ impl HidDevice {
             input: Mutex::default(),
             feature: Mutex::default(),
         };
-        (HidDevice { inner: Io::Fake(fake), tag: "fake".into() }, sent)
+        (HidDevice { inner: Io::Fake(fake), tag: "fake".into(), _lease: None }, sent)
     }
 
     fn record<T>(&self, op: &'static str, data: &[u8], result: &HidResult<T>) {
@@ -381,7 +385,13 @@ pub fn infos(filter: impl Fn(&DeviceInfo) -> bool) -> Vec<DeviceInfo> {
 
 /// Open one interface by path. Opening needs no fresh enumeration and holds
 /// the shared context only for the open call itself.
+///
+/// The device is leased until the returned handle is dropped. The lease comes
+/// before the context, so never call this inside `with_api`, nor while the same
+/// thread still holds a handle to another interface of the device.
 pub fn open(path: &std::ffi::CStr) -> Result<HidDevice, String> {
+    let lease = lease::acquire(lease::key(&path.to_string_lossy()), lease::WAIT)
+        .ok_or("the device is busy with another request")?;
     let mut guard = hid_context()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -389,7 +399,8 @@ pub fn open(path: &std::ffi::CStr) -> Result<HidDevice, String> {
         *guard = Some(HidApi::new().map_err(|e| format!("HID init failed: {e}"))?);
     }
     let api = guard.as_ref().ok_or("HID init failed")?;
-    api.open_path(path).map(HidDevice::from).map_err(|e| e.to_string())
+    let dev = api.open_path(path).map_err(|e| e.to_string())?;
+    Ok(HidDevice { _lease: Some(lease), ..HidDevice::from(dev) })
 }
 
 fn refresh_device_list(api: &mut HidApi) -> HidResult<()> {

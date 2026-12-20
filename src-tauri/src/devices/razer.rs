@@ -60,10 +60,6 @@ fn parse_reply(data: &[u8], expected_cmd: u8) -> Option<u8> {
     }
 }
 
-/// One conversation with the headset at a time: the poll and a settings
-/// change would otherwise read each other's replies.
-pub(super) static IO: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 pub(super) fn device_score(info: &DeviceInfo) -> i32 {
     let mut score = if info.product_id() == RAZER_PID_DONGLE {
         1
@@ -145,7 +141,6 @@ fn budget(full: u64) -> u64 {
 }
 
 fn try_open(dev: &HidDevice, product_id: u16, product: &str) -> Option<DeviceReading> {
-    let _io = IO.lock().unwrap_or_else(|e| e.into_inner());
     // Other BlackShark dongles speak the same framing; the wired form is the fallback below.
     let dongle = product_id != RAZER_PID_WIRED;
     let name = if product_id == RAZER_PID_DONGLE || product_id == RAZER_PID_WIRED || product.is_empty() {

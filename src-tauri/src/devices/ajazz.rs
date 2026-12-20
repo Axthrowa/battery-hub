@@ -94,36 +94,35 @@ const RELINK_WAIT: Duration = Duration::from_millis(800);
 /// Change a mouse's DPI or report rate. The mouse is read fresh first, so the
 /// change is checked against what it holds now, and read again afterwards.
 pub fn apply(product_id: u16, change: &MouseChange) -> Result<MouseConfig, String> {
-    hid::with_api(|api| {
-        let path = api
-            .device_list()
+    let path = hid::with_api(|api| {
+        api.device_list()
             .filter(|d| name_looks_ajazz(d) && d.product_id() == product_id)
             .max_by_key(|d| device_score(d))
             .map(|d| d.path().to_owned())
-            .ok_or("the mouse is not connected")?;
-        let dev = api.open_path(&path).map(HidDevice::from).map_err(|e| e.to_string())?;
-        let via_receiver = via_receiver(product_id);
-        // A rate change makes the mouse re-link to its receiver, which takes a
-        // few seconds; a second change right after it waits that out.
-        let mut current = None;
-        for attempt in 0..RELINK_ATTEMPTS {
-            if attempt > 0 {
-                thread::sleep(RELINK_WAIT);
-            }
-            current = ajazz_config::read_config(&dev, via_receiver, product_id);
-            if current.is_some() {
-                break;
-            }
-        }
-        let current = current.ok_or("the mouse did not answer; is it awake?")?;
-        mouse::validate(&current, change)?;
-        let updated = ajazz_config::write(&dev, via_receiver, product_id, &current, change)?;
-        config_cache()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(product_id, (updated.clone(), Instant::now()));
-        Ok(updated)
     })?
+    .ok_or("the mouse is not connected")?;
+    let dev = hid::open(&path)?;
+    let via_receiver = via_receiver(product_id);
+    // A rate change makes the mouse re-link to its receiver, which takes a
+    // few seconds; a second change right after it waits that out.
+    let mut current = None;
+    for attempt in 0..RELINK_ATTEMPTS {
+        if attempt > 0 {
+            thread::sleep(RELINK_WAIT);
+        }
+        current = ajazz_config::read_config(&dev, via_receiver, product_id);
+        if current.is_some() {
+            break;
+        }
+    }
+    let current = current.ok_or("the mouse did not answer; is it awake?")?;
+    mouse::validate(&current, change)?;
+    let updated = ajazz_config::write(&dev, via_receiver, product_id, &current, change)?;
+    config_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(product_id, (updated.clone(), Instant::now()));
+    Ok(updated)
 }
 
 const PRODUCT_FALLBACK: &str = "AJAZZ 2.4G 8K";

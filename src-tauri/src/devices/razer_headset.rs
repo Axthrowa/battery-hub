@@ -10,7 +10,7 @@
 //! an equalizer change made here is overridden while Synapse is open.
 
 use super::hid::{self, RAZER_VID};
-use super::razer::{device_score, drain, write_report, IO, REPORT_ID, REPORT_LEN};
+use super::razer::{device_score, drain, write_report, REPORT_ID, REPORT_LEN};
 use super::hid::HidDevice;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
@@ -210,7 +210,6 @@ impl Link {
 }
 
 pub fn read(product_id: u16) -> Result<HeadsetSettings, String> {
-    let _io = IO.lock().unwrap_or_else(|e| e.into_inner());
     Link::open(product_id)?.read()
 }
 
@@ -247,7 +246,6 @@ fn changed<T: PartialEq + Clone>(want: &Option<T>, have: &Option<T>) -> Option<T
 /// Write what the headset offers and holds differently, then read it all back.
 pub fn apply(product_id: u16, want: &HeadsetSettings) -> Result<HeadsetSettings, String> {
     validate(want)?;
-    let _io = IO.lock().unwrap_or_else(|e| e.into_inner());
     let mut link = Link::open(product_id)?;
     let have = link.read()?;
     let flag = |b: bool| [u8::from(b)];
