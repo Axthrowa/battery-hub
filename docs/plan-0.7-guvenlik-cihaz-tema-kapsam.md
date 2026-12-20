@@ -151,9 +151,9 @@ Kullanıcıyı etkileyenler:
 8. Kapalı bir cihaz pencere kapalıyken açılırsa kartı 5 dakika kadar gecikebilir. Kapalı bir Razer kulaklık takılıyken `--json` 5–6 saniye sürer.
 9. Oyun göstergesi, yazma reddedilen farede de kuralın hızını gösterir. Reddetme nedenleri her dilde İngilizce çıkar.
 10. Oyun sırasında seçilen ayar oyun bitince eskisiyle değişir: hız her zaman, DPI ise oyun DPI'yı değiştirdiyse ya da bir masaüstü DPI'sı seçiliyse.
-11. Reddedilmiş bir geri yükleme beklerken Ajazz farede başka bir kademeye DPI seçilirse bekleyen DPI bırakılır. Oyunun yazdığı kademede oyunun DPI'sı kalır; ayarlar penceresinde görünür ve elle düzeltilir.
+11. Reddedilmiş bir geri yükleme beklerken Ajazz farede kademe değiştirilirse ya da başka bir kademeye DPI seçilirse bekleyen DPI bırakılır. Oyunun yazdığı kademede oyunun DPI'sı kalır; ayarlar penceresinde görünür ve elle düzeltilir.
 12. Bir farenin ayarları geri yüklenirken başka bir fareye ayar uygulamak ya da programdan çıkmak birkaç saniye bekleyebilir.
-13. Oyun sırasında programdan çıkılınca iki fareden biri cevap vermezse oyunun ayarında kalır; geri yükleme sonraki açılışta yeniden denenir. Çıkış tam oyun başlarken, ayarlar farelere yazılırken olursa bir fareye oyunun ayarı geri yüklemeden sonra yazılabilir. O zaman kayıt da silinmiştir ve sonraki açılış düzeltmez; ayar elle geri verilir.
+13. Oyun sırasında programdan çıkılınca iki fareden biri cevap vermezse oyunun ayarında kalır; geri yükleme sonraki açılışta yeniden denenir.
 
 Sonraki fazları ilgilendirenler:
 
@@ -184,7 +184,7 @@ Başlamadan önce:
    - Sonra Battery Hub'ı aç: pil hem alıcıda hem kabloda görünmeli.
 2. **Aula klavye. Yalnızca okur.** Pil okunuyor ve klavye yazmaya devam ediyor. Pil kaybolursa ya da klavye takılırsa alıcıyı çıkarıp tak ve not et.
 3. **Razer BlackShark V2 HyperSpeed, kapalı kulaklık. Yalnızca okur; cevap gelmeyince uyandırma çerçevesi de gönderir.** Önce kulaklık açıkken pil ve ayarlar görünmeli. Sonra pencere açıkken kulaklığı 2 dakika kapatıp aç: kart yaklaşık 30 saniye içinde dönmeli. Sonra pencere kapalıyken 5 dakika kapatıp aç: kart en geç 5 dakika kadar sonra dönmeli. Kulaklık kapalıyken kendiliğinden açılmamalı.
-4. **Razer fare, varsa: pil. Yalnızca okur.** Deneysel destek kapalıyken pil okunuyor mu, değer doğru mu? Model listede yoksa pil çıkmaması beklenir.
+4. **Razer fare, varsa: pil. Yalnızca okur.** Deneysel cihaz desteği kapalıyken pil okunuyor mu, değer doğru mu? Model listede yoksa pil çıkmaması beklenir.
 5. **`093A` veya `18F8` kimlikli bir alıcı, varsa. Yalnızca okur.** Ajazz okuyucusu bunları artık sormuyor; karttaki ad ve pil durumu doğru mu?
 6. **Poll süresi. Yalnızca günlük dosyasına bakılır.** Birkaç gün normal kullanımdan sonra `%LOCALAPPDATA%\Battery Hub\diagnostics.log` içindeki `[timing] slow poll` satırları eskisinden sık ya da uzun olmamalı. Kapalı bir Razer kulaklık takılıyken beş poll'da bir uzun satır beklenir. Sonraki denemeler bunu beklemek zorunda değil.
 
@@ -217,13 +217,14 @@ Başlamadan önce:
     - Geri alma: kuralı sil, oyun profillerini kapat, "Farenin kendi profiline dön" düğmesine bas. G HUB'ı aç ve DPI ile hızın ilk not ettiğin gibi olduğuna bak; değilse orada yeniden seç.
 11. **Razer BlackShark V2 HyperSpeed, ayarlar. Kulaklığa yazar.** Önce kulaklığın ayarlar penceresindeki bütün değerlerini not et. Synapse tepsiden de kapalıyken yalnızca "Sidetone seviyesi"ni bir basamak değiştir; pencere yeni değeri göstermeli, öbür ayarlar aynı kalmalı. Geri alma: eski seviyeyi uygula. Sonra Synapse'i aç ve yeniden dene: reddedilmeli.
 12. **Razer fare, varsa: DPI ve hız. Farenin kalıcı belleğine yazar.** Bu yol hiçbir Razer faresinde denenmedi.
-    - Deneysel destek açık, Synapse tepsiden de kapalı olsun. DPI'yı ve hızı not et. Yatay ve dikey DPI'sı farklı ayarlanmış bir farede yapma: ikisine de aynı değer yazılır.
+    - Deneysel cihaz desteği açık, Synapse tepsiden de kapalı olsun. DPI'yı ve hızı not et. Yatay ve dikey DPI'sı farklı ayarlanmış bir farede yapma: ikisine de aynı değer yazılır.
     - Battery Hub yalnızca 125, 500 ve 1000 Hz yazabilir. Pencerede seçili bir hız görünmüyorsa hızı değiştirme; eskisi buradan geri yazılamaz.
     - Geri alma: Battery Hub'ı kapatmadan eski DPI'yı ve hızı uygula. Yeniden başlatılırsa 16.000'in üstündeki eski bir DPI artık yazılamaz; o zaman Synapse'ten geri ver.
 
 **İsteğe bağlı, en son: firmware**
 
 13. **Gerçek bir G HUB güncellemesi. Cihaza firmware yazar; geri alınamaz.** Yalnızca bu güncellemeyi zaten istiyorsan yap, sırf deneme için hiç yapma. "Firmware'i güncelle" ve "Eminim, güncelle" düğmeleriyle Battery Hub, G HUB'a başlatma komutunu (`SET /dfu/start`) gönderir; G HUB da firmware'i fareye, alıcının güncellemesi varsa alıcıya da yazar. Eski sürüme dönmenin buradan bir yolu yok; yarıda kalan bir yükleme cihazı kullanılamaz bırakabilir.
+    - Önce cihaz ayarları penceresinde yazan yüklü sürümü not et.
     - Ön koşullar: pil dolu; G HUB kablo istiyorsa kablo takılı; G HUB ile Battery Hub açık ve cihaz ayarları penceresi açık kalacak; bilgisayar uykuya geçmeyecek; güncelleme boyunca fare çalışmayabileceği için başka bir fare ya da klavye hazır.
     - Güncelleme bitene kadar kabloyu ve alıcıyı çıkarma, bilgisayarı kapatma, G HUB'ı kapatma, Battery Hub'ı yeniden başlatma, `--json` ve `--scan-devices` çalıştırma.
     - "G HUB did not answer" hatası çıkarsa güncelleme başlamış olabilir: yeniden deneme, önce G HUB'a bak. Yükleme yarıda kalırsa G HUB'dan sürdür.

@@ -304,8 +304,9 @@ the device and keyed by the local API's persistent `id`.
     rate and DPI, or back to what it had. A game that changed only the rate
     leaves the DPI alone. On Ajazz mice, where each stage has its own DPI,
     the game's DPI goes into the stage the mouse was last read on, and that
-    stage gets its own DPI back. A setting chosen during a game is replaced
-    when the game ends.
+    stage gets its own DPI back. A rate chosen during a game is replaced
+    when the game ends. So is a DPI, if the game changed the DPI or a
+    desktop DPI is set.
   - **Automatic detection.** A program run from a game library counts as a
     game, with the automatic profile, and is listed under "Detected games".
     The libraries are Steam, Epic, Riot, Battle.net, Xbox, Ubisoft, EA,

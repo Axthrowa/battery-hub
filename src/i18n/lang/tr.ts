@@ -74,7 +74,7 @@ const tr = {
   trayCheckUpdates: "Güncellemeleri denetle",
   gameDpiKeep: "DPI —",
   gameDesktopSettings: "Masaüstü ayarları",
-  gameDesktopHint: "Oyun kapanınca bu hız ve DPI'a dönülür; boşsa oyundan önceki değer.",
+  gameDesktopHint: "Oyun kapanınca bu hız ve DPI'ya dönülür; boşsa oyundan önceki değer.",
   gameDpi: "DPI",
   gameAutoDetect: "Oyunları otomatik algıla",
   gameAutoDetectHint: "Steam, Epic, Riot, Battle.net, Xbox ve benzeri kütüphanelerden açılan programlar oyun sayılır; başlatıcılar ve hile korumaları sayılmaz.",

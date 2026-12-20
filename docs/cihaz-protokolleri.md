@@ -52,7 +52,7 @@ Okuyucular yan yana çalışır, ayarlar da başka iş parçacıklarından yazı
 
 - Sıra cihaz başınadır. Bir cihazın bütün arayüzleri ve koleksiyonları aynı sıradadır; aynı modelden iki cihaz da tek sırayı paylaşır. Farklı modeller birbirini bekletmez.
 - Sıra geliş sırasına göre işler. Uygulanan bir ayar, süren okumanın bitmesini bekler.
-- Bekleme en çok 8 saniyedir. Sonra ayar "cihaz meşgul" hatası verir. Razer, `known.rs` ve imzalı kural okuyucuları o turda cihazın öbür koleksiyonlarını da denemez; Aula okuyucusu öbür arayüzleri dener ve her birinde yeniden bekleyebilir.
+- Bekleme en çok 8 saniyedir. Sonra ayar "cihaz meşgul" hatası verir. Razer, `known.rs` ve imzalı kural okuyucuları o turda cihazın öbür koleksiyonlarını da denemez; Aula ve Ajazz okuyucuları öbür arayüzleri dener ve her birinde yeniden bekleyebilir.
 - Sıra yalnızca çalışan uygulamanın içindedir. `--json` ile açılan ikinci kopya, G HUB ve Synapse bu sırayı görmez.
 
 ### Cevap vermeyen cihazlar (`quiet.rs`)
