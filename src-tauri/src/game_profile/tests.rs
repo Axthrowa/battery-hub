@@ -269,6 +269,36 @@ fn a_mouse_that_may_not_be_written_is_left_out_of_the_game() {
     assert_eq!(plan.len(), 1);
 }
 
+#[test]
+fn a_game_that_changes_only_the_rate_leaves_the_dpi_to_the_user() {
+    let settings = GameProfileSettings::default();
+    let rate_only = rules().remove(0);
+    let already_there = GameRule { dpi: Some(1600), ..rate_only.clone() };
+    for rule in [&rate_only, &already_there] {
+        let (before, _) = plan_entry(&[mouse()], rule, None, None, |_| true);
+        assert_eq!(before[&mouse().target], Before { rate_hz: Some(1000), dpi: None, stage: None });
+        // The user has moved to another stage in the game.
+        let back = desktop_change(&before[&mouse().target], &settings, Some(&reading(&[800, 1200, 1600, 3200], 1)));
+        assert_eq!((back.polling_hz, back.dpi, back.stage), (Some(1000), None, None));
+    }
+}
+
+#[test]
+fn an_entry_gets_its_dpi_from_the_first_game_that_changes_it() {
+    let had = Before { rate_hz: Some(1000), dpi: None, stage: None };
+    let target = mouse().target;
+    let raised = MouseConfig { polling_hz: Some(4000), ..mouse() };
+    let entry = |had, rule: &GameRule| {
+        let carried = HashMap::from([(target.clone(), had)]);
+        plan_entry(std::slice::from_ref(&raised), rule, Some(carried), None, |_| true).0[&target]
+    };
+    let with_dpi = Before { dpi: Some(1600), stage: Some(2), ..had };
+    assert_eq!(entry(had, &game_at_400_dpi()), with_dpi);
+    let earlier = Before { dpi: Some(800), stage: Some(0), ..had };
+    assert_eq!(entry(earlier, &game_at_400_dpi()), earlier, "it holds one already");
+    assert_eq!(entry(earlier, &rules()[0]), earlier, "also when this game asks for none");
+}
+
 /// The mouse still has the last game's settings, so those are not "before".
 #[test]
 fn a_refused_restore_is_still_owed_after_the_next_game() {

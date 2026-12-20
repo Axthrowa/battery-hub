@@ -17,6 +17,7 @@ pub(crate) enum Signal {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Before {
     pub(crate) rate_hz: Option<u16>,
+    /// `None` when no game has changed it: it is the user's to change then.
     pub(crate) dpi: Option<u16>,
     /// The Ajazz stage `dpi` is from. A game's DPI goes into that stage and no
     /// other, so one chosen meanwhile by the mouse's button is not overwritten.
@@ -240,16 +241,21 @@ pub(crate) fn plan_entry(
     for mouse in mice.iter().filter(|mouse| writable(&mouse.target)) {
         let had = before.entry(mouse.target.clone()).or_insert(Before {
             rate_hz: mouse.polling_hz,
-            dpi: mouse.dpi,
-            stage: mouse.stage,
+            dpi: None,
+            stage: None,
         });
         if had.stage.is_some_and(|stage| !has_stage(mouse, stage)) {
-            (had.dpi, had.stage) = (mouse.dpi, mouse.stage);
+            (had.dpi, had.stage) = (None, None);
         }
         if let Some(mut change) = game_change(mouse, rule) {
-            // An entry from an earlier game may be for another stage than the
-            // mouse is on now, and only that one gets its own DPI back.
-            change.stage = had.stage.or(change.stage).filter(|_| change.dpi.is_some());
+            if change.dpi.is_some() {
+                if had.dpi.is_none() {
+                    (had.dpi, had.stage) = (mouse.dpi, mouse.stage);
+                }
+                // An entry from an earlier game may be for another stage than the
+                // mouse is on now, and only that one gets its own DPI back.
+                change.stage = had.stage.or(change.stage);
+            }
             plan.push((mouse.target.clone(), change));
         }
     }
