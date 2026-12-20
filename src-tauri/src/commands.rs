@@ -1,7 +1,7 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 //! Tauri commands the WebView calls that belong to no narrower module.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -287,14 +287,22 @@ pub(crate) async fn check_for_update(
 #[tauri::command]
 pub(crate) async fn install_update(
     app: AppHandle,
+    state: State<'_, Arc<Shared>>,
     updates: State<'_, Arc<updater::UpdateState>>,
 ) -> Result<(), String> {
     let updates = updates.inner().clone();
-    let flush_app = app.clone();
-    updater::install(&app, &updates, move || {
-        flush_state(&flush_app, "update-install");
+    let flushed = AtomicBool::new(false);
+    updater::install(&app, &updates, || {
+        flushed.store(flush_state(&app, "update-install"), Ordering::Relaxed);
     })
     .await
+    .inspect_err(|_| {
+        // The setup program did not start, so the app runs on: game profiles
+        // work again, and the next quit saves and restores.
+        if flushed.load(Ordering::Relaxed) {
+            state.shutting_down.store(false, Ordering::Release);
+        }
+    })
 }
 
 /// For a copy that cannot update itself: the release page, in the browser.

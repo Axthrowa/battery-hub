@@ -430,6 +430,75 @@ fn a_restore_that_is_running_does_not_bring_a_dropped_dpi_back() {
     assert_eq!(store.owed()[&mouse().target], Before { dpi: None, stage: None, ..OWED });
 }
 
+/// Two mice at 1000 Hz, a game that wants 4000, and a quit that begins and puts
+/// the mice back after the game has written the first one.
+#[test]
+fn a_quit_as_a_game_starts_leaves_no_mouse_at_the_games_rate() {
+    let mice = [mouse(), MouseConfig { target: "ajazz:4026".into(), ..mouse() }];
+    let (before, plan) = plan_entry(&mice, &rules()[0], None, None, |_| true);
+    assert_eq!(plan.len(), 2);
+    let store = Store(std::sync::Mutex::new(before));
+    let (in_game, quitting) = (std::sync::Mutex::new(true), AtomicBool::new(false));
+    let rates = std::cell::RefCell::new(HashMap::from(mice.each_ref().map(|mouse| (mouse.target.clone(), 1000))));
+    let set = |target: &str, change: &MouseChange| {
+        assert!(in_game.try_lock().is_err(), "a restore has to wait for this write");
+        rates.borrow_mut().insert(target.to_string(), change.polling_hz.unwrap());
+    };
+    let first = plan[0].0.clone();
+    let quit_before_second = plan.into_iter().enumerate().map(|(at, entry)| {
+        if at == 1 {
+            assert_eq!(rates.borrow()[&first], 4000, "the game has written the first mouse");
+            quitting.store(true, Ordering::Release);
+            restore_saved(&store, &in_game, |target, change| {
+                set(target, change);
+                Ok(mouse())
+            });
+            assert_eq!(rates.borrow()[&first], 1000, "and the quit has put it back");
+        }
+        entry
+    });
+    write_plan(quit_before_second, &in_game, &quitting, |target, change| {
+        set(target, change);
+        true
+    });
+    assert!(rates.borrow().values().all(|hz| *hz == 1000), "{rates:?}");
+    assert!(store.owed().is_empty());
+}
+
+#[test]
+fn a_run_of_settings_changes_is_taken_as_one_and_nothing_else_is_lost() {
+    let name = |signal: &Signal| match signal {
+        Signal::Foreground { pid, .. } => format!("foreground {pid}"),
+        Signal::Exited { pid } => format!("exited {pid}"),
+        Signal::Settings => "settings".to_string(),
+    };
+    let foreground = |pid| Signal::Foreground { pid, exe: "x.exe".into(), path: String::new() };
+    for tick in [false, true] {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let settings = || Signal::Settings;
+        for signal in [
+            settings(), settings(), settings(), foreground(1), Signal::Exited { pid: 1 }, settings(),
+            foreground(2), foreground(3), settings(), settings(),
+        ] {
+            tx.send(signal).unwrap();
+        }
+        let mut held = None;
+        let mut taken = Vec::new();
+        while !matches!(taken.last().map(String::as_str), Some("exited 9")) {
+            taken.push(name(&next_signal(&rx, &mut held, tick).unwrap().unwrap()));
+            // One that comes while the last run is being handled.
+            if taken.len() == 7 {
+                tx.send(Signal::Exited { pid: 9 }).unwrap();
+            }
+        }
+        let expected =
+            ["settings", "foreground 1", "exited 1", "settings", "foreground 2", "foreground 3", "settings", "exited 9"];
+        assert_eq!(taken, expected, "tick: {tick}");
+        drop(tx);
+        assert!(next_signal(&rx, &mut held, tick).is_err(), "the senders are gone");
+    }
+}
+
 #[test]
 fn detected_games_join_the_listed_ones_unless_ignored() {
     let settings = GameProfileSettings {

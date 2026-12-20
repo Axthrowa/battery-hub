@@ -101,6 +101,29 @@ pub(crate) fn retries_restores(signal: Option<&Signal>, in_game: bool) -> bool {
     matches!(signal, Some(Signal::Settings)) && !in_game
 }
 
+/// The next signal; `None` when the clock ticked first. Changes of the settings
+/// that wait behind one count as that one, since each can retry the restores and
+/// a sleeping mouse takes seconds to refuse. The signal after them is `held` for
+/// the next call.
+pub(crate) fn next_signal(
+    rx: &Receiver<Signal>,
+    held: &mut Option<Signal>,
+    tick: bool,
+) -> Result<Option<Signal>, RecvTimeoutError> {
+    let signal = match held.take() {
+        Some(signal) => signal,
+        None if tick => match rx.recv_timeout(TICK) {
+            Err(RecvTimeoutError::Timeout) => return Ok(None),
+            signal => signal?,
+        },
+        None => rx.recv()?,
+    };
+    if matches!(signal, Signal::Settings) {
+        *held = rx.try_iter().find(|next| !matches!(next, Signal::Settings));
+    }
+    Ok(Some(signal))
+}
+
 fn run(app: AppHandle, shared: Arc<Shared>, rx: Receiver<Signal>, exits: Sender<Signal>) {
     // The next game must find what the mouse has now, not the last reading.
     let restore = || {
@@ -116,19 +139,9 @@ fn run(app: AppHandle, shared: Arc<Shared>, rx: Receiver<Signal>, exits: Sender<
         .unwrap_or_default();
     let mut phase = Phase::Desktop;
     let mut running: Option<Running> = None;
+    let mut held = None;
     loop {
-        let signal = if needs_tick(phase) {
-            match rx.recv_timeout(TICK) {
-                Ok(signal) => Some(signal),
-                Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => return,
-            }
-        } else {
-            match rx.recv() {
-                Ok(signal) => Some(signal),
-                Err(_) => return,
-            }
-        };
+        let Ok(signal) = next_signal(&rx, &mut held, needs_tick(phase)) else { return };
         if retries_restores(signal.as_ref(), running.is_some()) {
             restore();
         }
@@ -311,6 +324,30 @@ pub(crate) fn plan_entry(
     (before, plan)
 }
 
+/// Write a game's settings, and say which mice got which rate. A quit sets
+/// `quitting` and then restores under `in_game`: a mouse written here before
+/// that is put back by it, and one whose turn comes later is not written.
+pub(crate) fn write_plan(
+    plan: impl IntoIterator<Item = (String, MouseChange)>,
+    in_game: &Mutex<bool>,
+    quitting: &AtomicBool,
+    apply: impl Fn(&str, &MouseChange) -> bool,
+) -> HashMap<String, u16> {
+    let mut raised = HashMap::new();
+    for (target, change) in plan {
+        let _in_game = in_game.locked();
+        if quitting.load(Ordering::Acquire) {
+            break;
+        }
+        if apply(&target, &change) {
+            if let Some(hz) = change.polling_hz {
+                raised.insert(target, hz);
+            }
+        }
+    }
+    raised
+}
+
 fn enter(app: &AppHandle, shared: &Shared, rule: GameRule, carried: Option<HashMap<String, Before>>) -> Running {
     devices::diagnostics::emit_line(&format!("[game] {} started", rule.exe));
     // From here the entries are what this game's end puts back. A change of the
@@ -323,18 +360,19 @@ fn enter(app: &AppHandle, shared: &Shared, rule: GameRule, carried: Option<HashM
             .inspect_err(|err| devices::diagnostics::emit_line(&format!("[game] {target} left alone: {err}")))
             .is_ok()
     });
-    // Written down before the mouse is touched; see the module note.
-    app.set_owed(&before);
-    drop(in_game);
-    let mut raised = HashMap::new();
-    for (target, change) in plan {
-        if apply(app, shared, &target, &change) {
-            if let Some(hz) = change.polling_hz {
-                raised.insert(target, hz);
-            }
-        }
+    // Written down before the mouse is touched; see the module note. Once the
+    // app is quitting no mouse is, so that would only leave a restore behind.
+    if !shared.shutting_down.load(Ordering::Acquire) {
+        app.set_owed(&before);
     }
+    drop(in_game);
+    let raised = write_plan(plan, &shared.restores_in_game, &shared.shutting_down, |target, change| {
+        apply(app, shared, target, change)
+    });
     let game = Running { rule, before, raised };
+    if shared.shutting_down.load(Ordering::Acquire) {
+        return game;
+    }
     let active = active_game(shared, &game);
     warn_before_match(app, shared, &active);
     shared.game_status.locked().active = Some(active);
