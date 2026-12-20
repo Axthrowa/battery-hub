@@ -301,8 +301,11 @@ the device and keyed by the local API's persistent `id`.
     optionally, DPI. A mouse without that rate gets the nearest lower rate
     it offers, and the DPI is snapped to what it accepts.
   - **Desktop settings.** After a game the mouse goes to the chosen desktop
-    rate and DPI, or back to what it had. On Ajazz mice, where DPI is
-    written into the active stage, the stage is restored too.
+    rate and DPI, or back to what it had. A game that changed only the rate
+    leaves the DPI alone. On Ajazz mice, where each stage has its own DPI,
+    the game's DPI goes into the stage the mouse was last read on, and that
+    stage gets its own DPI back. A setting chosen during a game is replaced
+    when the game ends.
   - **Automatic detection.** A program run from a game library counts as a
     game, with the automatic profile, and is listed under "Detected games".
     The libraries are Steam, Epic, Riot, Battle.net, Xbox, Ubisoft, EA,
@@ -315,7 +318,10 @@ the device and keyed by the local API's persistent `id`.
   - **Safety.** The old rate is saved before the first write. A clean quit
     restores it, and so does the next launch after a crash. A mouse whose
     settings may not be written (see [Device settings](#device-settings)) is
-    left as it is.
+    left as it is. If a mouse cannot be restored, Battery Hub tries again at
+    the next launch, at the end of the next game, or when the game, read-only
+    or experimental setting changes. A setting you choose here before then
+    stays.
   - **Detection.** The program in front comes from Windows' foreground
     event (`SetWinEventHook`), and a game's exit from a wait on its process
     handle. Nothing is scanned, and the game is only asked its file name.
@@ -345,8 +351,9 @@ shows only the sections that device has actually answered for:
   back from the mouse. The Logitech HID++ and Ajazz protocols were proven on
   hardware, but the way settings are written to both was reworked in this
   release and has not been tried on a mouse again. Razer's is built from its
-  published protocol and sits behind **Experimental device support**. An Ajazz-type mouse Battery Hub has no
-  limits for shows its settings but cannot be changed.
+  published protocol and sits behind **Experimental device support**. An
+  Ajazz-type mouse Battery Hub has no limits for shows its settings but
+  cannot be changed.
 - **The mouse's own profile.** Setting DPI or report rate takes a Logitech
   mouse out of the profile in its own memory. **Return to the mouse's own
   profile** gives it back, and Battery Hub stops re-applying its values.
@@ -378,10 +385,10 @@ When Battery Hub keeps its hands off:
   alone too. Quit the app, also from the tray, and try again.
 - **G HUB is installing firmware.** Battery Hub opens no Logitech device and
   changes none of their settings until the settings window sees the update
-  end. A level that G HUB or Windows reports may still show. With that window closed it
-  takes 10 minutes from when the update was started or last seen running. An
-  update started in G HUB itself is noticed only while that device's settings
-  window is open here.
+  end. A level that G HUB or Windows reports may still show. With that window
+  closed it takes 10 minutes from when the update was started or last seen
+  running. An update started in G HUB itself is noticed only while that
+  device's settings window is open here.
 - **Razer models outside the verified list.** Mice and keyboards OpenRazer
   does not name a battery query for are asked only with **Experimental device
   support** on. That now goes for their battery level too, not only for their

@@ -141,15 +141,19 @@ Her faz tek başına yayınlanabilir. Her fazın sonunda `npm run build`, Rust t
 
 Kullanıcıyı etkileyenler:
 
-1. **Karar gerekiyor:** Oyun profili bitince farenin eski DPI'sını ve hızını geri yazar. Kullanıcı önceden "Farenin kendi profiline dön" demişse fare bununla yeniden host moduna geçer.
+1. **Karar gerekiyor:** Oyun bitince farenin eski hızı geri yazılır; oyun DPI'yı da değiştirdiyse eski DPI da. Kullanıcı önceden "Farenin kendi profiline dön" demişse yalnızca hız yazılsa bile fare yeniden host moduna geçer.
 2. Logitech'te seçilen değerler alıcının USB girişine bağlıdır. Alıcı başka girişe takılırsa yeni bir seçime kadar yeniden uygulanmaz.
 3. G HUB iki okuma arasında (bir dakikaya kadar; fare cevap vermiyorsa daha uzun) açılıp kapatılırsa fark edilmez ve orada yapılan ayarın üstüne eski seçim yazılır.
-4. Firmware duraklamasını erken bitiren tek yer cihaz ayarları penceresi; kapalıysa 10 dakika beklenir. Arka planda izleme, G HUB'ın gerçek bir güncellemede bildirdiği durumlar görülünce yapılmalı (aşağıda 11. deneme).
+4. Firmware duraklamasını erken bitiren tek yer cihaz ayarları penceresi; kapalıysa 10 dakika beklenir. Arka planda izleme, G HUB'ın gerçek bir güncellemede bildirdiği durumlar görülünce yapılmalı (aşağıda 13. deneme).
 5. `--json`, `--scan-devices` ve yeniden başlatılan uygulama duraklamayı bilmez. Çözüm: açılışta G HUB'a `/dfu/info` sormak.
-6. Razer farenin gösterdiği en yüksek DPI yalnızca bellekte. Program oyun sırasında çökerse ve farenin eski DPI'sı 16.000'in üstündeyse, sonraki açılışta geri yükleme hızla birlikte bütünüyle reddedilir.
-7. Reddedilmiş bir oyun geri yüklemesi saklanır ve kullanıcının sonradan yaptığı seçimden eski olabilir. Kayıt model ve yuvayla tutulduğu için aynı modelden başka bir fareye de gidebilir.
+6. Razer farenin gösterdiği en yüksek DPI yalnızca bellekte. Program, DPI'yı değiştiren bir oyun sırasında çökerse ve farenin eski DPI'sı 16.000'in üstündeyse, sonraki açılışta geri yükleme hızla birlikte bütünüyle reddedilir.
+7. Reddedilmiş bir oyun geri yüklemesi saklanır ve sonra yeniden denenir. Oyun çalışmıyorken Battery Hub'dan seçilen ayar kayıttan çıkar, üstüne yazılmaz. G HUB'da, Synapse'te, farenin düğmesiyle ya da oyun sırasında yapılan seçim ise kayıttan yeni olsa da eskisiyle değişebilir. Kayıt model ve yuvayla tutulduğu için aynı modelden başka bir fareye de gidebilir.
 8. Kapalı bir cihaz pencere kapalıyken açılırsa kartı 5 dakika kadar gecikebilir. Kapalı bir Razer kulaklık takılıyken `--json` 5–6 saniye sürer.
 9. Oyun göstergesi, yazma reddedilen farede de kuralın hızını gösterir. Reddetme nedenleri her dilde İngilizce çıkar.
+10. Oyun sırasında seçilen ayar oyun bitince eskisiyle değişir: hız her zaman, DPI ise oyun DPI'yı değiştirdiyse ya da bir masaüstü DPI'sı seçiliyse.
+11. Reddedilmiş bir geri yükleme beklerken Ajazz farede başka bir kademeye DPI seçilirse bekleyen DPI bırakılır. Oyunun yazdığı kademede oyunun DPI'sı kalır; ayarlar penceresinde görünür ve elle düzeltilir.
+12. Bir farenin ayarları geri yüklenirken başka bir fareye ayar uygulamak ya da programdan çıkmak birkaç saniye bekleyebilir.
+13. Oyun sırasında programdan çıkılınca iki fareden biri cevap vermezse oyunun ayarında kalır; geri yükleme sonraki açılışta yeniden denenir. Çıkış tam oyun başlarken, ayarlar farelere yazılırken olursa bir fareye oyunun ayarı geri yüklemeden sonra yazılabilir. O zaman kayıt da silinmiştir ve sonraki açılış düzeltmez; ayar elle geri verilir.
 
 Sonraki fazları ilgilendirenler:
 
@@ -165,8 +169,8 @@ Sıra önemli: önce yalnızca okuyanlar, sonra ayar yazanlar, en sonda da iste�
 Başlamadan önce:
 
 - "Yalnızca okur" denen denemeler hiçbir ayarı değiştirmez, ama cihaza sorgu çerçevesi gönderir. Razer kulaklığa bir de telsizden uyandırma çerçevesi (`0x05`) gider.
-- 1–6. denemelerde Ayarlar > Genel > "Cihaz ayarlarını değiştirme" açık olsun; uygulama o sırada kendiliğinden de bir şey yazmaz. 7–10. denemeler için kapat.
-- Denemeler bitene kadar oyun profillerini kapalı tut. Yoksa bir oyunun açılıp kapanması fareye ayar yazar.
+- 1–6. denemelerde Ayarlar > Genel > "Cihaz ayarlarını değiştirme" açık olsun; uygulama o sırada kendiliğinden de bir şey yazmaz. 7–12. denemeler için kapat. Önceki bir oyundan kalmış geri yükleme varsa kip kapanınca hemen yazılır; değerleri bundan sonra not et.
+- Oyun profillerini kapalı tut; yoksa bir oyunun açılıp kapanması fareye ayar yazar. Yalnızca 9. ve 10. denemede açılır, her birinin sonunda yeniden kapatılır.
 - Fare denemelerinde elinin altında ikinci bir fare ya da klavye bulunsun.
 - Yazan her denemeden sonra not ettiğin değerleri geri yaz ve geri geldiğini gör, sonra sıradakine geç. Bir yazma hata verirse üst üste deneme; hata metnini sakla ve dur.
 
@@ -197,15 +201,29 @@ Başlamadan önce:
    - DPI'yı değiştir: fare host moduna geçer ve yeni DPI'yı kullanır.
    - Geri alma: "Farenin kendi profiline dön". Fare kendi belleğindeki profile geçer; bunun DPI'sı G HUB'da gördüğünden farklı olabilir. Bir dakika bekle: yazdığın DPI geri gelmemeli.
    - G HUB'ı yeniden aç ve Battery Hub'dan DPI değiştirmeyi dene: nedeni yazılarak reddedilmeli. Sonra G HUB'daki DPI ile hızın not ettiğin gibi olduğuna bak; değilse orada yeniden seç.
-9. **Razer BlackShark V2 HyperSpeed, ayarlar. Kulaklığa yazar.** Önce kulaklığın ayarlar penceresindeki bütün değerlerini not et. Synapse tepsiden de kapalıyken yalnızca "Sidetone seviyesi"ni bir basamak değiştir; pencere yeni değeri göstermeli, öbür ayarlar aynı kalmalı. Geri alma: eski seviyeyi uygula. Sonra Synapse'i aç ve yeniden dene: reddedilmeli.
-10. **Razer fare, varsa: DPI ve hız. Farenin kalıcı belleğine yazar.** Bu yol hiçbir Razer faresinde denenmedi.
+9. **Ajazz AJ159, oyun profili ve DPI kademeleri. Farenin kalıcı belleğine yazar.**
+   - Yalnızca 7. deneme sorunsuz geçtiyse yap. Bütün kademelerin DPI'sını, etkin kademeyi ve hızı not et. Ajazz dışındaki fareleri çıkar ya da kapat; kural onlara da uygulanır.
+   - Ayarlar > Oyunlar'da "Oyunları otomatik algıla" kapalı, masaüstü hızı "Önceki hız", masaüstü DPI'sı boş olsun. Kolay açılıp kapanan bir program için (örneğin `notepad.exe`) kural ekle: hız bugünkü hızın, DPI hiçbir kademede olmayan bir değer. Bu deneme için "Oyunda hız ve DPI'yı değiştir" seçeneğini aç.
+   - Battery Hub penceresini kapat, program tepside kalsın; pencere kapalıyken fare daha seyrek okunur. Bir dakika bekle, farenin DPI düğmesine bas ve oyunu hemen aç. Oyunu en az 10 saniye önde tut, sonra kapat ve yarım dakika bekle.
+   - Beklenen: pencerede bütün kademeler ve hız not ettiğin gibi. Etkin kademe, düğmeye basmadan önceki kademe olabilir; düğmeyle yeniden seçilir.
+   - Geri alma: farklı çıkan her kademeyi ayarlar penceresinde seçip not ettiğin DPI'yı uygula, sonra eski kademeyi seç. Kuralı sil, oyun profillerini kapat.
+10. **Logitech PRO X2 SUPERSTRIKE, oyun profili ve reddedilen geri yükleme. Fareye yazar; değer kalıcı değildir.**
+    - Yalnızca 8. deneme sorunsuz geçtiyse yap. G HUB'da görünen DPI'yı ve hızı not et, G HUB'ı tepsiden kapat. Sonra Battery Hub'ın gösterdiği DPI'yı ve hızı da not et; geri gelecek olan bunlar. Başka fareleri çıkar ya da kapat.
+    - Kuralı ve masaüstü ayarlarını 9. denemedeki gibi hazırla; DPI bugünkünden farklı olsun. Oyun profillerini aç.
+    - Oyunu aç ve DPI'nın değiştiğini gör. Oyun açıkken G HUB'ı başlat, sonra oyunu kapat ve yarım dakika bekle. G HUB açık olduğu için geri yükleme reddedilir; `diagnostics.log` içinde `[game]` ile başlayan ve `refused` geçen bir satır çıkar.
+    - Battery Hub'dan G HUB hâlâ açıkken çık; önce G HUB kapatılırsa geri yükleme çıkışta yapılır ve açılış denenmemiş olur. Sonra G HUB'ı tepsiden kapat, fareyi oynat ve Battery Hub'ı başlat.
+    - Beklenen: Battery Hub'ın gösterdiği eski DPI ve hız bir dakika içinde geri gelir, günlükte `[game] restored` satırı çıkar.
+    - Gelmezse: günlükteki `[game] restore … failed` satırını sakla. Fare uyuyor olabilir: fareyi oynat, "Cihaz ayarlarını değiştirme" seçeneğini açıp kapat; kapanınca yeniden denenir. Yine gelmezse eski değerleri ayarlar penceresinden uygula; bu, bekleyen kaydı da siler.
+    - Geri alma: kuralı sil, oyun profillerini kapat, "Farenin kendi profiline dön" düğmesine bas. G HUB'ı aç ve DPI ile hızın ilk not ettiğin gibi olduğuna bak; değilse orada yeniden seç.
+11. **Razer BlackShark V2 HyperSpeed, ayarlar. Kulaklığa yazar.** Önce kulaklığın ayarlar penceresindeki bütün değerlerini not et. Synapse tepsiden de kapalıyken yalnızca "Sidetone seviyesi"ni bir basamak değiştir; pencere yeni değeri göstermeli, öbür ayarlar aynı kalmalı. Geri alma: eski seviyeyi uygula. Sonra Synapse'i aç ve yeniden dene: reddedilmeli.
+12. **Razer fare, varsa: DPI ve hız. Farenin kalıcı belleğine yazar.** Bu yol hiçbir Razer faresinde denenmedi.
     - Deneysel destek açık, Synapse tepsiden de kapalı olsun. DPI'yı ve hızı not et. Yatay ve dikey DPI'sı farklı ayarlanmış bir farede yapma: ikisine de aynı değer yazılır.
     - Battery Hub yalnızca 125, 500 ve 1000 Hz yazabilir. Pencerede seçili bir hız görünmüyorsa hızı değiştirme; eskisi buradan geri yazılamaz.
     - Geri alma: Battery Hub'ı kapatmadan eski DPI'yı ve hızı uygula. Yeniden başlatılırsa 16.000'in üstündeki eski bir DPI artık yazılamaz; o zaman Synapse'ten geri ver.
 
 **İsteğe bağlı, en son: firmware**
 
-11. **Gerçek bir G HUB güncellemesi. Cihaza firmware yazar; geri alınamaz.** Yalnızca bu güncellemeyi zaten istiyorsan yap, sırf deneme için hiç yapma. "Firmware'i güncelle" ve "Eminim, güncelle" düğmeleriyle Battery Hub, G HUB'a başlatma komutunu (`SET /dfu/start`) gönderir; G HUB da firmware'i fareye, alıcının güncellemesi varsa alıcıya da yazar. Eski sürüme dönmenin buradan bir yolu yok; yarıda kalan bir yükleme cihazı kullanılamaz bırakabilir.
+13. **Gerçek bir G HUB güncellemesi. Cihaza firmware yazar; geri alınamaz.** Yalnızca bu güncellemeyi zaten istiyorsan yap, sırf deneme için hiç yapma. "Firmware'i güncelle" ve "Eminim, güncelle" düğmeleriyle Battery Hub, G HUB'a başlatma komutunu (`SET /dfu/start`) gönderir; G HUB da firmware'i fareye, alıcının güncellemesi varsa alıcıya da yazar. Eski sürüme dönmenin buradan bir yolu yok; yarıda kalan bir yükleme cihazı kullanılamaz bırakabilir.
     - Ön koşullar: pil dolu; G HUB kablo istiyorsa kablo takılı; G HUB ile Battery Hub açık ve cihaz ayarları penceresi açık kalacak; bilgisayar uykuya geçmeyecek; güncelleme boyunca fare çalışmayabileceği için başka bir fare ya da klavye hazır.
     - Güncelleme bitene kadar kabloyu ve alıcıyı çıkarma, bilgisayarı kapatma, G HUB'ı kapatma, Battery Hub'ı yeniden başlatma, `--json` ve `--scan-devices` çalıştırma.
     - "G HUB did not answer" hatası çıkarsa güncelleme başlamış olabilir: yeniden deneme, önce G HUB'a bak. Yükleme yarıda kalırsa G HUB'dan sürdür.

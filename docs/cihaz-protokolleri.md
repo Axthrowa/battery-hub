@@ -52,7 +52,7 @@ Okuyucular yan yana çalışır, ayarlar da başka iş parçacıklarından yazı
 
 - Sıra cihaz başınadır. Bir cihazın bütün arayüzleri ve koleksiyonları aynı sıradadır; aynı modelden iki cihaz da tek sırayı paylaşır. Farklı modeller birbirini bekletmez.
 - Sıra geliş sırasına göre işler. Uygulanan bir ayar, süren okumanın bitmesini bekler.
-- Bekleme en çok 8 saniyedir. Sonra ayar "cihaz meşgul" hatası verir, okuyucu da o turda cihazı atlar.
+- Bekleme en çok 8 saniyedir. Sonra ayar "cihaz meşgul" hatası verir. Razer, `known.rs` ve imzalı kural okuyucuları o turda cihazın öbür koleksiyonlarını da denemez; Aula okuyucusu öbür arayüzleri dener ve her birinde yeniden bekleyebilir.
 - Sıra yalnızca çalışan uygulamanın içindedir. `--json` ile açılan ikinci kopya, G HUB ve Synapse bu sırayı görmez.
 
 ### Cevap vermeyen cihazlar (`quiet.rs`)
@@ -113,11 +113,16 @@ Battery Hub'ın ayar yazdığı yerler (kodda olan):
 
 | Marka | Ne yazılır | Nasıl | Kalıcılık |
 |---|---|---|---|
-| Logitech (`logitech_config.rs`) | DPI: `0x2202` Extended Adjustable DPI veya eski farelerde `0x2201`. Yoklama hızı: `0x8061` (8 kHz'e kadar indeksler) veya `0x8060` (milisaniye). Analog tuşlar: `0x1B0C` | HID++ 2.0, büyük-endian değerler | Fare onboard profildeyse (`0x8100`, mod 1) host yazımı tutmaz. Battery Hub, DPI ya da hız yazmadan önce fareyi host moduna (2) geçirir. Değerleri açık kaldığı sürece hatırlar ve fare yeniden bağlanınca yeniden uygular |
+| Logitech (`logitech_config.rs`) | DPI: `0x2202` Extended Adjustable DPI veya eski farelerde `0x2201`. Yoklama hızı: `0x8061` (8 kHz'e kadar indeksler) veya `0x8060` (milisaniye). Analog tuşlar: `0x1B0C` | HID++ 2.0, büyük-endian değerler | Fare onboard profildeyse (`0x8100`, mod 1) host yazımı tutmaz. Battery Hub, DPI ya da hız yazmadan önce fareyi host moduna (2) geçirir. Farenin onayladığı değerleri açık kaldığı sürece hatırlar ve fare yeniden bağlanınca yeniden uygular |
 | Razer (`razer_config.rs`) | DPI ve yoklama hızı (125, 500, 1000 Hz) | OpenRazer protokolü: 90 baytlık feature raporu, işlem kimliği, komut sınıfı ve kimliği, en çok 80 argüman baytı, XOR sağlama toplamı | DPI farenin kalıcı değişken deposuna yazılır. Ayar yalnızca deneysel destek açıkken sunulur ve Razer faresinde denenmediği için "doğrulanmadı" olarak gösterilir |
 | RongYuan çipli fareler: Ajazz AJ159 APEX ve aynı çipi kullanan markalar (`ajazz_config.rs`) | Seçenek yazımları `0x53`, `0x54` | 64 baytlık feature raporu, `0xFFFF`/2 koleksiyonu. "Bit7" sağlama: bayt 0–6 toplanır, `0xFF - toplam` bayt 7'ye yazılır. Alıcı üzerinden: `0xF7` ile durum, `[0xF6, 5]` ile fare seçimi, kare, `0xF7` ile cevap bekleme, `0xFC` ile bırakma | Farenin flash belleğine yazılır, kalıcıdır. Firmware'in sıfırlama, flash silme ve önyükleyici komutları da var; bu modül bunları üretemez. Yazım, cihazın kendi cevabından kurulur |
 
-Oyun profilleri (`game_profile/`): bir oyun açılınca farenin önceki ayarları kaydedilir, oyunun ayarı yazılır, oyun kapanınca eskisi geri yüklenir. Program kapanırken de geri yüklenir. Yazmaya izin verilmeyen bir fareye (aşağıya bak) oyunun ayarı gönderilmez, önceki ayarı da kaydedilmez. Geri yükleme reddedilirse kayıt silinmez; sonraki oyunun bitişinde ya da programın sonraki açılışında yeniden denenir.
+Oyun profilleri (`game_profile/`): bir oyun açılınca farenin önceki hızı kaydedilir ve oyunun ayarı yazılır; oyun ya da program kapanınca eskisi geri yüklenir. Yazmaya izin verilmeyen bir fareye (aşağıya bak) oyunun ayarı gönderilmez, önceki ayarı da kaydedilmez.
+
+- **Yalnızca hızı değiştiren oyun:** DPI ve kademe ancak oyun DPI'yı da değiştirecekse kaydedilir. Yoksa oyun bitince yalnızca hız geri gelir ve DPI'ya dokunulmaz; ayarlarda bir masaüstü DPI'sı seçiliyse o yazılır.
+- **Ajazz kademesi:** Oyunun DPI'sı, farenin son okunduğu kademeye yazılır; bekleyen bir kayıt varsa onun kademesine. Oyun bitince aynı kademeye kendi DPI'sı döner ve fare o kademeye geçer. Son okumadan sonra farenin düğmesiyle seçilen kademe bu yüzden DPI'sını yitirmez, ama yeniden seçilmesi gerekir. O kademe artık yoksa oyun sonunda yalnızca hız geri yüklenir.
+- **Reddedilen geri yükleme:** Fare uyuyorsa ya da G HUB veya Synapse açıksa kayıt silinmez. Yeniden denendiği yerler: sonraki oyunun bitişi, programın kapanışı ve açılışı, oyun çalışmıyorken de oyun ayarlarının, salt okunur kipin ya da deneysel desteğin değişmesi ve yedek içe aktarma. Pencereyi açmak yeniden deneme başlatmaz.
+- **Sonradan seçilen ayar:** Oyun çalışmıyorken bu uygulamadan seçilen ayar bekleyen kayıttan çıkar ve üstüne yazılmaz: hız seçilince hız; DPI ya da kademe seçilince ikisi birden; "Farenin kendi profiline dön" ile kaydın tamamı. G HUB'da, Synapse'te ya da farenin düğmesiyle yapılan seçim kaydı değiştirmez. Oyun sırasında seçilen ayar da değiştirmez; oyun bitince üstüne yazılır.
 
 ### Yazma izni (`write_gate.rs`)
 
@@ -143,6 +148,7 @@ Denetim; fare ve Razer kulaklık ayarlarını, oyun profillerini, oyun sonrası 
   - Hatırlanan indeksler her ayar okumasından ve yazımından önce root'a yeniden sorulur. Biri değişmişse hiçbir şey yazılmaz, o yuvada hatırlanan ayarlar bırakılır ve fare baştan öğrenilir. Cevap gelmemesi değişiklik sayılmaz, ama o sırada ayar da yazılmaz.
   - Takılı iki alıcı aynı modelse ayar değişikliği reddedilir; hangi fareye gideceği bilinemez.
   - Hatırlanan DPI ve hız, fare onları tutmuyorsa en çok dakikada bir yeniden yazılır. Alıcı başka bir USB girişine takılırsa yolu değişir ve yeni bir seçime kadar yeniden uygulanmaz.
+  - DPI ve hız ayrı komutlarla yazılır, biri tutup öbürü tutmayabilir. Onaylanan değer hatırlanır, reddedilende önceki seçim kalır. Yazıma hiç cevap gelmezse o değer için hiçbir şey hatırlanmaz; fare onu almış olabilir. Yarım kalan değişiklikten sonra ayarlar sonraki turda fareden yeniden okunur.
   - "Farenin kendi profiline dön" düğmesi önce hatırlanan değerleri siler, sonra `0x8100` ile fareyi onboard moduna (1) alır.
 - **Kulaklıklar (`logitech_headset.rs`):**
 
