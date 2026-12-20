@@ -124,6 +124,8 @@ pub(crate) fn import_backup(app: AppHandle, state: State<'_, Arc<Shared>>, conte
         learned::add(device)?;
     }
     crate::store::load_settings_from_store(&app, &state);
+    // The window only sends what it has loaded, which is no change by then.
+    state.game_signal(crate::game_profile::Signal::Settings);
     Ok(())
 }
 

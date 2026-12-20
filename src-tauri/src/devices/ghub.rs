@@ -12,20 +12,29 @@
 //! a device (state `STATE_READY`) and what blocks it (`BLOCKER_CONNECT_USB`,
 //! `BLOCKER_LOW_BATTERY`); `SET /dfu/start {entityIds}` has G HUB flash it,
 //! only when the user asks. G HUB does the flashing; this never writes firmware.
+//! While it flashes, no Logitech device is opened from here (`hid::pause`).
 
 use std::net::{SocketAddr, TcpStream};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::Message;
 
-use super::{Brand, DeviceKind, DeviceReading, RANK_DESCRIPTOR};
+use super::hid::{self, LOGITECH_VID};
+use super::{lease, Brand, DeviceKind, DeviceReading, RANK_DESCRIPTOR};
 
 const ADDRESS: &str = "127.0.0.1:9010";
 /// G HUB answers on the same machine in milliseconds; a closed port fails at once.
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
 const ANSWER_TIMEOUT: Duration = Duration::from_millis(1500);
+
+/// How long Logitech devices are left alone after an update was started or last
+/// seen running. It ends sooner when `firmware` sees the update end; nobody
+/// looks with the window closed.
+pub const FLASH_LIMIT: Duration = Duration::from_secs(10 * 60);
+const IN_PROGRESS: &str = "STATE_IN_PROGRESS";
 
 /// One device in G HUB's list that has a battery.
 #[derive(Debug, PartialEq)]
@@ -91,21 +100,37 @@ fn answer(socket: &mut Socket, deadline: Instant, wanted: impl Fn(&str) -> bool)
 }
 
 fn answer_to(socket: &mut Socket, deadline: Instant, verb: &str, wanted: impl Fn(&str) -> bool) -> Option<Value> {
+    verdict(socket, deadline, verb, wanted).flatten()
+}
+
+/// Like `answer_to`, with a refusal (`Some(None)`) told apart from silence.
+fn verdict(
+    socket: &mut Socket,
+    deadline: Instant,
+    verb: &str,
+    wanted: impl Fn(&str) -> bool,
+) -> Option<Option<Value>> {
     while Instant::now() < deadline {
         let Ok(Message::Text(text)) = socket.read() else {
             return None;
         };
-        let Ok(value) = serde_json::from_str::<Value>(&text) else {
-            continue;
-        };
-        if value.get("verb").and_then(|v| v.as_str()) == Some(verb)
-            && value.get("path").and_then(|v| v.as_str()).is_some_and(&wanted)
-        {
-            return (value.pointer("/result/code").and_then(|v| v.as_str()) == Some("SUCCESS"))
-                .then(|| value.get("payload").cloned().unwrap_or_default());
+        if let Some(reply) = reply(&text, verb, &wanted) {
+            return Some(reply);
         }
     }
     None
+}
+
+/// The payload of a message that answers the request, or `Some(None)` when it
+/// refuses it. `None` for any other message.
+fn reply(text: &str, verb: &str, wanted: impl Fn(&str) -> bool) -> Option<Option<Value>> {
+    let value = serde_json::from_str::<Value>(text).ok()?;
+    let ours = value.get("verb").and_then(|v| v.as_str()) == Some(verb)
+        && value.get("path").and_then(|v| v.as_str()).is_some_and(wanted);
+    ours.then(|| {
+        (value.pointer("/result/code").and_then(|v| v.as_str()) == Some("SUCCESS"))
+            .then(|| value.get("payload").cloned().unwrap_or_default())
+    })
 }
 
 fn connect() -> Option<Socket> {
@@ -185,7 +210,23 @@ fn text(value: &Value, key: &str) -> String {
     value.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
-/// The update state of `id` from a `/dfu/info` payload.
+/// The device and its receiver in a `/dfu/info` payload: their ids, and
+/// whether each is being flashed. One that G HUB says nothing about is left out.
+fn states(info: &Value, id: &str) -> Vec<(String, bool)> {
+    let Some(entry) = info.pointer(&format!("/infoMap/{id}")) else {
+        return Vec::new();
+    };
+    let receiver = entry.get("parentEntity").map(|parent| (text(parent, "entityId"), text(parent, "state")));
+    [Some((id.to_string(), text(entry, "state"))), receiver]
+        .into_iter()
+        .flatten()
+        .filter(|(id, state)| !id.is_empty() && !state.is_empty())
+        .map(|(id, state)| (id, state == IN_PROGRESS))
+        .collect()
+}
+
+/// The update state of `id` from a `/dfu/info` payload. A receiver being
+/// flashed counts as the device's own update, so the window goes on looking.
 fn firmware_from(info: &Value, id: &str, current: Option<String>) -> Firmware {
     let entry = info.pointer(&format!("/infoMap/{id}")).cloned().unwrap_or_default();
     let state = text(&entry, "state");
@@ -198,7 +239,7 @@ fn firmware_from(info: &Value, id: &str, current: Option<String>) -> Firmware {
         blocker: text(&entry, "startBlocker"),
         release_notes: text(&entry, "releaseNotes"),
         receiver_entity_id: receiver.filter(|r| !r.is_empty()),
-        state,
+        state: if states(info, id).iter().any(|(_, running)| *running) { IN_PROGRESS.into() } else { state },
     }
 }
 
@@ -218,24 +259,85 @@ pub fn firmware(product_id: u16, name: &str, check: bool) -> Option<Firmware> {
     send(&mut socket, "GET", "/dfu/info", json!({ "entityIds": [id], "includeReleaseNotes": true }))?;
     let info = answer(&mut socket, deadline, |p| p == "/dfu/info")?;
     let _ = socket.close(None);
+    for (entity, running) in states(&info, &id) {
+        hid::follow_update(LOGITECH_VID, &entity, running, FLASH_LIMIT);
+    }
     Some(firmware_from(&info, &id, current))
 }
 
+/// Whether G HUB names a reason not to start, one this app does not know
+/// included.
+pub fn blocked(blocker: &str) -> bool {
+    !matches!(blocker, "" | "BLOCKER_NONE" | "BLOCKER_INVALID")
+}
+
+/// What came of asking G HUB to start an update.
+enum Start {
+    Started,
+    Not(&'static str),
+    /// Asked, but no answer came in time.
+    Unanswered,
+}
+
+fn ask_to_start(ids: &[String]) -> Start {
+    let Some(mut socket) = connect() else {
+        return Start::Not("G HUB is not running");
+    };
+    let deadline = Instant::now() + ANSWER_TIMEOUT * 2;
+    if send(&mut socket, "SET", "/dfu/start", json!({ "entityIds": ids })).is_none() {
+        return Start::Not("G HUB did not take the request");
+    }
+    let verdict = verdict(&mut socket, deadline, "SET", |p| p == "/dfu/start");
+    let _ = socket.close(None);
+    match verdict {
+        Some(Some(_)) => Start::Started,
+        Some(None) => Start::Not("G HUB refused to start the update"),
+        None => Start::Unanswered,
+    }
+}
+
+/// `start` the updates with the vendor's devices left alone and nobody in the
+/// middle of a conversation with one. The pause outlives this only when an
+/// update runs, or may.
+fn start_paused(vendor_id: u16, updates: &[String], wait: Duration, start: impl FnOnce() -> Start) -> Result<(), String> {
+    // A pause from before is another update's, or an earlier try at this one.
+    // Failing here does not mean that one is not running.
+    let earlier = hid::pause(vendor_id, updates, FLASH_LIMIT);
+    let outcome = if lease::wait_until_idle(vendor_id, wait) {
+        start()
+    } else {
+        Start::Not("a device is still being read; try again in a moment")
+    };
+    match outcome {
+        Start::Started => Ok(()),
+        Start::Not(why) => {
+            hid::restore_pause(vendor_id, earlier);
+            Err(why.into())
+        }
+        Start::Unanswered => {
+            Err("G HUB did not answer, so it is not known whether the update started; look in G HUB before trying again".into())
+        }
+    }
+}
+
 /// Has G HUB install the ready update of the device, and of its receiver when
-/// that has one too. G HUB checks its own blockers and refuses otherwise.
+/// that has one too. Not started while G HUB names a blocker.
 pub fn start_update(product_id: u16, name: &str) -> Result<(), String> {
+    // One start at a time, from the look at the state on: a second one that
+    // overlaps would have its pause lifted when the first does not happen.
+    // Taken before any other lock, so never call this while holding one.
+    static STARTING: Mutex<()> = Mutex::new(());
+    let _starting = STARTING.lock().unwrap_or_else(|e| e.into_inner());
     let status = firmware(product_id, name, false).ok_or("G HUB is not running or does not list this device")?;
     if status.state != "STATE_READY" {
         return Err(format!("no update is ready ({})", status.state));
     }
+    if blocked(&status.blocker) {
+        return Err(format!("G HUB cannot start the update now ({})", status.blocker));
+    }
     let mut ids = vec![status.entity_id];
     ids.extend(status.receiver_entity_id);
-    let mut socket = connect().ok_or("G HUB is not running")?;
-    let deadline = Instant::now() + ANSWER_TIMEOUT * 2;
-    send(&mut socket, "SET", "/dfu/start", json!({ "entityIds": ids })).ok_or("G HUB did not take the request")?;
-    let started = answer_to(&mut socket, deadline, "SET", |p| p == "/dfu/start");
-    let _ = socket.close(None);
-    started.map(|_| ()).ok_or_else(|| "G HUB refused to start the update".to_string())
+    start_paused(LOGITECH_VID, &ids, lease::WAIT, || ask_to_start(&ids))
 }
 
 #[cfg(test)]
@@ -294,6 +396,83 @@ mod tests {
             "parentEntity": { "entityId": "rev0000", "state": "STATE_NONE" } }}});
         let firmware = firmware_from(&none, "dev00000000", None);
         assert_eq!((firmware.available, firmware.receiver_entity_id), (None, None));
+    }
+
+    #[test]
+    fn a_blocked_update_is_not_started() {
+        assert!(blocked("BLOCKER_LOW_BATTERY") && blocked("BLOCKER_CONNECT_USB") && blocked("BLOCKER_NEW_KIND"));
+        assert!(!blocked("BLOCKER_NONE") && !blocked("BLOCKER_INVALID") && !blocked(""));
+    }
+
+    #[test]
+    fn a_refusal_is_told_apart_from_other_messages() {
+        let answer = |text| reply(text, "SET", |p| p == "/dfu/start");
+        assert_eq!(answer(r#"{"verb":"SET","path":"/dfu/start","result":{"code":"SUCCESS"},"payload":7}"#), Some(Some(json!(7))));
+        assert_eq!(answer(r#"{"verb":"SET","path":"/dfu/start","result":{"code":"INVALID_STATE"}}"#), Some(None));
+        for other in [
+            r#"{"verb":"BROADCAST","path":"/dfu/start","result":{"code":"SUCCESS"}}"#,
+            r#"{"verb":"SET","path":"/dfu/info","result":{"code":"SUCCESS"}}"#,
+            "not json",
+        ] {
+            assert_eq!(answer(other), None, "{other}");
+        }
+    }
+
+    /// The pauses are global, so each case pauses a vendor id of its own.
+    #[test]
+    fn only_a_start_that_surely_did_not_happen_ends_the_pause() {
+        let ids = ["dev1".to_string()];
+        let idle = Duration::ZERO;
+        let start = |vendor, outcome: Start| start_paused(vendor, &ids, idle, || outcome);
+        assert_eq!(start(0xFE21, Start::Started), Ok(()));
+        assert!(hid::vendor_paused(0xFE21));
+
+        assert_eq!(start(0xFE22, Start::Not("G HUB is not running")), Err("G HUB is not running".into()));
+        assert!(!hid::vendor_paused(0xFE22));
+
+        let unknown = start(0xFE23, Start::Unanswered).unwrap_err();
+        assert!(unknown.contains("not known whether the update started"), "{unknown}");
+        assert!(hid::vendor_paused(0xFE23), "G HUB may be flashing");
+        // Trying again and being refused says nothing about the first one.
+        assert!(start(0xFE23, Start::Not("G HUB refused to start the update")).is_err());
+        assert!(hid::vendor_paused(0xFE23));
+    }
+
+    #[test]
+    fn a_refused_start_does_not_keep_the_pause_of_another_update() {
+        let vendor = 0xFE25;
+        hid::follow_update(vendor, "a", true, FLASH_LIMIT);
+        assert!(start_paused(vendor, &["b".into()], Duration::ZERO, || Start::Not("refused")).is_err());
+        assert!(hid::vendor_paused(vendor), "the other one is still being flashed");
+        hid::follow_update(vendor, "a", false, FLASH_LIMIT);
+        assert!(!hid::vendor_paused(vendor));
+    }
+
+    #[test]
+    fn nothing_is_sent_while_a_conversation_is_still_running() {
+        let _held = lease::acquire("vid_fe24&pid_0001".into(), Duration::from_secs(1)).unwrap();
+        let mut sent = false;
+        let result = start_paused(0xFE24, &["dev1".into()], Duration::from_millis(10), || {
+            sent = true;
+            Start::Started
+        });
+        assert!(result.is_err() && !sent);
+        assert!(!hid::vendor_paused(0xFE24));
+    }
+
+    #[test]
+    fn a_receiver_being_flashed_counts_as_an_update_in_progress() {
+        let info = |device: &str, receiver: &str| json!({ "infoMap": { "dev1": {
+            "state": device, "parentEntity": { "entityId": "rev0", "state": receiver } }}});
+        let states = |info: &Value| states(info, "dev1");
+        assert_eq!(
+            states(&info("STATE_NONE", "STATE_IN_PROGRESS")),
+            [("dev1".to_string(), false), ("rev0".to_string(), true)]
+        );
+        assert_eq!(states(&json!({ "infoMap": { "dev1": { "state": "STATE_IN_PROGRESS" } } })), [("dev1".to_string(), true)]);
+        assert_eq!(states(&json!({})), [], "no answer about a device is not an end of its update");
+        assert_eq!(firmware_from(&info("STATE_NONE", "STATE_IN_PROGRESS"), "dev1", None).state, IN_PROGRESS);
+        assert_eq!(firmware_from(&info("STATE_READY", "STATE_READY"), "dev1", None).state, "STATE_READY");
     }
 
     /// `cargo test ghub_firmware_live -- --ignored --nocapture` — read-only, needs G HUB running.

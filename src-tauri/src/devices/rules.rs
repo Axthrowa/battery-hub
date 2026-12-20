@@ -15,7 +15,7 @@ use serde::Deserialize;
 
 use super::hid::{self, HidDevice};
 use super::known::{flush, receive, scale, send};
-use super::{Brand, DeviceKind, DeviceReading, RANK_VENDOR};
+use super::{quiet, Brand, DeviceKind, DeviceReading, RANK_VENDOR};
 use hidapi::DeviceInfo;
 
 /// Longest report a rule may send or read: every vendor frame we know fits.
@@ -165,6 +165,12 @@ impl Rule {
         if r.charging.as_ref().is_some_and(|f| !fits(f.at) || f.mask == 0) || r.offline.as_ref().is_some_and(|o| !fits(o.at)) {
             return Err("flag byte out of the reply".into());
         }
+        // Without a target the bytes would go to every collection of the device,
+        // the standard mouse and keyboard ones included. hidapi reports -1 for
+        // collections with no interface number, so that names nothing either.
+        if self.interface.is_none_or(|i| i < 0) && self.usage_page.is_none_or(|p| p < 0xFF00) {
+            return Err("a rule needs an interface or a vendor usage page".into());
+        }
         Ok(())
     }
 
@@ -247,6 +253,7 @@ pub fn read_all() -> Vec<DeviceReading> {
     }
     let found = hid::infos(|info| !hid::covered_by_a_reader(info.vendor_id()) && list.iter().any(|r| r.matches(info)));
     let mut out: Vec<DeviceReading> = Vec::new();
+    let mut poll = quiet::Poll::new("rules");
     for info in &found {
         let Some(rule) = list.iter().find(|r| r.matches(info)) else {
             continue;
@@ -255,7 +262,7 @@ pub fn read_all() -> Vec<DeviceReading> {
         if out.iter().any(|d| d.vendor_id == rule.vendor_id && d.product_id == pid) {
             continue;
         }
-        let Some(decoded) = hid::open(info.path()).ok().and_then(|dev| ask(rule, &dev)) else {
+        let Some(decoded) = poll.ask(rule.vendor_id, pid, || hid::open(info.path()), |dev| ask(rule, &dev)) else {
             continue;
         };
         let brand = Brand::new(&rule.brand);
@@ -275,7 +282,7 @@ mod tests {
     fn mchose() -> Rule {
         serde_json::from_value(serde_json::json!({
             "name": "X9", "brand": "MCHOSE", "kind": "headset",
-            "vendorId": 0x1234, "productIds": [0x5678],
+            "vendorId": 0x1234, "productIds": [0x5678], "interface": 3,
             "request": { "report": "output", "bytes": [0x55, 0x65, 0x01], "padTo": 64 },
             "reply": { "report": "input", "length": 64, "attempts": 8,
                        "pattern": [0x55, 0x65, null, 0x02],
@@ -306,6 +313,16 @@ mod tests {
     #[test]
     fn rules_that_could_misbehave_are_refused() {
         assert!(mchose().validate().is_ok());
+        let mut anywhere = mchose();
+        anywhere.interface = None;
+        assert!(anywhere.validate().is_err(), "a rule must say which interface it writes to");
+        anywhere.interface = Some(-1);
+        assert!(anywhere.validate().is_err(), "-1 is no interface number");
+        anywhere.interface = None;
+        anywhere.usage_page = Some(0x0001);
+        assert!(anywhere.validate().is_err(), "a standard page is no vendor collection");
+        anywhere.usage_page = Some(0xFF00);
+        assert!(anywhere.validate().is_ok());
         let mut long = mchose();
         long.request.bytes = vec![0; 65];
         assert!(long.validate().is_err());

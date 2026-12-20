@@ -23,6 +23,7 @@ import {
   applyLocalization,
   isTauri,
   openAppStore,
+  setDeviceReadOnly,
   setExperimentalDevices,
   setAlertSettings,
   setAudioSettings,
@@ -75,6 +76,8 @@ export interface Settings {
   /** Which ground the panel is drawn on — see `styles.css`. */
   background: Background;
   notificationSound: boolean;
+  /** Only read devices: no setting is written to any of them. */
+  deviceReadOnly: boolean;
   /** Offer settings for devices whose protocol is not proven on hardware. */
   experimentalDevices: boolean;
   /** Watch devices with no level and learn their battery byte by themselves. */
@@ -165,6 +168,7 @@ const DEFAULTS: Settings = {
   accent: DEFAULT_ACCENT,
   background: DEFAULT_BACKGROUND,
   notificationSound: true,
+  deviceReadOnly: false,
   experimentalDevices: false,
   autoLearnDevices: true,
   autoUpdateCheck: true,
@@ -400,6 +404,7 @@ function sanitize(raw: unknown): Settings {
       ? (value.background as Background)
       : DEFAULTS.background,
     notificationSound: value.notificationSound !== false,
+    deviceReadOnly: value.deviceReadOnly === true,
     experimentalDevices: value.experimentalDevices === true,
     autoLearnDevices: value.autoLearnDevices !== false,
     autoUpdateCheck: value.autoUpdateCheck !== false,
@@ -563,6 +568,11 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     if (!ready || !OWNER) return;
     void setNotificationSound(settings.notificationSound);
   }, [ready, settings.notificationSound]);
+
+  useEffect(() => {
+    if (!ready || !OWNER) return;
+    void setDeviceReadOnly(settings.deviceReadOnly);
+  }, [ready, settings.deviceReadOnly]);
 
   useEffect(() => {
     if (!ready || !OWNER) return;

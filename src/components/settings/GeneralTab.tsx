@@ -587,6 +587,12 @@ export function GeneralTab() {
       <div className="mt-5">
       <Section title={t("deviceSupport")} hint={t("deviceSupportHint")}>
         <Toggle
+          label={t("deviceReadOnly")}
+          hint={t("deviceReadOnlyHint")}
+          checked={settings.deviceReadOnly}
+          onChange={(value) => void update({ deviceReadOnly: value })}
+        />
+        <Toggle
           label={t("experimentalDevices")}
           hint={t("experimentalDevicesHint")}
           checked={settings.experimentalDevices}

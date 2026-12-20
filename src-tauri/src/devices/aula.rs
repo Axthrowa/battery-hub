@@ -21,9 +21,10 @@
 
 use super::diagnostics;
 use super::hid;
-use super::{Brand, DeviceKind, DeviceReading, RANK_VENDOR};
+use super::{quiet, Brand, DeviceKind, DeviceReading, RANK_VENDOR};
 use hidapi::DeviceInfo;
 use super::hid::HidDevice;
+use super::target::Target;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::thread;
@@ -45,6 +46,11 @@ fn is_compx_usage_page(page: u16) -> bool {
     page == 0xFF02 || page == 0xFF00
 }
 
+/// The 19-byte vendor collection of an Aula/Compx receiver, and nothing else.
+pub(super) fn writes_to(t: &Target) -> bool {
+    AULA_VIDS.contains(&t.vendor_id) && is_compx_usage_page(t.usage_page)
+}
+
 const REPORT_ID: u8 = 0x13;
 const PAYLOAD_LEN: usize = 19;
 const CMD_BATTERY: u8 = 0x4A;
@@ -63,10 +69,8 @@ const RETRIES: u32 = 3;
 const REPLY_WINDOW: Duration = Duration::from_millis(250);
 const RETRY_GAP: Duration = Duration::from_millis(80);
 const READ_SLICE_MS: i32 = 40;
-/// Once a device has missed this many polls in a row it is treated as off and
-/// gets a single frame per poll, so a switched-off keyboard stops slowing every
-/// refresh down. One answer puts it straight back on the full budget.
-const QUIET_POLLS_BEFORE_BACKOFF: u32 = 3;
+/// This reader's name in `quiet`.
+const READER: &str = "aula";
 
 /// The 2.4 GHz receiver reports one generic product string for every keyboard
 /// that pairs with it, so the model can only come from the keyboard itself.
@@ -121,12 +125,6 @@ fn reading_cache() -> &'static Mutex<HashMap<(u16, u16), LastReading>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Consecutive polls a device has failed to answer.
-fn quiet_polls() -> &'static Mutex<HashMap<(u16, u16), u32>> {
-    static QUIET: OnceLock<Mutex<HashMap<(u16, u16), u32>>> = OnceLock::new();
-    QUIET.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
 /// The write error last logged. A receiver whose keyboard is off refuses
 /// every write the same way, poll after poll.
 fn write_failure() -> &'static Mutex<Option<String>> {
@@ -148,23 +146,15 @@ fn note_write(last: &mut Option<String>, marker: u8, outcome: Result<(), String>
     }
 }
 
+/// Once a device has missed a few polls in a row it is treated as off and
+/// gets a single frame on four polls out of five, so a switched-off keyboard
+/// stops slowing every refresh down. One answer puts it straight back on the
+/// full budget.
 fn retries_for(ids: (u16, u16)) -> u32 {
-    let quiet = quiet_polls()
-        .lock()
-        .ok()
-        .and_then(|q| q.get(&ids).copied())
-        .unwrap_or(0);
-    if quiet >= QUIET_POLLS_BEFORE_BACKOFF {
+    if quiet::silent(&quiet::key(READER, ids.0, ids.1)) {
         1
     } else {
         RETRIES
-    }
-}
-
-fn note_answer(ids: (u16, u16), answered: bool) {
-    if let Ok(mut quiet) = quiet_polls().lock() {
-        let entry = quiet.entry(ids).or_insert(0);
-        *entry = if answered { 0 } else { entry.saturating_add(1) };
     }
 }
 
@@ -326,14 +316,12 @@ fn cached_label(info: &DeviceInfo) -> String {
 /// later is found the moment it is paired.
 pub fn read_all() -> Vec<DeviceReading> {
     // Opened and read outside the shared HID lock; see `hid::infos`.
-    let interfaces = hid::infos(|info| AULA_VIDS.contains(&info.vendor_id()));
+    let interfaces = hid::infos(|info| writes_to(&Target::from(info)));
     {
         let mut out = Vec::new();
         let mut queried: Vec<(u16, u16, i32)> = Vec::new();
+        let mut poll = quiet::Poll::new(READER);
         for info in &interfaces {
-            if !AULA_VIDS.contains(&info.vendor_id()) || !is_compx_usage_page(info.usage_page()) {
-                continue;
-            }
             let key = (info.vendor_id(), info.product_id(), info.interface_number());
             if queried.contains(&key) {
                 continue;
@@ -349,7 +337,7 @@ pub fn read_all() -> Vec<DeviceReading> {
             let ids = (info.vendor_id(), info.product_id());
             let device_id = super::wireless_inventory::hid_device_id(info);
             let answer = battery(&dev, retries_for(ids));
-            note_answer(ids, answer.is_some());
+            poll.note(ids.0, ids.1, answer.is_some());
             let mfr = info.manufacturer_string().unwrap_or("");
             match answer {
                 Some((percent, charging)) => {
@@ -442,9 +430,7 @@ fn fold_cable_into_receiver(out: &mut Vec<DeviceReading>) {
 
 pub fn receiver_present() -> bool {
     hid::with_api(|api| {
-        api.device_list().any(|info| {
-            AULA_VIDS.contains(&info.vendor_id()) && is_compx_usage_page(info.usage_page())
-        })
+        api.device_list().any(|info| writes_to(&Target::from(info)))
     })
     .unwrap_or(false)
 }
@@ -452,6 +438,19 @@ pub fn receiver_present() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_silent_keyboard_gets_one_frame_until_it_answers() {
+        let ids = (0x3554, 0xFA09);
+        let poll = |answered| quiet::Poll::new(READER).note(ids.0, ids.1, answered);
+        for _ in 0..3 {
+            assert_eq!(retries_for(ids), RETRIES);
+            poll(false);
+        }
+        assert_eq!(retries_for(ids), 1);
+        poll(true);
+        assert_eq!(retries_for(ids), RETRIES);
+    }
 
     #[test]
     fn a_refused_write_is_logged_once_and_its_recovery_once() {

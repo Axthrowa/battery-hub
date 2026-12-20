@@ -391,7 +391,8 @@ select optgroup {
   font-weight: 680;
   cursor: pointer;
 }
-.mouse-choice-row button:hover { color: var(--ui-text); }
+.mouse-choice-row button:hover:not(:disabled) { color: var(--ui-text); }
+.mouse-choice-row button:disabled { opacity: 0.45; cursor: default; }
 .mouse-choice-row button.is-active {
   border-color: var(--color-accent);
   color: var(--ui-text);

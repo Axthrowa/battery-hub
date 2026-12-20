@@ -13,7 +13,8 @@
 //! that does not decode is treated as "no reading", never as a level.
 
 use super::hid;
-use super::{Brand, DeviceKind, DeviceReading, RANK_VENDOR};
+use super::target::Target;
+use super::{quiet, Brand, DeviceKind, DeviceReading, RANK_VENDOR};
 use hidapi::DeviceInfo;
 use super::hid::HidDevice;
 
@@ -25,6 +26,10 @@ pub enum Outcome {
     Charging,
     /// The base station answered: the headset itself is off or out of range.
     Offline,
+    /// The device was not asked, only listened to, and said nothing just then.
+    /// That is usual for one that reports on its own, so it is no silence (see
+    /// `quiet`): listening less often would only miss more of what it says.
+    Unheard,
 }
 
 /// One query: bytes written as an output report (byte 0 is the report ID),
@@ -101,39 +106,40 @@ fn run(dev: &HidDevice, exchange: &Exchange) -> Option<Vec<u8>> {
     receive(dev, exchange.reply_len)
 }
 
-fn matches(model: &Model, info: &DeviceInfo) -> bool {
-    info.vendor_id() == model.vendor_id
-        && model.product_ids.contains(&info.product_id())
-        && model.interface.is_none_or(|iface| info.interface_number() == iface)
-        && model.usage_page.is_none_or(|page| info.usage_page() == page)
+pub(super) fn matches(model: &Model, t: &Target) -> bool {
+    t.vendor_id == model.vendor_id
+        && model.product_ids.contains(&t.product_id)
+        && model.interface.is_none_or(|iface| t.interface == iface)
+        && model.usage_page.is_none_or(|page| t.usage_page == page)
 }
 
-fn read_one(model: &Model, info: &DeviceInfo) -> Option<Outcome> {
-    let dev = hid::open(info.path()).ok()?;
+fn read_one(model: &Model, info: &DeviceInfo, dev: &HidDevice) -> Option<Outcome> {
     if let Some(custom) = model.custom {
-        return custom(&dev, info);
+        return custom(dev, info);
     }
     let mut replies = Vec::with_capacity(model.exchanges.len());
     for exchange in model.exchanges {
-        replies.push(run(&dev, exchange)?);
+        replies.push(run(dev, exchange)?);
     }
     (model.decode)(info.product_id(), &replies)
 }
 
 /// Read every connected device that matches one of `models`.
 pub fn read(models: &[Model]) -> Vec<DeviceReading> {
-    let found = hid::infos(|info| models.iter().any(|m| matches(m, info)));
+    let found = hid::infos(|info| models.iter().any(|m| matches(m, &Target::from(info))));
     {
         let mut out: Vec<DeviceReading> = Vec::new();
+        let mut poll = quiet::Poll::new("known");
         for info in &found {
-            let Some(model) = models.iter().find(|m| matches(m, info)) else {
+            let Some(model) = models.iter().find(|m| matches(m, &Target::from(info))) else {
                 continue;
             };
             let pid = info.product_id();
             if out.iter().any(|d| d.vendor_id == model.vendor_id && d.product_id == pid) {
                 continue;
             }
-            let reading = match read_one(model, info) {
+            let answer = poll.ask(model.vendor_id, pid, || hid::open(info.path()), |dev| read_one(model, info, &dev));
+            let reading = match answer {
                 Some(Outcome::Level { percent, charging }) => {
                     DeviceReading::ok(Brand::new(model.brand), model.name, "2.4 GHz", percent.min(100), charging)
                         .ranked(RANK_VENDOR)
@@ -152,7 +158,7 @@ pub fn read(models: &[Model]) -> Vec<DeviceReading> {
                 ),
                 // No decodable answer from this collection: another one of
                 // the same device may still match, so do not record it.
-                None => continue,
+                Some(Outcome::Unheard) | None => continue,
             };
             out.push(reading.measured_on(model.vendor_id, pid).of_kind(model.kind));
         }

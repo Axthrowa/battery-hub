@@ -53,8 +53,8 @@ a vendor reading beats a generic one):
 | `devices/windows_battery.rs` | Windows `System.Devices.BatteryLife` plus compatible Bluetooth/AEP battery properties across all present SetupAPI device nodes |
 | `devices/wireless_inventory.rs` | Connected Windows Bluetooth Classic/LE association endpoints plus HID devices advertised as wireless, including 2.4 GHz receivers; also reads Windows manufacturer/model metadata and device thumbnails |
 | `devices/hid_battery.rs` | Any HID device whose report descriptor declares `Battery Strength` (page `0x06`) or Battery System (page `0x85`) |
-| `devices/razer.rs` | Razer BlackShark V2 HyperSpeed — vendor HID over the HyperSpeed dongle |
-| `devices/logitech.rs` | Logitech HID++ `0x1000` / `0x1001` on the USB receiver |
+| `devices/razer.rs` | Razer BlackShark V2 HyperSpeed — vendor HID over the HyperSpeed dongle; Razer mice and keyboards over the OpenRazer protocol (not yet tried on that hardware) |
+| `devices/logitech.rs` | Logitech HID++ `0x1004` / `0x1000` on the USB receiver or the mouse's own cable |
 | `devices/ajazz.rs` | Ajazz 2.4 GHz custom HID |
 | `devices/soundcore.rs` | Soundcore / Anker over Bluetooth |
 
@@ -301,8 +301,12 @@ the device and keyed by the local API's persistent `id`.
     optionally, DPI. A mouse without that rate gets the nearest lower rate
     it offers, and the DPI is snapped to what it accepts.
   - **Desktop settings.** After a game the mouse goes to the chosen desktop
-    rate and DPI, or back to what it had. On Ajazz mice, where DPI is
-    written into the active stage, the stage is restored too.
+    rate and DPI, or back to what it had. A game that changed only the rate
+    leaves the DPI alone. On Ajazz mice, where each stage has its own DPI,
+    the game's DPI goes into the stage the mouse was last read on, and that
+    stage gets its own DPI back. A rate chosen during a game is replaced
+    when the game ends. So is a DPI, if the game changed the DPI or a
+    desktop DPI is set.
   - **Automatic detection.** A program run from a game library counts as a
     game, with the automatic profile, and is listed under "Detected games".
     The libraries are Steam, Epic, Riot, Battle.net, Xbox, Ubisoft, EA,
@@ -313,7 +317,12 @@ the device and keyed by the local API's persistent `id`.
     does not count. Alt-tab keeps the game's rate. The rate goes back 10 s
     after the game exits, so a game that restarts itself keeps it.
   - **Safety.** The old rate is saved before the first write. A clean quit
-    restores it, and so does the next launch after a crash.
+    restores it, and so does the next launch after a crash. A mouse whose
+    settings may not be written (see [Device settings](#device-settings)) is
+    left as it is. If a mouse cannot be restored, Battery Hub tries again at
+    the next launch, at the end of the next game, or when the game, read-only
+    or experimental setting changes. A setting you choose here before then
+    stays.
   - **Detection.** The program in front comes from Windows' foreground
     event (`SetWinEventHook`), and a game's exit from a wait on its process
     handle. Nothing is scanned, and the game is only asked its file name.
@@ -340,13 +349,23 @@ Clicking a device's picture, or its DPI badge, opens **Device settings**. It
 shows only the sections that device has actually answered for:
 
 - **Mouse.** DPI stages, report rate and Logitech HITS analog buttons, read
-  back from the mouse. These are Logitech HID++ and Ajazz settings proven on
-  hardware, plus Razer's, built from its published protocol, behind
-  **Experimental device support**.
+  back from the mouse. The Logitech HID++ and Ajazz protocols were proven on
+  hardware, but the way settings are written to both was reworked in this
+  release and has not been tried on a mouse again. Razer's is built from its
+  published protocol and sits behind **Experimental device support**. An
+  Ajazz-type mouse Battery Hub has no limits for shows its settings but
+  cannot be changed.
+- **The mouse's own profile.** Setting DPI or report rate takes a Logitech
+  mouse out of the profile in its own memory. **Return to the mouse's own
+  profile** gives it back, and Battery Hub stops re-applying its values.
+- **Headset settings.** Razer headsets show the settings they answer for:
+  equalizer, sidetone, noise cancelling, microphone, do not disturb, auto
+  power-off and the dongle's light.
 - **Firmware.** The version the vendor protocol reports: Logitech HID++
   `0x0003`, for example `MPM 42.00.B0011`. It also appears on the card and in
   the local API. A device whose protocol does not report a version shows
-  none.
+  none. When Logitech G HUB has an update ready, it can be started here; G HUB
+  does the installing.
 - **Audio output** (headsets). When the headset comes on, Windows' default
   output switches to it. Once it has been gone for two polls, the output
   goes back to the previous one, unless you changed the output yourself in
@@ -357,13 +376,31 @@ shows only the sections that device has actually answered for:
   same undocumented interface (`IPolicyConfig`) as SoundSwitch and
   EarTrumpet. If a Windows update breaks it, only this feature stops.
 
-**Headset and keyboard settings** (sidetone, EQ, auto-off, sleep timer, RGB)
-are not offered. The headsets and keyboards Battery Hub reads speak protocols
-it only knows battery queries for: Razer, Aula, Ajazz and the SteelSeries,
-Corsair, HyperX and Logitech headset families. Setting anything else would
-mean sending commands no one has verified on that hardware. The settings
-window is built so such a section can be added once a protocol is
-documented and tested.
+When Battery Hub keeps its hands off:
+
+- **Read-only.** **Settings → General → Device support → Never change device
+  settings** stops every settings write: DPI, report rate, headset settings
+  and game profiles. Battery levels are still read.
+- **G HUB or Synapse is running.** Logitech settings are refused while G HUB
+  runs, and Razer settings while Synapse runs. Game profiles leave that mouse
+  alone too. Quit the app, also from the tray, and try again.
+- **G HUB is installing firmware.** Battery Hub opens no Logitech device and
+  changes none of their settings until the settings window sees the update
+  end. A level that G HUB or Windows reports may still show. With that window
+  closed it takes 10 minutes from when the update was started or last seen
+  running. An update started in G HUB itself is noticed only while that
+  device's settings window is open here.
+- **Razer models outside the verified list.** Mice and keyboards OpenRazer
+  does not name a battery query for are asked only with **Experimental device
+  support** on. That now goes for their battery level too, not only for their
+  settings.
+
+**Other headsets and keyboards** get no such settings (sidetone, EQ,
+auto-off, sleep timer, RGB). Battery Hub only knows battery queries for Aula
+and Ajazz keyboards and for the SteelSeries, Corsair, HyperX and Logitech
+headset families. Setting anything else would mean sending commands no one
+has verified on that hardware. The settings window is built so such a section
+can be added once a protocol is documented and tested.
 
 **Community catalogue.** A device taught through **Add device** can be shared
 from its row (**Share**), in builds that know the report relay. The exact
@@ -450,7 +487,8 @@ therefore needs a token.
 **Command line.** `battery-hub.exe --json` reads every device once, prints the
 same JSON and exits, without starting the tray. It does not load the history,
 so `estimatedMinutesLeft` is `null` and `lowThreshold` is the default for the
-kind of device.
+kind of device. It runs apart from the tray, so it does not know that G HUB is
+installing firmware: do not run it during an update.
 
 ```powershell
 battery-hub.exe --json > state.json

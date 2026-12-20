@@ -296,7 +296,7 @@ fn low_battery_due(alert: &mut LowBatteryAlert, reading: Option<u8>, threshold: 
 /// Receivers have no battery of their own; generic receiver labels are also
 /// the source of phantom 1% HID readings.
 pub(crate) fn can_alert_for(device: &DeviceReading) -> bool {
-    if !device.ok || device.unverified || device.receiver_only {
+    if !device.ok || device.unverified || device.unasked || device.receiver_only {
         return false;
     }
     let product = device.product.to_ascii_lowercase();

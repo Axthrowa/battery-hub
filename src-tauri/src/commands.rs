@@ -1,8 +1,9 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 //! Tauri commands the WebView calls that belong to no narrower module.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
 
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_notification::NotificationExt;
@@ -84,13 +85,15 @@ pub(crate) fn set_mouse_setting(
     target: String,
     change: MouseChange,
 ) -> Result<MouseConfig, String> {
-    let config = devices::apply_mouse_change(&target, &change)?;
-    devices::diagnostics::emit_line(&format!(
-        "[mouse] {target} set {change:?} -> dpi {:?} stage {:?} rate {:?}",
-        config.dpi, config.stage, config.polling_hz
-    ));
-    publish_mouse_config(&app, &state, config.clone());
-    Ok(config)
+    crate::game_profile::user_change(&app, &state.restores_in_game, &change, || {
+        let config = devices::apply_mouse_change(&target, &change)?;
+        devices::diagnostics::emit_line(&format!(
+            "[mouse] {target} set {change:?} -> dpi {:?} stage {:?} rate {:?}",
+            config.dpi, config.stage, config.polling_hz
+        ));
+        publish_mouse_config(&app, &state, config.clone());
+        Ok(config)
+    })
 }
 
 /// What a Razer headset holds in its firmware; `None` for what it lacks.
@@ -110,21 +113,26 @@ pub(crate) fn set_razer_headset_settings(
     Ok(applied)
 }
 
+/// Put a mouse's new settings into the published snapshot, and keep them for a
+/// poll that is still running.
+pub(crate) fn patch_mouse_config(state: &Shared, config: devices::MouseConfig) -> Option<DeviceSnapshot> {
+    let mut guard = state.last_snapshot.locked();
+    let patched = guard.as_mut().map(|snapshot| {
+        for device in snapshot.devices.iter_mut() {
+            if device.mouse_config.as_ref().is_some_and(|c| c.target == config.target) {
+                device.mouse_config = Some(config.clone());
+            }
+        }
+        snapshot.clone()
+    });
+    state.applied_configs.locked().insert(config.target.clone(), (config, Instant::now()));
+    patched
+}
+
 /// Put a mouse's new settings into the published snapshot at once, so every
 /// window shows them without waiting for the next poll.
 pub(crate) fn publish_mouse_config(app: &AppHandle, state: &Shared, config: devices::MouseConfig) {
-    let patched = {
-        let mut guard = state.last_snapshot.locked();
-        guard.as_mut().map(|snapshot| {
-            for device in snapshot.devices.iter_mut() {
-                if device.mouse_config.as_ref().is_some_and(|c| c.target == config.target) {
-                    device.mouse_config = Some(config.clone());
-                }
-            }
-            snapshot.clone()
-        })
-    };
-    if let Some(snapshot) = patched {
+    if let Some(snapshot) = patch_mouse_config(state, config) {
         if listener_alive(app) {
             let _ = app.emit(EVENT_DEVICES, &snapshot);
         }
@@ -135,8 +143,12 @@ pub(crate) fn publish_mouse_config(app: &AppHandle, state: &Shared, config: devi
 /// turned off mid-match is left straight away.
 #[tauri::command]
 pub(crate) fn set_game_profiles(state: State<'_, Arc<Shared>>, settings: crate::game_profile::GameProfileSettings) {
-    *state.game_profiles.locked() = settings.sanitized();
-    state.game_signal(crate::game_profile::Signal::Settings);
+    let settings = settings.sanitized();
+    let before = std::mem::replace(&mut *state.game_profiles.locked(), settings.clone());
+    // The window sends its settings each time it opens, which is no change.
+    if settings != before {
+        state.game_signal(crate::game_profile::Signal::Settings);
+    }
 }
 
 /// Settings → Games: drop a game found on its own from the list.
@@ -155,6 +167,7 @@ pub(crate) fn refresh_now(state: State<'_, Arc<Shared>>) {
     // A scan that started before a cable was unplugged may contain the old
     // endpoint. Queue one more pass in that case; the user should not need to
     // click Refresh twice to observe the new wireless connection.
+    devices::quiet::reset();
     state.nudge(true);
 }
 
@@ -184,11 +197,23 @@ pub(crate) fn assistant_retry(vendor_id: u16, product_id: u16) {
 }
 
 /// Turn experimental (unverified) device settings on or off, then poll again
-/// so cards gain or lose their settings at once.
+/// so cards gain or lose their settings at once. A mouse that could not get its
+/// settings back after a game gets them now.
 #[tauri::command]
 pub(crate) fn set_experimental_devices(state: State<'_, Arc<Shared>>, enabled: bool) {
-    devices::set_experimental(enabled);
+    if devices::set_experimental(enabled) {
+        state.game_signal(crate::game_profile::Signal::Settings);
+    }
     state.nudge(true);
+}
+
+/// Keep every device's settings as they are: this app then only reads.
+/// Switched off, a mouse that was refused its settings after a game gets them.
+#[tauri::command]
+pub(crate) fn set_device_read_only(state: State<'_, Arc<Shared>>, enabled: bool) {
+    if devices::set_read_only(enabled) {
+        state.game_signal(crate::game_profile::Signal::Settings);
+    }
 }
 
 /// Store a sound the user picked, or clear it when given nothing.
@@ -262,14 +287,22 @@ pub(crate) async fn check_for_update(
 #[tauri::command]
 pub(crate) async fn install_update(
     app: AppHandle,
+    state: State<'_, Arc<Shared>>,
     updates: State<'_, Arc<updater::UpdateState>>,
 ) -> Result<(), String> {
     let updates = updates.inner().clone();
-    let flush_app = app.clone();
-    updater::install(&app, &updates, move || {
-        flush_state(&flush_app, "update-install");
+    let flushed = AtomicBool::new(false);
+    updater::install(&app, &updates, || {
+        flushed.store(flush_state(&app, "update-install"), Ordering::Relaxed);
     })
     .await
+    .inspect_err(|_| {
+        // The setup program did not start, so the app runs on: game profiles
+        // work again, and the next quit saves and restores.
+        if flushed.load(Ordering::Relaxed) {
+            state.shutting_down.store(false, Ordering::Release);
+        }
+    })
 }
 
 /// For a copy that cannot update itself: the release page, in the browser.

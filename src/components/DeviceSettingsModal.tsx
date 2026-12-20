@@ -24,7 +24,7 @@ import type {
 } from "../lib/bridge";
 import { deviceCapabilities } from "../lib/capabilities";
 import { deviceIdentity } from "../lib/identity";
-import { dpiBounds, snapDpi } from "../lib/mouseDpi";
+import { dpiBounds, sensorChange, snapDpi } from "../lib/mouseDpi";
 
 interface DeviceSettingsModalProps {
   device: DeviceReading | null;
@@ -59,12 +59,7 @@ function MouseSection({ config }: { config: MouseConfig }) {
     if (value) setDpi(value);
   };
 
-  // Only what differs from the mouse is sent; the rest stays untouched.
-  const change: MouseChange = {};
-  if (rate !== null && rate !== config.pollingHz) change.pollingHz = rate;
-  if (hasStages && stage !== config.stage) change.stage = stage;
-  const baseline = hasStages ? config.stages[stage] || null : config.dpi;
-  if (dpi !== null && dpi !== baseline) change.dpi = dpi;
+  const change = sensorChange(config, { stage, dpi, rate });
   // One change per analog button, again only for what moved.
   const buttonChanges: AnalogChange[] = buttons.flatMap((button, index) => {
     const was = config.buttons[index];
@@ -81,13 +76,13 @@ function MouseSection({ config }: { config: MouseConfig }) {
   const tune = (index: number, field: "actuation" | "rapidTrigger" | "haptics", value: number) =>
     setButtons((current) => current.map((button, i) => (i === index ? { ...button, [field]: value } : button)));
 
-  const apply = async () => {
+  const apply = async (changes: MouseChange[]) => {
     setBusy(true);
     setMessage(null);
     try {
-      let updated = sensorDirty ? await setMouseSetting(config.target, change) : null;
-      for (const button of buttonChanges) {
-        updated = await setMouseSetting(config.target, { button });
+      let updated: MouseConfig | null = null;
+      for (const one of changes) {
+        updated = await setMouseSetting(config.target, one);
       }
       if (!updated) return;
       setStage(updated.stage ?? null);
@@ -136,6 +131,8 @@ function MouseSection({ config }: { config: MouseConfig }) {
                   role="radio"
                   aria-checked={stage === slot}
                   className={stage === slot ? "is-active" : undefined}
+                  // No accepted DPI values: a model that is shown but not changed.
+                  disabled={!bounds}
                   onClick={() => pickStage(slot)}
                 >
                   {slot === stage && dpi !== null ? dpi : value}
@@ -209,7 +206,14 @@ function MouseSection({ config }: { config: MouseConfig }) {
       ) : null}
 
       {!config.verified ? <p className="mouse-note is-warning">{t("mouseUnverified")}</p> : null}
-      {config.volatile ? <p className="mouse-note">{t("mouseVolatile")}</p> : null}
+      {config.volatile ? (
+        <>
+          <p className="mouse-note">{t("mouseVolatile")}</p>
+          <button type="button" className="mouse-apply" disabled={busy} onClick={() => void apply([{ onboard: true }])}>
+            {t("mouseOnboard")}
+          </button>
+        </>
+      ) : null}
       {message ? (
         <p className={`mouse-note ${message.ok ? "is-ok" : "is-error"}`} role="status">
           {message.text}
@@ -220,7 +224,7 @@ function MouseSection({ config }: { config: MouseConfig }) {
         type="button"
         className="mouse-apply"
         disabled={!dirty || busy}
-        onClick={() => void apply()}
+        onClick={() => void apply([...(sensorDirty ? [change] : []), ...buttonChanges.map((button) => ({ button }))])}
       >
         {busy ? t("mouseApplying") : t("mouseApply")}
       </button>

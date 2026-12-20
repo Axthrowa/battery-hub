@@ -37,7 +37,7 @@ fn comparable_names(device: &DeviceReading) -> Vec<String> {
     names
 }
 
-fn same_device(existing: &DeviceReading, incoming: &DeviceReading) -> bool {
+pub(crate) fn same_device(existing: &DeviceReading, incoming: &DeviceReading) -> bool {
     if !existing.device_id.is_empty() && !incoming.device_id.is_empty() {
         // Two endpoints that merely report the same model are still two
         // physical devices. Name matching is only a legacy fallback when one

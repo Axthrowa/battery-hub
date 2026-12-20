@@ -154,11 +154,17 @@ export interface MouseChange {
   stage?: number;
   pollingHz?: number;
   button?: AnalogChange;
+  /** Return the mouse to the profile in its own memory; never sent with the rest. */
+  onboard?: boolean;
 }
 
 /** Settings for vendors whose protocol is documented but untested here. */
 export const setExperimentalDevices = (enabled: boolean) =>
   safeInvoke<void>("set_experimental_devices", { enabled });
+
+/** Never write a setting to any device, only read. */
+export const setDeviceReadOnly = (enabled: boolean) =>
+  safeInvoke<void>("set_device_read_only", { enabled });
 
 /** What the passive learner is doing for one device it watches. */
 export interface Learning {

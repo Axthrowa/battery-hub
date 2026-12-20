@@ -18,7 +18,7 @@ fn logitech_live_write() {
             .map(|d| d.path().to_owned())
             .unwrap();
         let dev = crate::devices::hid::HidDevice::from(api.open_path(&path).unwrap());
-        let features = logitech_config::features(&dev, index);
+        let features = logitech_config::features(&dev, index).unwrap();
         logitech_config::read_config(&dev, index, pid, &features)
     })
     .unwrap()

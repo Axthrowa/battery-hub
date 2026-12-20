@@ -40,6 +40,14 @@ describe("settings and their pictures", () => {
     expect(savesPictures({ backgroundImage: null }, true)).toBe(true);
   });
 
+  it("keeps device settings writable unless read-only was chosen", async () => {
+    const load = async (settings: object) =>
+      (await loadStored(fakeStore({ settings }).store, fakeStore().store, {} as never)).deviceReadOnly;
+    expect(await load({ deviceReadOnly: true })).toBe(true);
+    expect(await load({ deviceReadOnly: "yes" })).toBe(false);
+    expect(await load({})).toBe(false);
+  });
+
   it("leaves the settings file alone when the pictures cannot be written", async () => {
     const settings = fakeStore({ settings: { locale: "tr" } });
     const images = fakeStore({}, true);

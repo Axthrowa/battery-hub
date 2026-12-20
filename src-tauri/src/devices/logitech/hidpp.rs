@@ -32,25 +32,35 @@ pub(super) fn read_matching(
     fn_id: u8,
     timeout_ms: u64,
 ) -> Option<Vec<u8>> {
-    read_matching_as(dev, report_id, device_index, feature_index, (fn_id << 4) | SW_ID, timeout_ms)
+    read_answer_as(dev, report_id, device_index, feature_index, (fn_id << 4) | SW_ID, timeout_ms).ok().flatten()
+}
+
+/// Whether an error frame says the device does not know the call or what it was
+/// asked for: invalid sub-ID, address, value or parameter in HID++ 1.0; invalid
+/// argument, out of range, invalid feature or function, unsupported in 2.0.
+/// The other codes are trouble (busy, a hardware fault, a receiver answering
+/// for a device that is off the link) and say nothing about what it has.
+fn is_refusal(marker: u8, code: Option<&u8>) -> bool {
+    matches!((marker, code), (0x8F, Some(0x01..=0x03 | 0x0B)) | (0xFF, Some(0x02 | 0x03 | 0x06 | 0x07 | 0x09)))
 }
 
 /// Wait for the reply to one call, identified by its whole third byte
-/// (function and software id), skipping anything else on the pipe.
-pub(in crate::devices) fn read_matching_as(
+/// (function and software id), skipping anything else on the pipe. `Ok(None)`
+/// is the device refusing the call; `Err` is no answer at all.
+pub(in crate::devices) fn read_answer_as(
     dev: &HidDevice,
     report_id: u8,
     device_index: u8,
     feature_index: u8,
     call: u8,
     timeout_ms: u64,
-) -> Option<Vec<u8>> {
+) -> Result<Option<Vec<u8>>, ()> {
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     let mut buf = [0u8; 64];
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return None;
+            return Err(());
         }
         let wait = (remaining.as_millis() as i32).clamp(1, 200);
         let Ok(n) = dev.read_timeout(&mut buf, wait) else {
@@ -74,12 +84,13 @@ pub(in crate::devices) fn read_matching_as(
         if id != report_id {
             continue;
         }
-        // HID++ error frame: [device, 0x8F, feature index, call byte, code].
+        // HID++ error frame: [device, marker, feature index, call byte, code],
+        // where the marker is 0x8F in HID++ 1.0 and 0xFF in 2.0.
         // Only an error about this call ends the wait; one about somebody
         // else's (another program on the same receiver) is not our answer.
-        if function_at == 0x8F {
+        if matches!(function_at, 0x8F | 0xFF) {
             if at == device_index && call_at == feature_index && body.get(3) == Some(&call) {
-                return None;
+                return if is_refusal(function_at, body.get(4)) { Ok(None) } else { Err(()) };
             }
             continue;
         }
@@ -94,7 +105,7 @@ pub(in crate::devices) fn read_matching_as(
         if call_at != call {
             continue;
         }
-        return Some(body.to_vec());
+        return Ok(Some(body.to_vec()));
     }
 }
 
@@ -153,7 +164,8 @@ pub(super) fn read_unified_battery(dev: &HidDevice, device_index: u8, feat_index
     Some((percent, charging))
 }
 
-/// 0x1000 Battery Level Status — percent or coarse bands.
+/// 0x1000 Battery Level Status. Level 0 is "unknown" and 1..=100 is the
+/// percent; the band mapping that used to live here read both wrongly.
 pub(super) fn read_battery_status(dev: &HidDevice, device_index: u8, feat_index: u8) -> Option<(u8, bool)> {
     let mut msg = [0u8; LONG_LEN];
     msg[0] = LONG_ID;
@@ -167,21 +179,11 @@ pub(super) fn read_battery_status(dev: &HidDevice, device_index: u8, feat_index:
     }
     let body = read_matching(dev, LONG_ID, device_index, feat_index, 0x00, 600)?;
     let discharge = *body.get(3)?;
-    let status = body.get(5).copied().unwrap_or(0);
-    let charging = matches!(status, 1..=3);
     if !(1..=100).contains(&discharge) {
-        let pct = match discharge {
-            0 => 5,
-            1 => 20,
-            2 => 40,
-            3 => 60,
-            4 => 80,
-            5..=7 => 100,
-            _ => return None,
-        };
-        return Some((pct, charging));
+        return None;
     }
-    Some((discharge, charging))
+    let status = body.get(5).copied().unwrap_or(0);
+    Some((discharge, matches!(status, 1..=3)))
 }
 
 /// HID++ 1.0 GetRegister(0x0D) — only accept real replies, never error frames.

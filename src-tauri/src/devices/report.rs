@@ -32,7 +32,9 @@ fn hid_inventory() -> Vec<Value> {
         let mut out: Vec<Value> = Vec::new();
         for info in api.device_list() {
             let path = info.path().to_string_lossy().to_string();
-            let descriptor = api.open_path(info.path()).ok().and_then(|dev| {
+            // This open goes past `hid::open`, so it asks about the pause itself.
+            let opened = if hid::is_paused(info.path()) { None } else { api.open_path(info.path()).ok() };
+            let descriptor = opened.and_then(|dev| {
                 let mut buf = vec![0u8; MAX_DESCRIPTOR];
                 dev.get_report_descriptor(&mut buf).ok().map(|n| hex(buf.get(..n).unwrap_or(buf.as_slice())))
             });
@@ -154,7 +156,7 @@ fn vendor_apps() -> Vec<String> {
 }
 
 #[cfg(windows)]
-fn process_names() -> Vec<String> {
+pub(super) fn process_names() -> Vec<String> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
@@ -178,7 +180,7 @@ fn process_names() -> Vec<String> {
 }
 
 #[cfg(not(windows))]
-fn process_names() -> Vec<String> {
+pub(super) fn process_names() -> Vec<String> {
     Vec::new()
 }
 

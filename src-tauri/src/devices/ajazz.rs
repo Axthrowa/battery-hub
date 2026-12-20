@@ -13,7 +13,8 @@
 use super::ajazz_config;
 use super::mouse::{self, MouseChange, MouseConfig};
 use super::hid::{self, AJAZZ_VIDS};
-use super::{Brand, DeviceReading};
+use super::target::Target;
+use super::{quiet, Brand, DeviceReading};
 use hidapi::DeviceInfo;
 use super::hid::HidDevice;
 use std::cmp::Reverse;
@@ -23,9 +24,13 @@ use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Last sensor settings per product ID, with when they were read.
-fn config_cache() -> &'static Mutex<HashMap<u16, (MouseConfig, Instant)>> {
-    static CACHE: OnceLock<Mutex<HashMap<u16, (MouseConfig, Instant)>>> = OnceLock::new();
+/// Settings with when they were read; `None` once a failed change has put them
+/// in doubt.
+type ReadConfig = (MouseConfig, Option<Instant>);
+
+/// Last sensor settings per product ID.
+fn config_cache() -> &'static Mutex<HashMap<u16, ReadConfig>> {
+    static CACHE: OnceLock<Mutex<HashMap<u16, ReadConfig>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -67,7 +72,7 @@ fn wired_config(dev: &HidDevice, product_id: u16) -> Option<MouseConfig> {
     config_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(product_id, (config.clone(), Instant::now()));
+        .insert(product_id, (config.clone(), Some(Instant::now())));
     Some(config)
 }
 
@@ -76,12 +81,12 @@ fn wired_config(dev: &HidDevice, product_id: u16) -> Option<MouseConfig> {
 fn mouse_config(dev: &HidDevice, product_id: u16) -> Option<MouseConfig> {
     let mut cache = config_cache().lock().unwrap_or_else(|e| e.into_inner());
     let cached = cache.get(&product_id).cloned();
-    if !ajazz_config::is_stale(cached.as_ref().map(|(_, at)| *at)) {
+    if !ajazz_config::is_stale(cached.as_ref().and_then(|(_, at)| *at)) {
         return cached.map(|(config, _)| config);
     }
     match ajazz_config::read_config(dev, via_receiver(product_id), product_id) {
         Some(config) => {
-            cache.insert(product_id, (config.clone(), Instant::now()));
+            cache.insert(product_id, (config.clone(), Some(Instant::now())));
             Some(config)
         }
         None => cached.map(|(config, _)| config),
@@ -91,39 +96,60 @@ fn mouse_config(dev: &HidDevice, product_id: u16) -> Option<MouseConfig> {
 const RELINK_ATTEMPTS: u32 = 5;
 const RELINK_WAIT: Duration = Duration::from_millis(800);
 
+/// Whether this model's settings can be changed at all.
+pub fn changeable(product_id: u16) -> Result<(), String> {
+    if !ajazz_config::writable(product_id) {
+        return Err("this mouse model is not known well enough to change its settings".into());
+    }
+    Ok(())
+}
+
 /// Change a mouse's DPI or report rate. The mouse is read fresh first, so the
 /// change is checked against what it holds now, and read again afterwards.
 pub fn apply(product_id: u16, change: &MouseChange) -> Result<MouseConfig, String> {
-    hid::with_api(|api| {
-        let path = api
-            .device_list()
-            .filter(|d| name_looks_ajazz(d) && d.product_id() == product_id)
+    changeable(product_id)?;
+    let path = hid::with_api(|api| {
+        api.device_list()
+            .filter(|d| writes_to(&Target::from(*d)) && d.product_id() == product_id)
             .max_by_key(|d| device_score(d))
             .map(|d| d.path().to_owned())
-            .ok_or("the mouse is not connected")?;
-        let dev = api.open_path(&path).map(HidDevice::from).map_err(|e| e.to_string())?;
-        let via_receiver = via_receiver(product_id);
-        // A rate change makes the mouse re-link to its receiver, which takes a
-        // few seconds; a second change right after it waits that out.
-        let mut current = None;
-        for attempt in 0..RELINK_ATTEMPTS {
-            if attempt > 0 {
-                thread::sleep(RELINK_WAIT);
-            }
-            current = ajazz_config::read_config(&dev, via_receiver, product_id);
-            if current.is_some() {
-                break;
+    })?
+    .ok_or("the mouse is not connected")?;
+    let dev = hid::open(&path)?;
+    let via_receiver = via_receiver(product_id);
+    // A rate change makes the mouse re-link to its receiver, which takes a
+    // few seconds; a second change right after it waits that out.
+    let mut current = None;
+    for attempt in 0..RELINK_ATTEMPTS {
+        if attempt > 0 {
+            thread::sleep(RELINK_WAIT);
+        }
+        current = ajazz_config::read_config(&dev, via_receiver, product_id);
+        if current.is_some() {
+            break;
+        }
+    }
+    let current = current.ok_or("the mouse did not answer; is it awake?")?;
+    mouse::validate(&current, change)?;
+    let written = ajazz_config::write(&dev, via_receiver, product_id, &current, change);
+    remember(product_id, &written);
+    written
+}
+
+/// Part of a failed change may have reached the mouse, so the next poll asks
+/// it again; until it answers, the last settings stay on the card.
+fn remember(product_id: u16, written: &Result<MouseConfig, String>) {
+    let mut cache = config_cache().lock().unwrap_or_else(|e| e.into_inner());
+    match written {
+        Ok(config) => {
+            cache.insert(product_id, (config.clone(), Some(Instant::now())));
+        }
+        Err(_) => {
+            if let Some((_, read_at)) = cache.get_mut(&product_id) {
+                *read_at = None;
             }
         }
-        let current = current.ok_or("the mouse did not answer; is it awake?")?;
-        mouse::validate(&current, change)?;
-        let updated = ajazz_config::write(&dev, via_receiver, product_id, &current, change)?;
-        config_cache()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(product_id, (updated.clone(), Instant::now()));
-        Ok(updated)
-    })?
+    }
 }
 
 const PRODUCT_FALLBACK: &str = "AJAZZ 2.4G 8K";
@@ -158,20 +184,11 @@ fn model_label(info: &DeviceInfo) -> String {
         .to_string()
 }
 
-fn name_looks_ajazz(info: &DeviceInfo) -> bool {
-    let product = info.product_string().unwrap_or("").to_ascii_lowercase();
-    let manufacturer = info
-        .manufacturer_string()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let vid = info.vendor_id();
-    let pid = info.product_id();
-    product.contains("ajazz")
-        || manufacturer.contains("ajazz")
-        || AJAZZ_VIDS.contains(&vid)
-        || (crate::devices::hid::AJAZZ_VID_PRIMARY != 0
-            && vid == crate::devices::hid::AJAZZ_VID_PRIMARY)
-        || (vid == 0x3151 && pid == 0x5007)
+/// Only the control collection of an Ajazz id is written to: the receivers and
+/// the mouse on its cable share it, and a product name proves nothing (an
+/// Ajazz-branded keyboard on a Compx receiver is not spoken to in 0xF7).
+pub(super) fn writes_to(t: &Target) -> bool {
+    AJAZZ_VIDS.contains(&t.vendor_id) && t.usage_page == 0xFFFF && t.usage == 0x0002
 }
 
 fn device_score(info: &DeviceInfo) -> i32 {
@@ -225,8 +242,22 @@ fn parse_report05(buf: &[u8]) -> Option<(u8, bool)> {
     Some((percent, on_air))
 }
 
-fn read_aj_series_battery(dev: &HidDevice) -> Option<(u8, bool)> {
-    for attempt in 0..4 {
+/// This reader's name in `quiet`.
+const READER: &str = "ajazz";
+
+/// How often to ask in one poll: a receiver whose mouse has been off for a few
+/// polls is asked once, except on one poll in five, and one answer brings the
+/// retries back.
+fn attempts_for(ids: (u16, u16)) -> u32 {
+    if quiet::silent(&quiet::key(READER, ids.0, ids.1)) {
+        1
+    } else {
+        4
+    }
+}
+
+fn read_aj_series_battery(dev: &HidDevice, attempts: u32) -> Option<(u8, bool)> {
+    for attempt in 0..attempts {
         let mut poll = [0u8; 65];
         poll[0] = 0x00;
         poll[1] = 0xF7;
@@ -263,7 +294,7 @@ fn read_aj_series_battery(dev: &HidDevice) -> Option<(u8, bool)> {
 }
 
 pub fn receiver_present() -> bool {
-    hid::with_api(|api| api.device_list().any(name_looks_ajazz)).unwrap_or(false)
+    hid::with_api(|api| api.device_list().any(|d| writes_to(&Target::from(d)))).unwrap_or(false)
 }
 
 pub fn read_all() -> Vec<DeviceReading> {
@@ -273,7 +304,7 @@ pub fn read_all() -> Vec<DeviceReading> {
     let listed = hid::with_api(|api| {
         let mut ranked: Vec<(i32, CString, String, u16, u16)> = api
             .device_list()
-            .filter(|d| name_looks_ajazz(d))
+            .filter(|d| writes_to(&Target::from(*d)))
             .map(|d| {
                 (
                     device_score(d),
@@ -303,9 +334,12 @@ pub fn read_all() -> Vec<DeviceReading> {
         }
 
         let mut out = Vec::new();
+        let mut poll = quiet::Poll::new(READER);
         for (_, path, product, vid, pid) in &ranked {
             if let Ok(dev) = hid::open(path) {
-                if let Some((percent, on_air)) = read_aj_series_battery(&dev) {
+                let battery = read_aj_series_battery(&dev, attempts_for((*vid, *pid)));
+                let mut answered = battery.is_some();
+                if let Some((percent, on_air)) = battery {
                     let brand = Brand::identify(*vid, "Ajazz", product);
                     let wired = cable_mouse(*pid);
                     if wired || on_air {
@@ -342,6 +376,7 @@ pub fn read_all() -> Vec<DeviceReading> {
                     // No battery poll answer: a wired mouse may still answer
                     // its settings directly, and deserves a card for them.
                     if let Some(config) = wired_config(&dev, *pid) {
+                        answered = true;
                         let mut reading =
                             DeviceReading::without_battery(Brand::identify(*vid, "Ajazz", product), product, "USB")
                                 .ranked(crate::devices::RANK_VENDOR)
@@ -351,6 +386,7 @@ pub fn read_all() -> Vec<DeviceReading> {
                         out.push(reading);
                     }
                 }
+                poll.note(*vid, *pid, answered);
             }
         }
 
@@ -452,7 +488,7 @@ mod tests {
         let before = hid::with_api(|api| {
             let path = api
                 .device_list()
-                .filter(|d| name_looks_ajazz(d) && d.product_id() == pid)
+                .filter(|d| writes_to(&Target::from(*d)) && d.product_id() == pid)
                 .max_by_key(|d| device_score(d))
                 .map(|d| d.path().to_owned())
                 .unwrap();
@@ -470,7 +506,7 @@ mod tests {
         // straight after (the re-link case), then everything back.
         let changed = apply(
             pid,
-            &MouseChange { polling_hz: Some(other_rate), stage: Some(other_stage), dpi: Some(new_dpi), button: None },
+            &MouseChange { polling_hz: Some(other_rate), stage: Some(other_stage), dpi: Some(new_dpi), ..Default::default() },
         );
         println!("changed: {changed:?}");
         let value_back = apply(pid, &MouseChange { stage: Some(other_stage), dpi: Some(stage_dpi), ..Default::default() });
@@ -490,6 +526,53 @@ mod tests {
         assert_eq!(restored.polling_hz, before.polling_hz);
         assert_eq!(restored.stage, before.stage);
         assert_eq!(restored.stages, before.stages);
+    }
+
+    #[test]
+    fn a_model_we_do_not_know_is_refused_before_any_device_is_listed() {
+        let change = MouseChange { polling_hz: Some(500), ..Default::default() };
+        let err = apply(0x40AA, &change).unwrap_err();
+        assert!(err.contains("model"), "{err}");
+    }
+
+    #[test]
+    fn a_failed_change_has_the_next_poll_ask_the_mouse() {
+        let pid = 0x4026;
+        let held = MouseConfig {
+            target: ajazz_config::target(pid),
+            dpi: Some(800),
+            stage: Some(0),
+            stages: vec![800],
+            dpi_ranges: Vec::new(),
+            polling_hz: Some(1000),
+            polling_choices: Vec::new(),
+            volatile: false,
+            verified: true,
+            buttons: Vec::new(),
+        };
+        let (dev, sent) = HidDevice::fake(|_| None);
+        remember(pid, &Ok(held.clone()));
+        assert_eq!(mouse_config(&dev, pid), Some(held.clone()));
+        assert!(sent.lock().unwrap().is_empty(), "just read, so not asked again");
+
+        remember(pid, &Err("the rate could not be sent".into()));
+        assert_eq!(mouse_config(&dev, pid), Some(held), "still shown while the mouse is silent");
+        assert!(!sent.lock().unwrap().is_empty(), "asked at once");
+    }
+
+    #[test]
+    fn a_silent_receiver_is_asked_once_instead_of_four_times() {
+        let asked = || {
+            let (dev, sent) = HidDevice::fake(|_| None);
+            assert_eq!(read_aj_series_battery(&dev, attempts_for((0x3151, 0x5007))), None);
+            let asked = sent.lock().unwrap().len();
+            asked
+        };
+        assert_eq!(asked(), 4);
+        for _ in 0..3 {
+            quiet::Poll::new(READER).note(0x3151, 0x5007, false);
+        }
+        assert_eq!(asked(), 1);
     }
 
     #[test]

@@ -126,6 +126,8 @@ pub fn apply(snapshot: &mut DeviceSnapshot, record: bool) {
             percent,
             on_cable: device.charging || device.full,
         };
+        // Another source's level is no step from this device's last one.
+        let record = record && !device.unasked;
         let window = history.entry(key(device)).or_default();
         // An interim snapshot has no charge state yet, so its level is not
         // added: it is judged on the window of the last complete poll.
@@ -182,6 +184,22 @@ mod tests {
         assert_eq!(device.doubts, vec![DOUBT_JUMP]);
         assert!(device.confidence.unwrap() < DOUBTFUL_BELOW);
         assert!(device.unverified);
+    }
+
+    #[test]
+    fn a_stand_in_level_leaves_no_jump_behind() {
+        let poll = |percent, unasked| {
+            let mut device = DeviceReading::ok(Brand::new("logitech"), "stand-in jump test", "2.4 GHz", percent, false);
+            device.unasked = unasked;
+            let primary = crate::devices::BatteryReading::from(&device);
+            let mut snapshot = DeviceSnapshot { devices: vec![device], online: Vec::new(), updated_at_ms: 0, primary };
+            apply(&mut snapshot, true);
+            snapshot.devices.remove(0)
+        };
+        assert!(!poll(18, false).unverified);
+        assert!(!poll(60, true).unverified);
+        let own = poll(18, false);
+        assert!(!own.unverified && own.doubts.is_empty(), "{:?}", own.doubts);
     }
 
     #[test]

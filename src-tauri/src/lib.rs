@@ -79,6 +79,10 @@ struct Shared {
     locale: Mutex<String>,
     last: Mutex<Option<BatteryReading>>,
     last_snapshot: Mutex<Option<DeviceSnapshot>>,
+    /// Mouse settings applied here, by target, and when, until the polls that
+    /// may have read the mouse before that are over; see `poll::store_snapshot`.
+    /// Locked only while `last_snapshot` is.
+    applied_configs: Mutex<HashMap<String, (devices::MouseConfig, Instant)>>,
     last_tooltip: Mutex<String>,
     last_tray_fingerprint: Mutex<String>,
     connected: AtomicBool,
@@ -132,6 +136,10 @@ struct Shared {
     /// Report rate per game; see `game_profile`.
     game_profiles: Mutex<game_profile::GameProfileSettings>,
     game_status: Mutex<game_profile::GameStatus>,
+    /// Whether the saved restores are a running game's, and so what its end is
+    /// to put back. Held by whoever writes a mouse by them or changes them, so
+    /// that the last write to a mouse and what is left to restore agree.
+    restores_in_game: Mutex<bool>,
     /// The game-profile worker's inbox, once it runs.
     game_tx: Mutex<Option<std::sync::mpsc::Sender<game_profile::Signal>>>,
 }
@@ -146,6 +154,7 @@ impl Shared {
             locale: Mutex::new("tr".to_string()),
             last: Mutex::new(None),
             last_snapshot: Mutex::new(None),
+            applied_configs: Mutex::new(HashMap::new()),
             last_tooltip: Mutex::new(String::new()),
             last_tray_fingerprint: Mutex::new(String::new()),
             connected: AtomicBool::new(false),
@@ -174,6 +183,7 @@ impl Shared {
             audio: Mutex::new(audio::AudioSwitch::default()),
             game_profiles: Mutex::new(game_profile::GameProfileSettings::default()),
             game_status: Mutex::new(game_profile::GameStatus::default()),
+            restores_in_game: Mutex::new(false),
             game_tx: Mutex::new(None),
         }
     }
@@ -334,6 +344,7 @@ pub fn run() {
             commands::set_poll_seconds,
             commands::set_notification_sound,
             commands::set_experimental_devices,
+            commands::set_device_read_only,
             commands::assistant_status,
             commands::assistant_retry,
             report::create_device_report,

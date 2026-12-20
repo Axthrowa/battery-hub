@@ -197,70 +197,68 @@ struct Probe {
 
 /// One pass over every HID interface, reading every probe report once.
 fn sweep(answered: &HashSet<(u16, u16)>) -> Vec<Probe> {
-    hid::with_api(|api| {
-        let mut out = Vec::new();
-        for info in api.device_list() {
-            let product = device_label(info.product_string(), info.vendor_id(), info.product_id());
-            let manufacturer = info.manufacturer_string().unwrap_or("");
-            if is_system_battery(manufacturer, &product) {
-                continue;
-            }
-            let Ok(dev) = api.open_path(info.path()).map(HidDevice::from) else {
+    // Opened and read outside the shared HID lock; see `hid::infos`.
+    let mut out = Vec::new();
+    for info in hid::infos(|_| true) {
+        let product = device_label(info.product_string(), info.vendor_id(), info.product_id());
+        let manufacturer = info.manufacturer_string().unwrap_or("");
+        if is_system_battery(manufacturer, &product) {
+            continue;
+        }
+        let Ok(dev) = hid::open(info.path()) else {
+            continue;
+        };
+
+        // A declared battery field means an automatic reader already has
+        // it — and so does a vendor the specialized readers speak for.
+        let mut raw = [0u8; 4096];
+        let standard_battery = dev
+            .get_report_descriptor(&mut raw)
+            .ok()
+            .map(|read| hid_descriptor::parse(raw.get(..read).unwrap_or(raw.as_slice())).has_battery())
+            .unwrap_or(false);
+        let already_read = answered.contains(&(info.vendor_id(), info.product_id()));
+        let automatic = standard_battery
+            || (hid::covered_by_a_reader(info.vendor_id()) && already_read);
+
+        let id = format!("{:04X}:{:04X}", info.vendor_id(), info.product_id());
+        let path = info.path().to_string_lossy().into_owned();
+
+        if automatic {
+            out.push(Probe {
+                id: id.clone(),
+                name: product.clone(),
+                path: path.clone(),
+                vendor_id: info.vendor_id(),
+                product_id: info.product_id(),
+                usage_page: info.usage_page(),
+                usage: info.usage(),
+                interface: info.interface_number(),
+                report_id: 0,
+                automatic,
+                payload: Vec::new(),
+            });
+            continue;
+        }
+
+        for report_id in PROBE_REPORT_IDS {
+            let Some(payload) = feature_payload(&dev, report_id) else {
                 continue;
             };
-
-            // A declared battery field means an automatic reader already has
-            // it — and so does a vendor the specialized readers speak for.
-            let mut raw = [0u8; 4096];
-            let standard_battery = dev
-                .get_report_descriptor(&mut raw)
-                .ok()
-                .map(|read| hid_descriptor::parse(raw.get(..read).unwrap_or(raw.as_slice())).has_battery())
-                .unwrap_or(false);
-            let already_read = answered.contains(&(info.vendor_id(), info.product_id()));
-            let automatic = standard_battery
-                || (hid::covered_by_a_reader(info.vendor_id()) && already_read);
-
-            let id = format!("{:04X}:{:04X}", info.vendor_id(), info.product_id());
-            let path = info.path().to_string_lossy().into_owned();
-
-            if automatic {
-                out.push(Probe {
-                    id: id.clone(),
-                    name: product.clone(),
-                    path: path.clone(),
-                    vendor_id: info.vendor_id(),
-                    product_id: info.product_id(),
-                    usage_page: info.usage_page(),
-                    usage: info.usage(),
-                    interface: info.interface_number(),
-                    report_id: 0,
-                    automatic,
-                    payload: Vec::new(),
-                });
-                continue;
-            }
-
-            for report_id in PROBE_REPORT_IDS {
-                let Some(payload) = feature_payload(&dev, report_id) else {
-                    continue;
-                };
-                out.push(Probe {
-                    id: id.clone(),
-                    name: product.clone(),
-                    path: path.clone(),
-                    vendor_id: info.vendor_id(),
-                    product_id: info.product_id(),
-                    usage_page: info.usage_page(),
-                    usage: info.usage(),
-                    interface: info.interface_number(),
-                    report_id,
-                    automatic,
-                    payload,
-                });
-            }
+            out.push(Probe {
+                id: id.clone(),
+                name: product.clone(),
+                path: path.clone(),
+                vendor_id: info.vendor_id(),
+                product_id: info.product_id(),
+                usage_page: info.usage_page(),
+                usage: info.usage(),
+                interface: info.interface_number(),
+                report_id,
+                automatic,
+                payload,
+            });
         }
-        out
-    })
-    .unwrap_or_default()
+    }
+    out
 }

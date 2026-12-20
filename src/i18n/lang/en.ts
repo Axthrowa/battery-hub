@@ -162,9 +162,11 @@ const en: Record<keyof typeof tr, string> = {
   deviceSupportHint: "Settings without vendor drivers, and adding new devices",
   autoLearnDevices: "Learn battery levels by itself",
   autoLearnDevicesHint: "Reads connected devices that show no level every 5 minutes and finds the byte that behaves like a battery over a few hours. Nothing is written to a device; one that drops off twice after a read is left alone.",
+  deviceReadOnly: "Never change device settings",
+  deviceReadOnlyHint: "Battery Hub then only reads batteries: DPI, polling rate, headset settings and game profiles are not written to any device.",
   experimentalDevices: "Experimental device support",
   experimentalDevicesHint:
-    "Offers DPI/Hz settings for brands whose protocol is published but not yet tried on hardware in this app (Razer for now). If the device does not know the command, the change is refused.",
+    "Offers DPI/Hz settings for brands whose protocol is published but not yet tried on hardware in this app (Razer for now). If the device does not know the command, the change is refused. With this on, the app also reads the battery of Razer models that are not on its verified list.",
   deviceReport: "Device report",
   deviceReportHint:
     "Writes device IDs and HID layouts to a file on your desktop so an unsupported device can be added. No command is sent to any device; serial numbers, device paths and Bluetooth addresses are left out. It also lists Bluetooth devices, audio outputs, makers' apps that are running and the last frames Battery Hub exchanged with your devices. You can open the file before sending it.",
@@ -448,6 +450,7 @@ const en: Record<keyof typeof tr, string> = {
   mouseFailed: "Could not apply:",
   mouseUnverified: "Settings for this brand are written from its published protocol and have not been tried on this model. If the mouse does not know the command, the change is refused.",
   mouseVolatile: "This mouse does not store these settings itself; while Battery Hub runs it re-applies them when the mouse reconnects.",
+  mouseOnboard: "Return to the mouse's own profile",
   online: "Online",
   detected: "Detected · no battery data",
   identifiedByHardware: "Model matched by hardware ID",

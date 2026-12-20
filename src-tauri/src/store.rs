@@ -229,6 +229,12 @@ pub(crate) fn load_settings_from_store(app: &AppHandle, shared: &Shared) {
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
     );
+    devices::set_read_only(
+        value
+            .get("deviceReadOnly")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+    );
     if let Some(updates) = app.try_state::<Arc<updater::UpdateState>>() {
         updates.set_auto_check(
             value
@@ -301,11 +307,12 @@ pub(crate) fn flush_state(app: &AppHandle, reason: &str) -> bool {
     });
 
     store_write(app, SESSION_KEY, payload);
-    // A quit mid-match must not leave the mouse at the game's rate.
-    crate::game_profile::restore_now(app);
     crate::samples::save(app, &shared, now_ms(), true);
     crate::history::flush_charge_history(app, &shared);
     crate::hud::save_position(app);
+    // A quit mid-match must not leave the mouse at the game's rate. Last,
+    // because it can wait on a busy mouse while Windows is shutting down.
+    crate::game_profile::restore_now(app, &shared);
     true
 }
 

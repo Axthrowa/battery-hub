@@ -420,6 +420,7 @@ fields, no lower version. Add a rule, raise `version` by one, and release:
 }
 ```
 
+- `interface` or `usagePage`: a rule must name its target. Without an `interface` (a negative number counts as none), `usagePage` must be a vendor page, 0xFF00 or above; otherwise the rule is refused, because its bytes would reach every collection of the device, the standard mouse and keyboard ones included.
 - `request.report`: `output` or `feature`; byte 0 is the report ID; 64 bytes at most.
 - `reply.report`: `input` (read up to `attempts` reports, 1–16) or `feature` (read back `featureId`).
 - `pattern`: the reply's first bytes, `null` for any; at least one byte pinned.
