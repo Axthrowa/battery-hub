@@ -170,7 +170,7 @@ Denetim; fare ve Razer kulaklık ayarlarını, oyun profillerini, oyun sonrası 
   - `0x18/0x98` sidetone, `0x19/0x99` sidetone seviyesi 0..15, `0x2C/0xAC` otomatik kapanma (dakika, 0 kapalı), `0x27/0xA7` rahatsız etme.
   - `0x12/0x92` ANC (0 kapalı, 1..10, 255 ortam), `0x55` mikrofon sessiz (yalnızca okunur; BlackShark V2 HyperSpeed yazma komutu `0xE9`'u reddediyor), `0x56/0xD6` mikrofon hassasiyeti (kapalı/düşük/yüksek), `0x16/0x96` mikrofon ön ayarı.
   - `0x66/0xE6` dongle ışığı; sınıf baytı `0x00` (alıcının kendi komutu).
-  - BlackShark V2 HyperSpeed: EQ, sidetone, otomatik kapanma, rahatsız etme, mikrofon sessiz ve dongle ışığı destekli; ANC, mikrofon hassasiyeti/ön ayarı ve e-spor ön ayarları desteklenmiyor.
+  - BlackShark V2 HyperSpeed: EQ, sidetone, otomatik kapanma, rahatsız etme ve dongle ışığı okunup yazılır; mikrofon sessiz yalnızca okunur; ANC, mikrofon hassasiyeti/ön ayarı ve e-spor ön ayarları desteklenmiyor.
   - Synapse açıkken donanım EQ'sunu kapatıp THX'i yazılımda çalıştırır.
   - İlk yazımdan önce: ürün `0565`, `056E`, adı kulaklık olduğunu söyleyen ya da telefon kullanım sayfası (`0x000B`) bulunan bağlı bir Razer ürünü olmalı; kulaklık ayar sorgularına cevap vermeli; değişecek her değer aralığında olmalı (otomatik kapanma 0–60 dakika, dongle ışığı 0 veya 255). Bir değer bile aralık dışındaysa hiçbiri yazılmaz.
   - Kulaklığın sunmadığı ya da zaten tuttuğu değer gönderilmez. Sonda bütün ayarlar yeniden okunur ve pencere kulaklığın tuttuğunu gösterir.
@@ -184,7 +184,7 @@ Denetim; fare ve Razer kulaklık ayarlarını, oyun profillerini, oyun sonrası 
     | `0x9F` | `025C`, `0271`, `02BA`, `0290`, `0296`, `02D5`, `02D2` |
     | `0x1F` | `008F`, `0090`, `0088`, `0086`, `006F`, `0070`, `0062`, `0094`, `0095`, `00E0`, `0077`, `0080`, `009C`, `00A6`, `00A5`, `009E`, `009F`, `00DB`, `00DA`, `00B0`, `00AF`, `00B7`, `00B6`, `00C3`, `00C2`, `00C4`, `00C5`, `00B3`, `00AA`, `00AB`, `00CB`, `00CC`, `00CD`, `00D6`, `00D7`, `009A`, `00A7`, `00A8`, `00B4`, `00B8`, `00B9`, `00D4`, `00D3`, `00BE`, `00BF`, `00E5`, `00E6`, `00C0`, `00C1`, `00DE`, `00DF`, `00C8`, `00C7`, `00D0`, `00D1`, `0258`, `02B9`, `02CD`, `0292`, `0298`, `02D7`, `02D4` |
 
-  - Listedeki modellerin pili her zaman okunur. Listede olmayan bir model yalnızca "Deneysel cihaz desteği" açıkken, `0x1F` ile sorulur.
+  - Listedeki modellerin pili deneysel destek kapalıyken de sorulur. Listede olmayan bir model yalnızca "Deneysel cihaz desteği" açıkken, `0x1F` ile sorulur.
   - Cevap 100 ms, yavaş dört modelde (`0062`, `0094`, `0095`, `00E0`) 450 ms beklenir. Süre dolduğunda hâlâ "meşgul" diyen ama seviye taşıyan cevap pil için kabul edilir, ayarlar için edilmez.
 - **Fare ayarları (`razer_config.rs`):** Yalnızca deneysel destek açıkken.
   - İşlem kimliği pilinkiyle aynıdır. Tek istisna Lancehead Wireless'tır (`006F`, `0070`): pil `0x1F`, ayarlar `0x3F`.
@@ -227,7 +227,7 @@ Pil, VID `0x3151` taşıyan ve `0xFFFF`/2 koleksiyonu olan her cihaza sorulur; P
 
 Ayar çerçeveleri için bölüm 3'teki RongYuan satırına bak. Ayar yazımı flash belleğe bütün bir blok yazar; bloğun içinde aydınlatma, uyku ve tuşlar da vardır. Bu yüzden (`ajazz_config.rs`):
 
-- Ayar yalnızca sınırları bilinen modellere yazılır: `5007`, `5008` ve `4026` (AJ159 APEX; DPI en çok 42.000, hız alıcıda 8000 Hz'e, kabloda 1000 Hz'e kadar). Başka modellerin ayarları gösterilir, değiştirilmez.
+- Ayar yalnızca üç PID'e yazılır: `5007`, `5008` ve `4026` (AJ159 APEX; DPI en çok 42.000, hız alıcıda 8000 Hz'e, kabloda 1000 Hz'e kadar). `5008` alıcısı elde olmadı; sınırlarının aynı ailedeki `5007` ile aynı olduğu varsayılıyor, doğrulanmadı. Başka modellerin ayarları gösterilir, değiştirilmez.
 - Blok, fare üst üste iki kez aynı cevabı vermeden yazılmaz; en çok üç kez sorulur. Yalnızca geri yazılacak baytlar karşılaştırılır.
 - Alıcı üzerinden sorarken iki okumanın arasında öteki blok da sorulur (`0xD3` hız, `0xD4` DPI). Aktarma düşerse alıcı bir önceki cevabı geri verir; arada başka bir soru olmasa o cevap kendi kendini doğrulardı.
 - Değişecek bütün bloklar, ilki yazılmadan önce okunur. İmkânsız bir profil, hız ya da DPI kademe tablosu gelirse hiçbir şey yazılmaz.
@@ -304,7 +304,7 @@ Razer kulaklık ayarlarında kullanılan yöntem (üreticinin kendi yazılımın
 
 | Cihaz | USB kimliği | Kodda |
 |---|---|---|
-| Logitech PRO X 2 SUPERSTRIKE, LIGHTSPEED alıcısı | `046D:C54D`, fare `40BD`, kabloda `C0A8` | Evet |
+| Logitech PRO X2 SUPERSTRIKE, LIGHTSPEED alıcısı | `046D:C54D`, fare `40BD`, kabloda `C0A8` | Evet |
 | Razer BlackShark V2 HyperSpeed | `1532:0565` | Evet |
 | Ajazz AJ159 APEX | `3151:5007` | Evet |
 
@@ -362,7 +362,7 @@ Razer kulaklık ayarlarında kullanılan yöntem (üreticinin kendi yazılımın
   - Battery Hub da yazmadan önce host moduna geçer (bkz. bölüm 3).
 - **Pil:** G HUB son yüzdeyi ve uyarı düzeyini de saklar: `battery/<slot>/percentage`, `battery/<slot>/warning`, düzeyler `GREAT` vb.
 
-**Güç modeli (`battery.xml`):** G HUB kalan süreyi bir güç modeliyle tahmin ediyor. PRO X 2 SUPERSTRIKE için:
+**Güç modeli (`battery.xml`):** G HUB kalan süreyi bir güç modeliyle tahmin ediyor. PRO X2 SUPERSTRIKE için:
 
 - Pil kapasitesi 1.06 Wh, nominal 3.8 V.
 - Her bloğun milivat cinsinden tüketimi yazılı:

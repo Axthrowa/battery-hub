@@ -132,7 +132,7 @@ Her faz tek başına yayınlanabilir. Her fazın sonunda `npm run build`, Rust t
 - **1.2:** Kilidin anahtarı HID yolunun kendisi değil, yoldaki cihaz kimliği. Böylece bir cihazın bütün arayüzleri tek sırada bekler; aynı modelden iki cihaz da sırayı paylaşır. Bekleyenler geliş sırasıyla alınır, 8 saniye sonra "meşgul" hatası döner.
 - **1.3:** İndeks yalnızca yazmadan değil, ayar okumadan önce de doğrulanır; yanlış özellikte okuma numarası bir yazma olabilir. Aynı model iki alıcı takılıysa ayar değişikliği reddedilir.
 - **1.4:** Bir blok ancak fare iki kez aynı cevabı verirse yazılır. Alıcı üzerinden, iki okumanın arasında öteki blok da sorulur; yoksa alıcının eski cevabı kendini doğrulayabilirdi.
-- **1.5:** Ret nedeni kartta değil ayarlar penceresinde görünür; oyun profilinde günlüğe yazılır. Onboard moduna dönüş kendiliğinden değil, fare ayarlarındaki "Farenin kendi profiline dön" düğmesiyle olur; kendiliğinden dönüş her yeniden başlatmada DPI'ı değiştirirdi. iCUE aranmaz, çünkü Corsair'e ayar yazan kod yok. Firmware sırasında tek cihaz değil bütün Logitech cihazları duraklar, çünkü PID'ler yükleme sırasında değişir. Güncelleme başlamadan önce süren konuşmaların bitmesi beklenir.
+- **1.5:** Ret nedeni kartta değil ayarlar penceresinde görünür; oyun profilinde günlüğe yazılır. Onboard moduna dönüş kendiliğinden değil, fare ayarlarındaki "Farenin kendi profiline dön" düğmesiyle olur; kendiliğinden dönüş her yeniden başlatmada DPI'yı değiştirirdi. iCUE aranmaz, çünkü Corsair'e ayar yazan kod yok. Firmware sırasında tek cihaz değil bütün Logitech cihazları duraklar, çünkü PID'ler yükleme sırasında değişir. Güncelleme başlamadan önce süren konuşmaların bitmesi beklenir.
 - **1.6:** Razer DPI tavanı PID tablosundan gelmez; OpenRazer'da böyle bir tablo yok. Tavan, 16.000 ile farenin program açıldığından beri gösterdiği en yüksek DPI'dan büyük olanı. Kulaklık ayarı sabit bir PID listesine değil, adıyla ya da telefon kullanım sayfasıyla kulaklık olduğu anlaşılan bağlı Razer ürünlerine açık.
 - **1.8:** Ortak yardımcı Aula, Ajazz, Razer, `known.rs` modelleri ve imzalı kurallarda kullanılıyor. Logitech'in yuva taraması ve soundcore kendi zamanlayıcılarında kaldı; onlar cevapsız poll saymıyor, süreyle çalışıyor. Geri çekilen Razer kulaklık, Ajazz ve Aula beş sessiz poll'da bir yine tam süreyle sorulur. BLE keşif önbelleği yapılmadı, 3.4'te.
 - **1.10:** Kip yalnızca ayar yazımını kapatır. G HUB'a firmware yükletmek açık kalır, çünkü kullanıcı bunu ayrıca onaylar.
@@ -141,12 +141,12 @@ Her faz tek başına yayınlanabilir. Her fazın sonunda `npm run build`, Rust t
 
 Kullanıcıyı etkileyenler:
 
-1. **Karar gerekiyor:** Oyun profili bitince farenin eski DPI'ını ve hızını geri yazar. Kullanıcı önceden "Farenin kendi profiline dön" demişse fare bununla yeniden host moduna geçer.
+1. **Karar gerekiyor:** Oyun profili bitince farenin eski DPI'sını ve hızını geri yazar. Kullanıcı önceden "Farenin kendi profiline dön" demişse fare bununla yeniden host moduna geçer.
 2. Logitech'te seçilen değerler alıcının USB girişine bağlıdır. Alıcı başka girişe takılırsa yeni bir seçime kadar yeniden uygulanmaz.
 3. G HUB iki okuma arasında (bir dakikaya kadar; fare cevap vermiyorsa daha uzun) açılıp kapatılırsa fark edilmez ve orada yapılan ayarın üstüne eski seçim yazılır.
-4. Firmware duraklamasını erken bitiren tek yer cihaz ayarları penceresi; kapalıysa 10 dakika beklenir. Arka planda izleme, G HUB'ın gerçek bir güncellemede bildirdiği durumlar görülünce yapılmalı (aşağıda 8. deneme).
+4. Firmware duraklamasını erken bitiren tek yer cihaz ayarları penceresi; kapalıysa 10 dakika beklenir. Arka planda izleme, G HUB'ın gerçek bir güncellemede bildirdiği durumlar görülünce yapılmalı (aşağıda 11. deneme).
 5. `--json`, `--scan-devices` ve yeniden başlatılan uygulama duraklamayı bilmez. Çözüm: açılışta G HUB'a `/dfu/info` sormak.
-6. Razer farenin gösterdiği en yüksek DPI yalnızca bellekte. Program oyun sırasında çökerse ve farenin eski DPI'ı 16.000'in üstündeyse, sonraki açılışta geri yükleme hızla birlikte bütünüyle reddedilir.
+6. Razer farenin gösterdiği en yüksek DPI yalnızca bellekte. Program oyun sırasında çökerse ve farenin eski DPI'sı 16.000'in üstündeyse, sonraki açılışta geri yükleme hızla birlikte bütünüyle reddedilir.
 7. Reddedilmiş bir oyun geri yüklemesi saklanır ve kullanıcının sonradan yaptığı seçimden eski olabilir. Kayıt model ve yuvayla tutulduğu için aynı modelden başka bir fareye de gidebilir.
 8. Kapalı bir cihaz pencere kapalıyken açılırsa kartı 5 dakika kadar gecikebilir. Kapalı bir Razer kulaklık takılıyken `--json` 5–6 saniye sürer.
 9. Oyun göstergesi, yazma reddedilen farede de kuralın hızını gösterir. Reddetme nedenleri her dilde İngilizce çıkar.
@@ -160,18 +160,56 @@ Sonraki fazları ilgilendirenler:
 
 #### Donanımda denenecekler
 
-Her maddede cihaza ayar yazılıp yazılmadığı belirtildi. "Yalnızca okur" denen denemeler de cihaza sorgu çerçevesi gönderir ama hiçbir ayarı değiştirmez. Yazan denemelerden önce cihazın DPI ve hızını not et.
+Sıra önemli: önce yalnızca okuyanlar, sonra ayar yazanlar, en sonda da isteğe bağlı firmware adımı.
 
-1. **Ajazz AJ159, salt okuma testi. Yalnızca okur; önce bu yapılmalı.** Battery Hub'ı tepsiden kapat; test ayrı süreçtir ve cihaz sırasını uygulamayla paylaşmaz. `src-tauri` klasöründe `cargo test ajazz_live_steady -- --ignored --nocapture` çalıştır (`dist/` yoksa önce kökte `npm run build`). Bir kez yalnızca alıcıyla (`0x5007`), bir kez kablo takılıyken (`0x4026`; bu sırada alıcının satırında cevap çıkmayabilir). Her blok için `10 of 10 answered` beklenir. `byte N:` satırı çıkarsa çıktıyı sakla ve incelenmeden 2. denemeye geçme: kendi kendine değişen bir bayt geri yazılanlardansa her ayar değişikliği reddedilir.
-2. **Ajazz AJ159, DPI ve hız birlikte. Cihaza yazar.** Alıcıda ve kabloda ayrı ayrı: pil görünüyor, DPI ile hız tek seferde değişiyor, aynı DPI ikinci kez uygulanınca hata çıkmıyor. Ayar uygulanırken panoyu yenile; uygulama yine de başarılı olmalı.
-3. **Logitech PRO X 2 SUPERSTRIKE. Cihaza yazar.** G HUB kapalıyken (tepsiden de) DPI değişiyor; "Farenin kendi profiline dön" fareyi kendi profiline alıyor ve değerler bir dakika sonra geri gelmiyor. G HUB açıkken ayar, nedeni yazılarak reddediliyor.
-4. **Razer BlackShark V2 HyperSpeed, ayarlar. Cihaza yazar.** Pil ve ayarlar okunuyor; Synapse kapalıyken bir ayar değişiyor, Synapse açıkken reddediliyor.
-5. **Razer BlackShark V2 HyperSpeed, kapalı kulaklık. Yalnızca okur.** Pencere açıkken kulaklığı 2 dakika kapatıp aç: kart yaklaşık 30 saniye içinde dönmeli. Sonra pencere kapalıyken 5 dakika kapatıp aç: kart en geç 5 dakika kadar sonra dönmeli.
-6. **Aula klavye. Yalnızca okur.** Pil okunuyor, klavye susmuyor.
-7. **Razer fare, varsa. İlk adım yalnızca okur, ikincisi cihaza yazar.** Önce pil: deneysel destek kapalıyken okunuyor mu, değer doğru mu? Sonra deneysel destek açıkken ve Synapse kapalıyken DPI ile hız.
-8. **Gerçek bir G HUB güncellemesi. Battery Hub yalnızca G HUB'a sorar; firmware'i cihaza G HUB yazar.** Bir güncelleme zaten çıkmışsa yapılmalı. Güncellemeyi Battery Hub'ın cihaz ayarları penceresinden başlat ve pencereyi açık bırak. Güncelleme boyunca G HUB'ın yerel API'sinden (`127.0.0.1:9010`) birkaç saniyede bir `GET /dfu/info` cevabı kaydedilmeli: fare ve alıcı için `STATE_IN_PROGRESS` görünüyor mu, sonunda ne geliyor? Bu kaydı tutan bir araç henüz yok. Güncelleme sürerken `--json` çalıştırma ve Battery Hub'ı yeniden başlatma.
-9. **Poll süresi. Yalnızca okur.** `%LOCALAPPDATA%\Battery Hub\diagnostics.log` içindeki `[timing] slow poll` satırları eskisinden sık ya da uzun olmamalı. Kapalı bir Razer kulaklık takılıyken beş poll'da bir uzun satır beklenir.
-10. **`093A` veya `18F8` kimlikli bir alıcı, varsa. Yalnızca okur.** Ajazz okuyucusu bunları artık sormuyor; karttaki ad ve pil durumu doğru mu?
+Başlamadan önce:
+
+- "Yalnızca okur" denen denemeler hiçbir ayarı değiştirmez, ama cihaza sorgu çerçevesi gönderir. Razer kulaklığa bir de telsizden uyandırma çerçevesi (`0x05`) gider.
+- 1–6. denemelerde Ayarlar > Genel > "Cihaz ayarlarını değiştirme" açık olsun; uygulama o sırada kendiliğinden de bir şey yazmaz. 7–10. denemeler için kapat.
+- Denemeler bitene kadar oyun profillerini kapalı tut. Yoksa bir oyunun açılıp kapanması fareye ayar yazar.
+- Fare denemelerinde elinin altında ikinci bir fare ya da klavye bulunsun.
+- Yazan her denemeden sonra not ettiğin değerleri geri yaz ve geri geldiğini gör, sonra sıradakine geç. Bir yazma hata verirse üst üste deneme; hata metnini sakla ve dur.
+
+**Yalnızca okuyanlar**
+
+1. **Ajazz AJ159, kararlılık testi. Yalnızca okur; ilk bu yapılmalı.**
+   - Battery Hub'ı tepsiden kapat; test ayrı süreçtir ve cihaz sırasını uygulamayla paylaşmaz.
+   - `src-tauri` klasöründe `cargo test ajazz_live_steady -- --ignored --nocapture` çalıştır (`dist/` yoksa önce kökte `npm run build`). Test adını atlama: adı verilmeyen `--ignored`, fareye yazan testleri de çalıştırır.
+   - Bir kez yalnızca alıcıyla (`0x5007`), bir kez kablo takılıyken (`0x4026`; bu sırada alıcının satırında cevap çıkmayabilir). Test bitmeden durdurma, alıcıyı ve kabloyu çekme. Fare sonradan takılırsa alıcıyı çıkarıp tak.
+   - Her blok için `10 of 10 answered` beklenir. Daha az cevap gelirse ya da `byte N:` satırı çıkarsa çıktıyı sakla ve incelenmeden 7. denemeye geçme.
+   - Sonra Battery Hub'ı aç: pil hem alıcıda hem kabloda görünmeli.
+2. **Aula klavye. Yalnızca okur.** Pil okunuyor ve klavye yazmaya devam ediyor. Pil kaybolursa ya da klavye takılırsa alıcıyı çıkarıp tak ve not et.
+3. **Razer BlackShark V2 HyperSpeed, kapalı kulaklık. Yalnızca okur; cevap gelmeyince uyandırma çerçevesi de gönderir.** Önce kulaklık açıkken pil ve ayarlar görünmeli. Sonra pencere açıkken kulaklığı 2 dakika kapatıp aç: kart yaklaşık 30 saniye içinde dönmeli. Sonra pencere kapalıyken 5 dakika kapatıp aç: kart en geç 5 dakika kadar sonra dönmeli. Kulaklık kapalıyken kendiliğinden açılmamalı.
+4. **Razer fare, varsa: pil. Yalnızca okur.** Deneysel destek kapalıyken pil okunuyor mu, değer doğru mu? Model listede yoksa pil çıkmaması beklenir.
+5. **`093A` veya `18F8` kimlikli bir alıcı, varsa. Yalnızca okur.** Ajazz okuyucusu bunları artık sormuyor; karttaki ad ve pil durumu doğru mu?
+6. **Poll süresi. Yalnızca günlük dosyasına bakılır.** Birkaç gün normal kullanımdan sonra `%LOCALAPPDATA%\Battery Hub\diagnostics.log` içindeki `[timing] slow poll` satırları eskisinden sık ya da uzun olmamalı. Kapalı bir Razer kulaklık takılıyken beş poll'da bir uzun satır beklenir. Sonraki denemeler bunu beklemek zorunda değil.
+
+**Ayar yazanlar**
+
+7. **Ajazz AJ159, DPI ve hız birlikte. Farenin kalıcı belleğine yazar.**
+   - Yalnızca 1. deneme temiz çıktıysa yap. Etkin DPI kademesini, o kademenin DPI'sını ve hızı not et. Aydınlatma, uyku ve tuş atamaları da aynı bloklarda geri yazılır; bugünkü hallerini de not et. Battery Hub bunları geri getiremez; bozulurlarsa yalnızca Ajazz'ın kendi yapılandırıcısından düzeltilir.
+   - Alıcıyla: aynı kademede DPI'yı ve hızı tek seferde değiştir (örneğin 1600 ve 1000 Hz), uygulanırken panoyu yenile. Uygulama başarılı olmalı. Hız değişince fare yeniden bağlanır, imleç kısa süre durabilir; bu sırada alıcıyı ve kabloyu çekme.
+   - Sonra aynısını kabloda yap. Kabloda en çok 1000 Hz seçilebilir; eski hızın daha yüksekse onu alıcıyla geri yaz.
+   - Geri alma: aynı kademeyi seç, eski DPI'yı ve hızı uygula. Sonra aydınlatma, uyku ve tuşların yerinde olduğuna bak.
+   - Aynı DPI ikinci kez pencereden denenemez: değer değişmeyince "Uygula" düğmesi kapalı kalır. Bu durum yalnızca sahte cihazla sınandı.
+8. **Logitech PRO X2 SUPERSTRIKE, DPI. Fareye yazar; değer kalıcı değildir.**
+   - Önce G HUB'da görünen DPI'yı ve hızı not et, sonra G HUB'ı tepsiden kapat. Analog tuş ayarlarına bu denemede dokunma.
+   - DPI'yı değiştir: fare host moduna geçer ve yeni DPI'yı kullanır.
+   - Geri alma: "Farenin kendi profiline dön". Fare kendi belleğindeki profile geçer; bunun DPI'sı G HUB'da gördüğünden farklı olabilir. Bir dakika bekle: yazdığın DPI geri gelmemeli.
+   - G HUB'ı yeniden aç ve Battery Hub'dan DPI değiştirmeyi dene: nedeni yazılarak reddedilmeli. Sonra G HUB'daki DPI ile hızın not ettiğin gibi olduğuna bak; değilse orada yeniden seç.
+9. **Razer BlackShark V2 HyperSpeed, ayarlar. Kulaklığa yazar.** Önce kulaklığın ayarlar penceresindeki bütün değerlerini not et. Synapse tepsiden de kapalıyken yalnızca "Sidetone seviyesi"ni bir basamak değiştir; pencere yeni değeri göstermeli, öbür ayarlar aynı kalmalı. Geri alma: eski seviyeyi uygula. Sonra Synapse'i aç ve yeniden dene: reddedilmeli.
+10. **Razer fare, varsa: DPI ve hız. Farenin kalıcı belleğine yazar.** Bu yol hiçbir Razer faresinde denenmedi.
+    - Deneysel destek açık, Synapse tepsiden de kapalı olsun. DPI'yı ve hızı not et. Yatay ve dikey DPI'sı farklı ayarlanmış bir farede yapma: ikisine de aynı değer yazılır.
+    - Battery Hub yalnızca 125, 500 ve 1000 Hz yazabilir. Pencerede seçili bir hız görünmüyorsa hızı değiştirme; eskisi buradan geri yazılamaz.
+    - Geri alma: Battery Hub'ı kapatmadan eski DPI'yı ve hızı uygula. Yeniden başlatılırsa 16.000'in üstündeki eski bir DPI artık yazılamaz; o zaman Synapse'ten geri ver.
+
+**İsteğe bağlı, en son: firmware**
+
+11. **Gerçek bir G HUB güncellemesi. Cihaza firmware yazar; geri alınamaz.** Yalnızca bu güncellemeyi zaten istiyorsan yap, sırf deneme için hiç yapma. "Firmware'i güncelle" ve "Eminim, güncelle" düğmeleriyle Battery Hub, G HUB'a başlatma komutunu (`SET /dfu/start`) gönderir; G HUB da firmware'i fareye, alıcının güncellemesi varsa alıcıya da yazar. Eski sürüme dönmenin buradan bir yolu yok; yarıda kalan bir yükleme cihazı kullanılamaz bırakabilir.
+    - Ön koşullar: pil dolu; G HUB kablo istiyorsa kablo takılı; G HUB ile Battery Hub açık ve cihaz ayarları penceresi açık kalacak; bilgisayar uykuya geçmeyecek; güncelleme boyunca fare çalışmayabileceği için başka bir fare ya da klavye hazır.
+    - Güncelleme bitene kadar kabloyu ve alıcıyı çıkarma, bilgisayarı kapatma, G HUB'ı kapatma, Battery Hub'ı yeniden başlatma, `--json` ve `--scan-devices` çalıştırma.
+    - "G HUB did not answer" hatası çıkarsa güncelleme başlamış olabilir: yeniden deneme, önce G HUB'a bak. Yükleme yarıda kalırsa G HUB'dan sürdür.
+    - Bakılacaklar: pencere yükleme sırasında "G HUB firmware'i yüklüyor" demeli, bitince yeni sürümü göstermeli; Logitech kartı sonra yeniden okunmalı. Duraklamanın arka planda izlenmesi için ayrıca `GET /dfu/info` cevaplarının (`127.0.0.1:9010`) güncelleme boyunca kaydedilmesi gerekir. Bu kaydı tutan araç henüz yok; güncellemeden önce hazırlanmalı, yoksa yalnızca pencereye bak.
 
 ### Faz 2 — Güvenlik (0.7.0, Faz 1 ile aynı sürüm)
 

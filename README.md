@@ -342,9 +342,10 @@ Clicking a device's picture, or its DPI badge, opens **Device settings**. It
 shows only the sections that device has actually answered for:
 
 - **Mouse.** DPI stages, report rate and Logitech HITS analog buttons, read
-  back from the mouse. The Logitech HID++ and Ajazz protocols are proven on
-  hardware. Razer's is built from its published protocol and sits behind
-  **Experimental device support**. An Ajazz-type mouse Battery Hub has no
+  back from the mouse. The Logitech HID++ and Ajazz protocols were proven on
+  hardware, but the way settings are written to both was reworked in this
+  release and has not been tried on a mouse again. Razer's is built from its
+  published protocol and sits behind **Experimental device support**. An Ajazz-type mouse Battery Hub has no
   limits for shows its settings but cannot be changed.
 - **The mouse's own profile.** Setting DPI or report rate takes a Logitech
   mouse out of the profile in its own memory. **Return to the mouse's own
@@ -375,8 +376,9 @@ When Battery Hub keeps its hands off:
 - **G HUB or Synapse is running.** Logitech settings are refused while G HUB
   runs, and Razer settings while Synapse runs. Game profiles leave that mouse
   alone too. Quit the app, also from the tray, and try again.
-- **G HUB is installing firmware.** No Logitech device is read or changed
-  until the settings window sees the update end. With that window closed it
+- **G HUB is installing firmware.** Battery Hub opens no Logitech device and
+  changes none of their settings until the settings window sees the update
+  end. A level that G HUB or Windows reports may still show. With that window closed it
   takes 10 minutes from when the update was started or last seen running. An
   update started in G HUB itself is noticed only while that device's settings
   window is open here.
