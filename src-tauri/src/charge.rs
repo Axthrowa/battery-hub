@@ -209,6 +209,75 @@ pub(crate) fn full_pending_is_recent(since: u64, now: u64) -> bool {
 /// describing this moment and is not shown as charging.
 pub(crate) fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mut DeviceSnapshot) {
     let now = now_ms();
+    let Judged { finished, unplugged, eighty } = judge_charges(shared, snapshot, now);
+    apply_charge_history(app, shared, snapshot, &finished, &unplugged, now);
+
+    // `online` is a compatibility/tray view of the same records. Keep heavy
+    // Windows thumbnails only in `devices`, otherwise every IPC snapshot
+    // serializes the artwork twice.
+    snapshot.online = snapshot
+        .devices
+        .iter()
+        .filter(|d| d.ok)
+        .cloned()
+        .map(|mut device| {
+            device.image = None;
+            device
+        })
+        .collect();
+    // Devices that have finished stay on the fast cadence rather than dropping
+    // to the idle one: a finished charge is precisely the state someone is
+    // waiting to see end, and the cable coming out is what ends it.
+    shared.charging.store(
+        snapshot.devices.iter().any(|d| d.charging),
+        Ordering::Release,
+    );
+    let finished: Vec<String> = finished
+        .into_iter()
+        .filter(|key| !shared.alerts.locked().hides(key))
+        .collect();
+    let toasted: Vec<String> = finished
+        .iter()
+        .filter(|key| !shared.alerts.locked().mutes(key))
+        .cloned()
+        .collect();
+    notify_full_charge(app, shared, snapshot, &toasted);
+    for device in &snapshot.devices {
+        let Some(key) = device.history_key.as_ref() else { continue };
+        let completed = finished.contains(key);
+        let rearm = rearms(device, completed);
+        if crate::webhook::first_finish(key, completed, rearm) {
+            crate::webhook::fire(shared, crate::webhook::ChargeEvent::Full, device);
+        }
+    }
+    let shown: Vec<&DeviceReading> =
+        eighty.iter().filter(|d| !crate::notify::is_hidden(shared, d, &snapshot.devices)).collect();
+    for device in &shown {
+        crate::webhook::fire(shared, crate::webhook::ChargeEvent::Eighty, device);
+    }
+    if shared.alerts.locked().notify_eighty {
+        for device in shown {
+            if !crate::notify::is_muted(shared, device, &snapshot.devices) {
+                notify_eighty(app, shared, device);
+            }
+        }
+    }
+}
+
+/// Whether this reading shows the device has run down off the cable.
+fn rearms(device: &DeviceReading, completed: bool) -> bool {
+    !device.unasked && full_can_rearm(device.percent, device.charging, completed)
+}
+
+/// What this poll's charges came to: history keys, and the devices at 80%.
+struct Judged {
+    finished: Vec<String>,
+    unplugged: Vec<String>,
+    eighty: Vec<DeviceReading>,
+}
+
+/// The part of `apply_charge_state` that needs no app to announce through.
+fn judge_charges(shared: &Shared, snapshot: &mut DeviceSnapshot, now: u64) -> Judged {
     let mut watch = shared.charge_watch.locked();
     let mut previous = shared.last_valid_percent.locked();
     let mut eighty_done = shared.eighty_notified.locked();
@@ -234,7 +303,9 @@ pub(crate) fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mu
                 previous.entry(key.clone()).or_insert(level);
             }
         }
-        let Some(percent) = device.percent.filter(|_| device.ok) else {
+        // Another source's word (see `unasked`) says nothing about the charge
+        // the device's own reader is following.
+        let Some(percent) = device.percent.filter(|_| device.ok && !device.unasked) else {
             continue;
         };
         let eligible = can_alert_for(device);
@@ -314,58 +385,7 @@ pub(crate) fn apply_charge_state(app: &AppHandle, shared: &Shared, snapshot: &mu
     drop(previous);
     drop(eighty_done);
 
-    apply_charge_history(app, shared, snapshot, &finished, &unplugged, now);
-
-    // `online` is a compatibility/tray view of the same records. Keep heavy
-    // Windows thumbnails only in `devices`, otherwise every IPC snapshot
-    // serializes the artwork twice.
-    snapshot.online = snapshot
-        .devices
-        .iter()
-        .filter(|d| d.ok)
-        .cloned()
-        .map(|mut device| {
-            device.image = None;
-            device
-        })
-        .collect();
-    // Devices that have finished stay on the fast cadence rather than dropping
-    // to the idle one: a finished charge is precisely the state someone is
-    // waiting to see end, and the cable coming out is what ends it.
-    shared.charging.store(
-        snapshot.devices.iter().any(|d| d.charging),
-        Ordering::Release,
-    );
-    let finished: Vec<String> = finished
-        .into_iter()
-        .filter(|key| !shared.alerts.locked().hides(key))
-        .collect();
-    let toasted: Vec<String> = finished
-        .iter()
-        .filter(|key| !shared.alerts.locked().mutes(key))
-        .cloned()
-        .collect();
-    notify_full_charge(app, shared, snapshot, &toasted);
-    for device in &snapshot.devices {
-        let Some(key) = device.history_key.as_ref() else { continue };
-        let completed = finished.contains(key);
-        let rearm = full_can_rearm(device.percent, device.charging, completed);
-        if crate::webhook::first_finish(key, completed, rearm) {
-            crate::webhook::fire(shared, crate::webhook::ChargeEvent::Full, device);
-        }
-    }
-    let shown: Vec<&DeviceReading> =
-        eighty.iter().filter(|d| !crate::notify::is_hidden(shared, d, &snapshot.devices)).collect();
-    for device in &shown {
-        crate::webhook::fire(shared, crate::webhook::ChargeEvent::Eighty, device);
-    }
-    if shared.alerts.locked().notify_eighty {
-        for device in shown {
-            if !crate::notify::is_muted(shared, device, &snapshot.devices) {
-                notify_eighty(app, shared, device);
-            }
-        }
-    }
+    Judged { finished, unplugged, eighty }
 }
 
 #[cfg(test)]
@@ -414,6 +434,51 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn mouse(percent: u8, charging: bool) -> DeviceReading {
+        DeviceReading::ok(crate::devices::Brand::new("logitech"), "PRO X2", "USB", percent, charging)
+    }
+
+    /// What G HUB says of the mouse while its own reader leaves it alone.
+    fn stand_in(percent: u8, charging: bool) -> DeviceReading {
+        DeviceReading { unasked: true, ..mouse(percent, charging) }
+    }
+
+    /// Finishes announced when these readings come in a minute apart.
+    fn finishes(readings: &[DeviceReading]) -> usize {
+        let shared = Shared::new();
+        let polls = readings.iter().zip(1u64..).map(|(reading, minute)| {
+            let mut snapshot = DeviceSnapshot {
+                devices: vec![reading.clone()],
+                online: Vec::new(),
+                updated_at_ms: 0,
+                primary: crate::devices::BatteryReading::from(reading),
+            };
+            judge_charges(&shared, &mut snapshot, minute * MINUTE).finished.len()
+        });
+        polls.sum()
+    }
+
+    #[test]
+    fn a_stand_in_a_point_higher_is_no_climb() {
+        let mut readings = vec![mouse(97, true), stand_in(98, true)];
+        readings.extend(vec![mouse(97, true); 60]);
+        assert_eq!(finishes(&readings), 0, "put on the cable at 97 and stood there");
+        readings[1] = mouse(98, true);
+        assert_eq!(finishes(&readings), 1, "a climb of its own does finish");
+    }
+
+    #[test]
+    fn a_finish_survives_a_stand_in_that_says_not_charging() {
+        let readings = [mouse(95, true), mouse(96, true), stand_in(96, false), mouse(96, false)];
+        assert_eq!(finishes(&readings), 1);
+    }
+
+    #[test]
+    fn a_stand_in_does_not_let_a_finish_be_told_twice() {
+        assert!(rearms(&mouse(94, false), false));
+        assert!(!rearms(&stand_in(94, false), false));
     }
 
     #[test]

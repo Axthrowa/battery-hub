@@ -398,6 +398,16 @@ pub const BUSY: &str = "the device is busy with another request";
 /// What `open` answers for a vendor that is being left alone (see `pause`).
 pub const PAUSED: &str = "a firmware update is running";
 
+/// What a vendor's pause was before `Pauses::pause`, for `Pauses::restore`.
+pub struct Earlier {
+    /// Its limit, when it was live.
+    until: Option<Instant>,
+    /// The limit that took its place.
+    replaced_by: Instant,
+    /// The updates now waited for, and what was known of each.
+    updates: Vec<(String, Option<bool>)>,
+}
+
 /// Vendors that are left alone while their own app flashes a device. A frame
 /// from here could disturb that, and a disturbed flash can leave the device
 /// unusable. The whole vendor, since a device and its receiver change their
@@ -415,13 +425,39 @@ impl Pauses {
         self.until.get(&vendor_id).is_some_and(|until| now < *until)
     }
 
-    fn pause(&mut self, vendor_id: u16, updates: &[String], for_: Duration, now: Instant) {
+    fn pause(&mut self, vendor_id: u16, updates: &[String], for_: Duration, now: Instant) -> Earlier {
         if !self.live(vendor_id, now) {
             // What a pause that ran out was waiting for is no news any more.
             self.resume(vendor_id);
         }
-        self.until.insert(vendor_id, now + for_);
-        self.updates.extend(updates.iter().map(|id| ((vendor_id, id.clone()), false)));
+        let replaced_by = now + for_;
+        Earlier {
+            until: self.until.insert(vendor_id, replaced_by),
+            replaced_by,
+            updates: updates
+                .iter()
+                .map(|id| (id.clone(), self.updates.insert((vendor_id, id.clone()), false)))
+                .collect(),
+        }
+    }
+
+    /// Take back a `pause` whose updates did not start. What was seen of any
+    /// update since then stays.
+    fn restore(&mut self, vendor_id: u16, earlier: Earlier) {
+        for (id, before) in earlier.updates {
+            let key = (vendor_id, id);
+            if self.updates.get(&key) == Some(&false) {
+                match before {
+                    Some(seen) => self.updates.insert(key, seen),
+                    None => self.updates.remove(&key),
+                };
+            }
+        }
+        if !self.updates.keys().any(|(vendor, _)| *vendor == vendor_id) {
+            self.resume(vendor_id);
+        } else if let Some(until) = earlier.until.filter(|_| self.until.get(&vendor_id) == Some(&earlier.replaced_by)) {
+            self.until.insert(vendor_id, until);
+        }
     }
 
     fn resume(&mut self, vendor_id: u16) {
@@ -432,9 +468,7 @@ impl Pauses {
     fn follow(&mut self, vendor_id: u16, update: &str, running: bool, for_: Duration, now: Instant) {
         let key = (vendor_id, update.to_string());
         if running {
-            if !self.live(vendor_id, now) {
-                self.pause(vendor_id, &[], for_, now);
-            }
+            self.pause(vendor_id, &[], for_, now);
             self.updates.insert(key, true);
         } else if self.updates.get(&key) == Some(&true) {
             self.updates.remove(&key);
@@ -457,17 +491,20 @@ fn paused(key: &str, until: &HashMap<u16, Instant>, now: Instant) -> bool {
 
 /// Open no device of this vendor until `updates` have run and ended (see
 /// `follow_update`), and for `for_` at most. A conversation that is already
-/// running goes on: `lease::wait_until_idle` waits for its end.
-pub fn pause(vendor_id: u16, updates: &[String], for_: Duration) {
-    pauses().pause(vendor_id, updates, for_, Instant::now());
+/// running goes on: `lease::wait_until_idle` waits for its end. When the
+/// updates do not start after all, give the answer to `restore_pause`.
+pub fn pause(vendor_id: u16, updates: &[String], for_: Duration) -> Earlier {
+    pauses().pause(vendor_id, updates, for_, Instant::now())
 }
 
-pub fn resume(vendor_id: u16) {
-    pauses().resume(vendor_id);
+/// Leave the vendor's pause as it was before `pause`, also when there was none.
+pub fn restore_pause(vendor_id: u16, earlier: Earlier) {
+    pauses().restore(vendor_id, earlier);
 }
 
 /// Note whether the vendor's app says this update runs. One that nobody here
-/// started begins a pause. The pause ends when every update it waits for was
+/// started begins a pause, and each time it is seen running the pause lasts
+/// `for_` from then. The pause ends when every update it waits for was
 /// seen running and then not: right after the start the app may still say the
 /// update is only ready.
 pub fn follow_update(vendor_id: u16, update: &str, running: bool, for_: Duration) {
@@ -569,11 +606,11 @@ mod open_tests {
     #[test]
     fn a_paused_vendor_is_not_opened_and_leaves_no_lease_behind() {
         let path = cr"\\?\hid#vid_fe11&pid_0001&mi_00#1#{guid}";
-        pause(0xFE11, &["dev1".into()], Duration::from_secs(60));
+        let earlier = pause(0xFE11, &["dev1".into()], Duration::from_secs(60));
         assert_eq!(open(path).err().as_deref(), Some(PAUSED));
         assert!(is_paused(path) && vendor_paused(0xFE11) && !vendor_paused(0xFE12));
         assert!(lease::wait_until_idle(0xFE11, Duration::ZERO));
-        resume(0xFE11);
+        restore_pause(0xFE11, earlier);
         assert!(!is_paused(path));
     }
 
@@ -676,11 +713,35 @@ mod pause_tests {
         pauses.follow(LOGITECH_VID, "dev1", true, LIMIT, now);
         assert!(pauses.live(LOGITECH_VID, now));
         pauses.follow(LOGITECH_VID, "dev1", true, LIMIT, now + LIMIT / 2);
-        assert!(!pauses.live(LOGITECH_VID, now + LIMIT), "looking at it does not move the limit");
-        pauses.follow(LOGITECH_VID, "dev1", true, LIMIT, now + LIMIT);
-        assert!(pauses.live(LOGITECH_VID, now + LIMIT), "still running past the limit");
+        assert!(pauses.live(LOGITECH_VID, now + LIMIT), "the limit counts from when it was last seen running");
+        assert!(!pauses.live(LOGITECH_VID, now + LIMIT / 2 + LIMIT));
         pauses.follow(LOGITECH_VID, "dev1", false, LIMIT, now + LIMIT);
         assert!(!pauses.live(LOGITECH_VID, now + LIMIT));
+    }
+
+    #[test]
+    fn a_start_that_did_not_happen_leaves_the_earlier_pause_as_it_was() {
+        let now = Instant::now();
+        let later = now + LIMIT / 2;
+        let mut pauses = started(&["dev1", "dev2"], now);
+        pauses.follow(LOGITECH_VID, "dev1", true, LIMIT, now);
+        let (until, updates) = (pauses.until.clone(), pauses.updates.clone());
+        let earlier = pauses.pause(LOGITECH_VID, &["dev1".into(), "dev3".into()], LIMIT, later);
+        pauses.restore(LOGITECH_VID, earlier);
+        assert_eq!((&pauses.until, &pauses.updates), (&until, &updates));
+
+        // What was learned while the start was being tried is kept.
+        let earlier = pauses.pause(LOGITECH_VID, &["dev3".into()], LIMIT, later);
+        pauses.follow(LOGITECH_VID, "dev3", true, LIMIT, later + Duration::from_secs(1));
+        pauses.restore(LOGITECH_VID, earlier);
+        assert!(pauses.live(LOGITECH_VID, now + LIMIT), "it runs after all");
+
+        let mut pauses = started(&["dev1"], now);
+        pauses.follow(LOGITECH_VID, "dev1", true, LIMIT, now);
+        let earlier = pauses.pause(LOGITECH_VID, &["dev3".into()], LIMIT, later);
+        pauses.follow(LOGITECH_VID, "dev1", false, LIMIT, later);
+        pauses.restore(LOGITECH_VID, earlier);
+        assert!(!pauses.live(LOGITECH_VID, later), "the update it waited for ended meanwhile");
     }
 }
 

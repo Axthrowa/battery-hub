@@ -29,8 +29,9 @@ const ADDRESS: &str = "127.0.0.1:9010";
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
 const ANSWER_TIMEOUT: Duration = Duration::from_millis(1500);
 
-/// The longest Logitech devices are left alone for one update. It ends sooner
-/// when `firmware` sees the update end; nobody looks with the window closed.
+/// How long Logitech devices are left alone after an update was started or last
+/// seen running. It ends sooner when `firmware` sees the update end; nobody
+/// looks with the window closed.
 pub const FLASH_LIMIT: Duration = Duration::from_secs(10 * 60);
 const IN_PROGRESS: &str = "STATE_IN_PROGRESS";
 
@@ -300,8 +301,7 @@ fn ask_to_start(ids: &[String]) -> Start {
 fn start_paused(vendor_id: u16, updates: &[String], wait: Duration, start: impl FnOnce() -> Start) -> Result<(), String> {
     // A pause from before is another update's, or an earlier try at this one.
     // Failing here does not mean that one is not running.
-    let earlier = hid::vendor_paused(vendor_id);
-    hid::pause(vendor_id, updates, FLASH_LIMIT);
+    let earlier = hid::pause(vendor_id, updates, FLASH_LIMIT);
     let outcome = if lease::wait_until_idle(vendor_id, wait) {
         start()
     } else {
@@ -310,9 +310,7 @@ fn start_paused(vendor_id: u16, updates: &[String], wait: Duration, start: impl 
     match outcome {
         Start::Started => Ok(()),
         Start::Not(why) => {
-            if !earlier {
-                hid::resume(vendor_id);
-            }
+            hid::restore_pause(vendor_id, earlier);
             Err(why.into())
         }
         Start::Unanswered => {
@@ -432,6 +430,16 @@ mod tests {
         // Trying again and being refused says nothing about the first one.
         assert!(start(0xFE23, Start::Not("G HUB refused to start the update")).is_err());
         assert!(hid::vendor_paused(0xFE23));
+    }
+
+    #[test]
+    fn a_refused_start_does_not_keep_the_pause_of_another_update() {
+        let vendor = 0xFE25;
+        hid::follow_update(vendor, "a", true, FLASH_LIMIT);
+        assert!(start_paused(vendor, &["b".into()], Duration::ZERO, || Start::Not("refused")).is_err());
+        assert!(hid::vendor_paused(vendor), "the other one is still being flashed");
+        hid::follow_update(vendor, "a", false, FLASH_LIMIT);
+        assert!(!hid::vendor_paused(vendor));
     }
 
     #[test]

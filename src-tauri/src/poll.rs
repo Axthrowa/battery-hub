@@ -57,28 +57,30 @@ fn is_logitech(device: &DeviceReading) -> bool {
 /// device its own reader leaves alone. Another source reads a point higher or
 /// lower and goes by another id, which would look like a charge that finished
 /// or a second low battery.
-fn mark_unasked(snapshot: &mut DeviceSnapshot) {
-    for device in snapshot.devices.iter_mut().filter(|device| is_logitech(device)) {
-        device.unasked = true;
+///
+/// Windows may name a Bluetooth device without its maker. One that was `here`
+/// as a Logitech by the same name is that device.
+fn mark_unasked(snapshot: &mut DeviceSnapshot, here: &[DeviceReading]) {
+    for device in &mut snapshot.devices {
+        device.unasked = is_logitech(device)
+            || (device.brand_label == devices::Brand::generic().label()
+                && here.iter().any(|known| known.product.eq_ignore_ascii_case(&device.product)));
     }
 }
 
-/// The snapshot for whoever acts on a device leaving. While Logitech devices
-/// are `paused`, the ones that were `here` still are: they were not asked.
+/// The snapshot for whoever acts on a device coming or leaving. While Logitech
+/// devices are `paused`, the ones that were `here` still are: they were not
+/// asked. What another source says meanwhile is left out, since it may name
+/// the same device differently and would look like a second one.
 fn still_here(here: &mut Vec<DeviceReading>, snapshot: &DeviceSnapshot, paused: bool) -> DeviceSnapshot {
-    let among = |list: &[DeviceReading], device: &DeviceReading| list.iter().any(|d| d.history_key == device.history_key);
-    if !paused {
-        here.clear();
-    }
-    for device in snapshot.online.iter().filter(|device| is_logitech(device)) {
-        if !among(here, device) {
-            here.push(device.clone());
-        }
-    }
     let mut out = snapshot.clone();
-    for device in here.iter().filter(|device| !among(&snapshot.online, device)) {
-        out.devices.push(device.clone());
-        out.online.push(device.clone());
+    if paused {
+        out.devices.retain(|device| !(device.ok && device.unasked));
+        out.online.retain(|device| !device.unasked);
+        out.devices.extend(here.iter().cloned());
+        out.online.extend(here.iter().cloned());
+    } else {
+        *here = snapshot.online.iter().filter(|device| is_logitech(device)).cloned().collect();
     }
     out
 }
@@ -118,7 +120,7 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
         name_system_battery(&shared, &mut snapshot);
         let paused = paused || vendor_paused(LOGITECH_VID);
         if paused {
-            mark_unasked(&mut snapshot);
+            mark_unasked(&mut snapshot, &logitech_here);
         }
         apply_charge_state(&app, &shared, &mut snapshot);
         devices::plausibility::apply(&mut snapshot, true);
@@ -169,11 +171,12 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
             let _ = app.emit(EVENT_DEVICES, &snapshot);
         }
 
-        let fresh = newly_connected(&mut shared.last_seen_ms.locked(), &shown.online, now_ms());
+        let present_shown = crate::notify::shown(&shared, &present);
+        let fresh = newly_connected(&mut shared.last_seen_ms.locked(), &present_shown.online, now_ms());
         for device in &fresh {
             crate::webhook::fire(&shared, crate::webhook::ChargeEvent::Connected, device);
         }
-        crate::webhook::track_presence(&shared, &crate::notify::shown(&shared, &present).online);
+        crate::webhook::track_presence(&shared, &present_shown.online);
         if !fresh.is_empty() {
             notify_connected(&app, &shared, &fresh);
         }
@@ -254,44 +257,104 @@ fn wait_for_next_poll(shared: &Shared, poll_started: Instant) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::history::charge_history_key;
     use crate::notify::can_alert_for;
 
     fn snapshot_of(devices: Vec<DeviceReading>) -> DeviceSnapshot {
         let online = devices.iter().filter(|d| d.ok).cloned().collect();
-        DeviceSnapshot { devices, online, updated_at_ms: 0, primary: devices::BatteryReading::from(&mouse("logitech", 50)) }
+        DeviceSnapshot { devices, online, updated_at_ms: 0, primary: devices::BatteryReading::from(&own()) }
     }
 
-    fn mouse(brand: &str, percent: u8) -> DeviceReading {
-        let mut reading = DeviceReading::ok(devices::Brand::new(brand), format!("{brand} mouse"), "2.4 GHz", percent, false);
-        reading.history_key = Some(format!("model:{brand}:mouse"));
-        reading
+    fn headset(name: &str, transport: &str) -> DeviceReading {
+        DeviceReading::ok(devices::Brand::classify("", name), name, transport, 60, false).of_kind(devices::DeviceKind::Headset)
+    }
+
+    /// The same headset as its own reader and as G HUB name it.
+    fn own() -> DeviceReading {
+        headset("Logitech G522 LIGHTSPEED", "2.4 GHz").measured_on(LOGITECH_VID, 0x0B18)
+    }
+
+    fn by_ghub() -> DeviceReading {
+        DeviceReading { brand_label: "Logitech".into(), ..headset("G522 LIGHTSPEED", "G HUB") }
+    }
+
+    /// Who is told that devices come and go, fed as the poll loop feeds them.
+    #[derive(Default)]
+    struct Told {
+        here: Vec<DeviceReading>,
+        last_seen: std::collections::HashMap<String, u64>,
+        webhook: std::collections::HashMap<String, (String, u8)>,
+        audio: crate::audio::AudioSwitch,
+    }
+
+    impl Told {
+        /// One poll: the devices that came, and those that left for the
+        /// webhook and for the audio switch.
+        fn poll(&mut self, paused: bool, devices: &[DeviceReading]) -> (usize, usize, usize) {
+            let mut snapshot = snapshot_of(devices.to_vec());
+            if paused {
+                mark_unasked(&mut snapshot, &self.here);
+            }
+            let keys: Vec<String> = snapshot.devices.iter().map(|d| charge_history_key(d, &snapshot.devices)).collect();
+            for (device, key) in snapshot.devices.iter_mut().zip(keys) {
+                device.history_key = Some(key);
+            }
+            snapshot.online = snapshot.devices.iter().filter(|d| d.ok).cloned().collect();
+            let present = still_here(&mut self.here, &snapshot, paused);
+            assert_eq!(present.devices.len(), present.online.len());
+            let came = newly_connected(&mut self.last_seen, &present.online, 1).len();
+            let online: Vec<_> = present.online.iter().map(|d| (d.history_key.clone().unwrap(), d.product.clone())).collect();
+            let left = crate::webhook::note_presence(&mut self.webhook, &online).len();
+            let keys: Vec<String> = online.into_iter().map(|(key, _)| key).collect();
+            (came, left, self.audio.observe(&keys).1.len())
+        }
+    }
+
+    #[test]
+    fn a_stand_in_under_another_name_is_no_second_device() {
+        let mut told = Told::default();
+        assert_eq!(told.poll(false, &[own()]), (1, 0, 0));
+        for _ in 0..5 {
+            assert_eq!(told.poll(true, &[by_ghub()]), (0, 0, 0));
+        }
+        for _ in 0..3 {
+            assert_eq!(told.poll(true, &[]), (0, 0, 0), "nobody answers for it, and nobody asked it");
+        }
+        for _ in 0..3 {
+            assert_eq!(told.poll(false, &[own()]), (0, 0, 0));
+        }
+    }
+
+    #[test]
+    fn who_left_during_the_update_is_told_after_it() {
+        let mut told = Told::default();
+        let razer = headset("Razer BlackShark", "2.4 GHz");
+        told.poll(false, &[own()]);
+        assert_eq!(told.poll(true, std::slice::from_ref(&razer)), (1, 0, 0), "other makes are asked as ever");
+        told.poll(true, &[]);
+        assert_eq!(told.poll(true, &[]), (0, 1, 1));
+        told.poll(false, &[]);
+        assert_eq!(told.poll(false, &[]), (0, 1, 1));
     }
 
     #[test]
     fn a_stand_in_reading_during_an_update_is_shown_but_not_judged() {
-        let mut snapshot = snapshot_of(vec![mouse("logitech", 3), mouse("razer", 3)]);
-        mark_unasked(&mut snapshot);
-        assert_eq!(snapshot.devices[0].percent, Some(3));
-        assert!(!can_alert_for(&snapshot.devices[0]), "no alert, sample or charge history");
-        assert!(can_alert_for(&snapshot.devices[1]));
+        // Windows names a Bluetooth mouse by its model, without the maker.
+        let windows = headset("MX Master 3S", "Bluetooth");
+        assert_eq!(windows.brand_label, "Device");
+        let mine = DeviceReading { brand_label: "Logitech".into(), ..windows.clone() };
+        let mut snapshot = snapshot_of(vec![by_ghub(), windows, headset("Razer BlackShark", "2.4 GHz")]);
+        mark_unasked(&mut snapshot, &[mine]);
+        assert_eq!(snapshot.devices[0].percent, Some(60));
+        let judged: Vec<bool> = snapshot.devices.iter().map(can_alert_for).collect();
+        assert_eq!(judged, [false, false, true], "no alert, sample or charge history");
     }
 
     #[test]
-    fn a_device_not_asked_during_an_update_has_not_left() {
-        let keys = |s: &DeviceSnapshot| s.online.iter().filter_map(|d| d.history_key.clone()).collect::<Vec<_>>();
-        let (logitech, razer) = ("model:logitech:mouse".to_string(), "model:razer:mouse".to_string());
+    fn a_radio_of_its_own_does_not_leave_with_the_readings() {
         let mut here = Vec::new();
-        let all = snapshot_of(vec![mouse("logitech", 50), mouse("razer", 50)]);
-        let none = snapshot_of(Vec::new());
-        assert_eq!(keys(&still_here(&mut here, &all, false)), [logitech.clone(), razer]);
-        for _ in 0..5 {
-            let seen = still_here(&mut here, &none, true);
-            assert_eq!(keys(&seen), vec![logitech.clone()], "the Razer mouse was asked and did leave");
-            assert!(seen.devices.iter().any(|d| d.present), "nor did its radio");
-        }
-        let seen = still_here(&mut here, &all, true);
-        assert_eq!(keys(&seen).iter().filter(|key| **key == logitech).count(), 1, "not twice when G HUB answers for it");
-        assert!(keys(&still_here(&mut here, &none, false)).is_empty(), "after the update silence counts again");
+        still_here(&mut here, &snapshot_of(vec![own()]), false);
+        assert!(still_here(&mut here, &snapshot_of(Vec::new()), true).devices.iter().any(|d| d.present));
     }
 
     #[test]
