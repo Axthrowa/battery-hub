@@ -35,12 +35,13 @@ pub(super) fn read_matching(
     read_answer_as(dev, report_id, device_index, feature_index, (fn_id << 4) | SW_ID, timeout_ms).ok().flatten()
 }
 
-/// Whether an error frame says the device could not be reached or was busy,
-/// which is no answer from it: the HID++ 1.0 codes a receiver sends for a
-/// device that is off the link (connect failed, busy, unknown device,
-/// resource error), and HID++ 2.0 "busy".
-fn is_transient_error(marker: u8, code: Option<&u8>) -> bool {
-    matches!((marker, code), (0x8F, Some(0x04 | 0x07 | 0x08 | 0x09)) | (0xFF, Some(0x08)))
+/// Whether an error frame says the device does not know the call or what it was
+/// asked for: invalid sub-ID, address, value or parameter in HID++ 1.0; invalid
+/// argument, out of range, invalid feature or function, unsupported in 2.0.
+/// The other codes are trouble (busy, a hardware fault, a receiver answering
+/// for a device that is off the link) and say nothing about what it has.
+fn is_refusal(marker: u8, code: Option<&u8>) -> bool {
+    matches!((marker, code), (0x8F, Some(0x01..=0x03 | 0x0B)) | (0xFF, Some(0x02 | 0x03 | 0x06 | 0x07 | 0x09)))
 }
 
 /// Wait for the reply to one call, identified by its whole third byte
@@ -89,7 +90,7 @@ pub(in crate::devices) fn read_answer_as(
         // else's (another program on the same receiver) is not our answer.
         if matches!(function_at, 0x8F | 0xFF) {
             if at == device_index && call_at == feature_index && body.get(3) == Some(&call) {
-                return if is_transient_error(function_at, body.get(4)) { Err(()) } else { Ok(None) };
+                return if is_refusal(function_at, body.get(4)) { Ok(None) } else { Err(()) };
             }
             continue;
         }

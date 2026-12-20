@@ -90,6 +90,9 @@ pub struct Features {
     polling_choices: Vec<u16>,
     /// The main firmware, as the device reports it ("RQM 68.01.B0012").
     pub firmware: Option<String>,
+    /// Firmware, analog limits or a list went unanswered and is missing or
+    /// short here. Every index is known all the same.
+    pub incomplete: bool,
 }
 
 /// One `0x0003` getFwInfo reply as text: the entity type (0 = the main
@@ -131,7 +134,13 @@ fn firmware_version(dev: &HidDevice, index: u8, feature: u8) -> Result<Option<St
 
 impl Features {
     pub fn is_empty(&self) -> bool {
-        self.dpi.is_none() && self.rate.is_none() && self.analog.is_none()
+        self.dpi.is_none() && self.rate.is_none() && self.analog.is_none_or(|analog| analog.buttons == 0)
+    }
+
+    /// Whether these were learned from a different mouse than `other`. Indices
+    /// are always known; the rest counts only if both are complete.
+    pub fn is_other_mouse(&self, other: &Features) -> bool {
+        self.places() != other.places() || (!self.incomplete && !other.incomplete && self != other)
     }
 
     /// Where each setting lives, as (feature ID, index).
@@ -232,17 +241,26 @@ fn decode_dpi_list(bytes: &[u8]) -> Vec<u16> {
     list
 }
 
-fn dpi_choices(dev: &HidDevice, index: u8, feature: DpiFeature) -> Result<Vec<u16>, &'static str> {
+/// The value of a read the settings can do without: silence leaves it empty
+/// and the features incomplete.
+fn optional<T: Default>(read: Result<T, &'static str>, incomplete: &mut bool) -> T {
+    read.unwrap_or_else(|_| {
+        *incomplete = true;
+        T::default()
+    })
+}
+
+fn dpi_choices(dev: &HidDevice, index: u8, feature: DpiFeature, incomplete: &mut bool) -> Vec<u16> {
     let mut bytes = Vec::new();
     match feature {
         DpiFeature::Adjustable(f) => {
-            if let Some(reply) = ask(dev, index, f, 1, &[0])? {
+            if let Some(reply) = optional(ask(dev, index, f, 1, &[0]), incomplete) {
                 bytes.extend_from_slice(reply.get(1..).unwrap_or_default());
             }
         }
         DpiFeature::Extended(f) => {
             for page in 0..MAX_DPI_PAGES {
-                let Some(reply) = ask(dev, index, f, 2, &[0, 0, page])? else {
+                let Some(reply) = optional(ask(dev, index, f, 2, &[0, 0, page]), incomplete) else {
                     break;
                 };
                 bytes.extend_from_slice(reply.get(3..).unwrap_or_default());
@@ -252,7 +270,7 @@ fn dpi_choices(dev: &HidDevice, index: u8, feature: DpiFeature) -> Result<Vec<u1
             }
         }
     }
-    Ok(decode_dpi_list(&bytes))
+    decode_dpi_list(&bytes)
 }
 
 fn rate_choices(dev: &HidDevice, index: u8, feature: RateFeature) -> Result<Vec<u16>, &'static str> {
@@ -284,23 +302,24 @@ fn rate_choices(dev: &HidDevice, index: u8, feature: RateFeature) -> Result<Vec<
 
 /// Capabilities: [flags, buttons, max actuation << 2, max rapid trigger << 2,
 /// max haptics << 2]. A zero maximum falls back to the documented default.
-fn analog_limits(dev: &HidDevice, index: u8, feature: u8) -> Result<Option<Analog>, &'static str> {
-    let caps = ask(dev, index, feature, 0, &[])?.unwrap_or_default();
+/// Without an answer there are no buttons to show or change, but the index
+/// is still known.
+fn analog_limits(dev: &HidDevice, index: u8, feature: u8, incomplete: &mut bool) -> Analog {
+    let caps = optional(ask(dev, index, feature, 0, &[]), incomplete).unwrap_or_default();
     let max = |at: usize, default: u8| caps.get(at).map(|b| b >> 2).filter(|v| *v > 0).unwrap_or(default);
-    let buttons = caps.get(1).copied().unwrap_or(0).min(ANALOG_USER_BUTTONS);
-    Ok((buttons > 0).then(|| Analog {
+    Analog {
         feature,
-        buttons,
+        buttons: caps.get(1).copied().unwrap_or(0).min(ANALOG_USER_BUTTONS),
         max_actuation: max(2, 10),
         max_rapid_trigger: max(3, 5),
         max_haptics: max(4, 5),
-    }))
+    }
 }
 
 /// Look up where the settings live. An empty result means the device has no
-/// adjustable sensor (a keyboard, a headset) and is not asked again. One call
-/// left unanswered is an error for the whole: a missing feature or a short
-/// list would pass for a different mouse.
+/// adjustable sensor (a keyboard, a headset) and is not asked again. A lookup
+/// left unanswered is an error for the whole, so a feature is never missing by
+/// accident; the reads after it only leave the result `incomplete`.
 pub fn features(dev: &HidDevice, index: u8) -> Result<Features, &'static str> {
     // A late reply to an earlier lookup looks exactly like an answer, so every
     // index is confirmed against the mouse's own list (FeatureSet 0x0001,
@@ -316,8 +335,9 @@ pub fn features(dev: &HidDevice, index: u8) -> Result<Features, &'static str> {
         let found = locate(dev, index, id)?;
         Ok(listed(id, found)?.then_some(found))
     };
+    let mut incomplete = false;
     let firmware = match find(FEAT_FIRMWARE_INFO)? {
-        Some(feature) => firmware_version(dev, index, feature)?,
+        Some(feature) => optional(firmware_version(dev, index, feature), &mut incomplete),
         None => None,
     };
     let dpi = match find(FEAT_EXTENDED_DPI)? {
@@ -328,13 +348,11 @@ pub fn features(dev: &HidDevice, index: u8) -> Result<Features, &'static str> {
         Some(f) => Some(RateFeature::Extended(f)),
         None => find(FEAT_REPORT_RATE)?.map(RateFeature::Milliseconds),
     };
-    let analog = match find(FEAT_ANALOG_BUTTONS)? {
-        Some(feature) => analog_limits(dev, index, feature)?,
-        None => None,
-    };
+    let analog = find(FEAT_ANALOG_BUTTONS)?.map(|feature| analog_limits(dev, index, feature, &mut incomplete));
     if dpi.is_none() && rate.is_none() && analog.is_none() {
         return Ok(Features {
             firmware,
+            incomplete,
             ..Features::default()
         });
     }
@@ -343,9 +361,12 @@ pub fn features(dev: &HidDevice, index: u8) -> Result<Features, &'static str> {
         rate,
         analog,
         onboard: find(FEAT_ONBOARD_PROFILES)?,
-        dpi_ranges: dpi.map(|f| dpi_choices(dev, index, f)).transpose()?.map(|list| compress(&list)).unwrap_or_default(),
-        polling_choices: rate.map(|f| rate_choices(dev, index, f)).transpose()?.unwrap_or_default(),
+        dpi_ranges: dpi.map(|f| compress(&dpi_choices(dev, index, f, &mut incomplete))).unwrap_or_default(),
+        polling_choices: rate
+            .map(|f| optional(rate_choices(dev, index, f), &mut incomplete))
+            .unwrap_or_default(),
         firmware,
+        incomplete,
     })
 }
 
@@ -633,11 +654,48 @@ mod tests {
     #[test]
     fn a_refusal_is_an_answer_and_an_unreachable_mouse_is_not() {
         // (error marker, code, whether the mouse itself said no)
-        for (marker, code, refused) in [(0xFF, 9, true), (0xFF, 8, false), (0x8F, 1, true), (0x8F, 9, false)] {
+        let refusals = [(0xFF, 2), (0xFF, 6), (0xFF, 9), (0x8F, 1)].map(|(marker, code)| (marker, code, true));
+        let troubles = [(0xFF, 1), (0xFF, 4), (0xFF, 5), (0xFF, 8), (0x8F, 9)].map(|(marker, code)| (marker, code, false));
+        for (marker, code, refused) in refusals.into_iter().chain(troubles) {
             let (dev, _) = HidDevice::fake(move |f| Some(vec![f[0], f[1], marker, f[2], f[3], code]));
             let expected = if refused { Ok(0) } else { Err(NO_ANSWER) };
             assert_eq!(locate(&dev, 1, FEAT_ONBOARD_PROFILES), expected, "{marker:02X} {code}");
         }
+    }
+
+    #[test]
+    fn what_went_unanswered_is_no_other_mouse() {
+        let full = Features { onboard: Some(7), polling_choices: vec![1000], ..Default::default() };
+        let cut = Features { polling_choices: Vec::new(), incomplete: true, ..full.clone() };
+        assert!(!full.is_other_mouse(&cut) && !cut.is_other_mouse(&full));
+        assert!(full.is_other_mouse(&Features { polling_choices: vec![500], ..full.clone() }));
+        assert!(full.is_other_mouse(&Features { onboard: Some(8), ..cut }));
+    }
+
+    #[test]
+    fn a_dpi_list_cut_short_keeps_the_pages_that_came() {
+        let (dev, _) = HidDevice::fake(|frame| {
+            let mut reply = frame.to_vec();
+            match (frame[2], frame[3] >> 4) {
+                (0, 0) => reply[4] = match u16::from_be_bytes([frame[4], frame[5]]) {
+                    FEAT_FEATURE_SET => 1,
+                    FEAT_EXTENDED_DPI => 9,
+                    _ => 0,
+                },
+                (1, 1) => {
+                    let id = if frame[4] == 9 { FEAT_EXTENDED_DPI } else { FEAT_FEATURE_SET };
+                    reply[4..6].copy_from_slice(&id.to_be_bytes());
+                }
+                // 100 to 1600 in steps of 50, repeated so the page has no end mark.
+                (9, 2) if frame[6] == 0 => reply[7..].copy_from_slice(&[0, 100, 0xE0, 50, 6, 64].repeat(3)[..13]),
+                (9, 2) => return None,
+                _ => {}
+            }
+            Some(reply)
+        });
+        let features = features(&dev, 1).unwrap();
+        assert_eq!(features.dpi_ranges.first(), Some(&[100, 1600, 50]));
+        assert!(features.incomplete);
     }
 
     #[test]

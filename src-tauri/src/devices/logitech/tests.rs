@@ -30,8 +30,9 @@ fn equal_collections_of_one_device_are_not_two_receivers() {
     assert_eq!(best_path(interfaces.clone()), Ok(interfaces[0].1.clone()));
 }
 
-/// A mouse at 1600 DPI with Adjustable DPI at `dpi_at` and onboard profiles at
-/// 7, which takes the return to onboard mode without ever answering it.
+/// A mouse at 1600 DPI and 1000 Hz with Adjustable DPI at `dpi_at`, firmware
+/// info at 2, analog buttons at 5, report rate at 8 and onboard profiles at 7,
+/// which takes the return to onboard mode without ever answering it.
 fn scripted(dpi_at: u8) -> (HidDevice, Sent) {
     scripted_with(dpi_at, 7, |_| false)
 }
@@ -43,7 +44,8 @@ fn scripted_with(
     onboard_at: u8,
     mut lost: impl FnMut(&[u8]) -> bool + Send + 'static,
 ) -> (HidDevice, Sent) {
-    let features = [(0x0001u16, 1), (0x2201, dpi_at), (0x8100, onboard_at)];
+    let features =
+        [(0x0001u16, 1), (0x0003, 2), (0x1B0C, 5), (0x8060, 8), (0x2201, dpi_at), (0x8100, onboard_at)];
     HidDevice::fake(move |frame| {
         if lost(frame) {
             return None;
@@ -58,6 +60,10 @@ fn scripted_with(
                 let id = features.iter().find(|(_, at)| *at == frame[4]).map_or(0, |(id, _)| *id);
                 reply[4..6].copy_from_slice(&id.to_be_bytes());
             }
+            (2, 0) => reply[4] = 1,
+            (2, 1) => reply[4..12].copy_from_slice(&[0, b'R', b'Q', b'M', 0x68, 0x01, 0, 0x12]),
+            (5, 0) => reply[5] = 2,
+            (8, 0 | 1) => reply[4] = 1,
             (7, 1) if frame[4] == 1 => return None,
             (at, 1) if at == dpi_at => reply[5..9].copy_from_slice(&[0x03, 0x20, 0x06, 0x40]),
             (at, 2) if at == dpi_at => reply[5..7].copy_from_slice(&[0x06, 0x40]),
@@ -133,9 +139,58 @@ fn a_change_chosen_for_another_mouse_is_refused() {
 }
 
 #[test]
+fn a_change_chosen_before_a_replug_is_refused_on_another_mouse() {
+    let dpi = MouseChange { dpi: Some(800), ..Default::default() };
+    let onboard = MouseChange { onboard: true, ..Default::default() };
+    for (index, change) in [(14, dpi.clone()), (15, onboard)] {
+        let key = choose_800_dpi(&scripted(9).0, index);
+        feature_cache().lock().unwrap().remove(&key);
+        let (other, sent) = scripted(10);
+        assert_eq!(change_settings(&other, 0xC54D, index, &change), Err(logitech_config::TABLE_CHANGED.into()));
+        assert_eq!(last_config(&key), None, "the old mouse's settings are not shown any more");
+        let setters = [(10, 3), (7, 1)];
+        assert!(sent.lock().unwrap().iter().all(|f| !setters.contains(&(f[2], f[3] >> 4))));
+        assert!(change_settings(&other, 0xC54D, index, &dpi).is_ok(), "trying again is meant for this mouse");
+    }
+}
+
+#[test]
+fn a_mouse_that_never_answers_an_optional_read_keeps_its_settings() {
+    // Firmware info, the analog capabilities, the rate list.
+    for (index, silent) in [(16, (2, 0)), (17, (5, 0)), (18, (8, 0))] {
+        let key = choose_800_dpi(&scripted(9).0, index);
+        feature_cache().lock().unwrap().remove(&key);
+        let (dev, sent) = scripted_with(9, 7, move |f| (f[2], f[3] >> 4) == silent);
+        let config = mouse_config(&dev, 0xC54D, index).unwrap();
+        assert_eq!((config.dpi, config.polling_hz, config.volatile), (Some(1600), Some(1000), true));
+        assert!(sent.lock().unwrap().iter().all(|f| (f[2], f[3] >> 4) != (9, 3)), "no re-apply from a partial look");
+        assert!(wanted().lock().unwrap().contains_key(&key));
+
+        let dpi = MouseChange { dpi: Some(800), ..Default::default() };
+        assert!(change_settings(&dev, 0xC54D, index, &dpi).is_ok());
+        assert!(sent.lock().unwrap().iter().any(|f| (f[2], f[3] >> 4) == (9, 3)));
+        assert!(wanted().lock().unwrap().contains_key(&key));
+
+        let rate = MouseChange { polling_hz: Some(1000), ..Default::default() };
+        let refused = change_settings(&dev, 0xC54D, index, &rate).is_err();
+        assert_eq!(refused, silent == (8, 0), "a rate is refused only without the list to check it against");
+    }
+}
+
+#[test]
+fn a_choice_on_an_incomplete_look_is_tied_to_the_full_one() {
+    let key = choose_800_dpi(&scripted_with(9, 7, |f| f[2] == 2).0, 19);
+    assert!(wanted().lock().unwrap()[&key].features.incomplete);
+    feature_cache().lock().unwrap().remove(&key);
+    let (dev, _) = scripted(9);
+    mouse_config(&dev, 0xC54D, 19);
+    assert_eq!(wanted().lock().unwrap()[&key].features, logitech_config::features(&dev, 19).unwrap());
+}
+
+#[test]
 fn one_lost_reply_while_relearning_costs_nothing_the_user_chose() {
-    // The onboard lookup and the DPI list: a missing feature and a short list.
-    for (index, lost) in [(10, [0x00, 0x00, 0x81]), (11, [0x09, 0x01, 0x00])] {
+    // The onboard lookup, without which nothing is read, and the DPI list.
+    for (index, lost, shown) in [(10, [0x00, 0x00, 0x81], 800), (11, [0x09, 0x01, 0x00], 1600)] {
         let key = choose_800_dpi(&scripted(9).0, index);
         feature_cache().lock().unwrap().remove(&key);
         let mut left = 1;
@@ -145,7 +200,7 @@ fn one_lost_reply_while_relearning_costs_nothing_the_user_chose() {
             drop
         });
         let set_800 = |sent: &Sent| sent.lock().unwrap().iter().any(|f| f[2] == 9 && f[3] >> 4 == 3 && f[5..7] == [0x03, 0x20]);
-        assert_eq!(mouse_config(&dev, 0xC54D, index).and_then(|c| c.dpi), Some(800), "the last settings stay shown");
+        assert_eq!(mouse_config(&dev, 0xC54D, index).and_then(|c| c.dpi), Some(shown));
         assert!(wanted().lock().unwrap().contains_key(&key));
         assert!(!set_800(&sent), "not re-applied through half a table");
 
@@ -154,6 +209,9 @@ fn one_lost_reply_while_relearning_costs_nothing_the_user_chose() {
         assert!(sent.lock().unwrap().is_empty(), "asked again later, not on every poll");
 
         feature_cache().lock().unwrap().get_mut(&key).unwrap().1 = Instant::now() - EMPTY_FEATURES_RETRY;
+        if let Some((_, at)) = config_cache().lock().unwrap().get_mut(&key) {
+            *at = Instant::now() - CONFIG_TTL;
+        }
         mouse_config(&dev, 0xC54D, index);
         assert!(set_800(&sent));
         assert!(wanted().lock().unwrap().contains_key(&key));

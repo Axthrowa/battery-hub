@@ -492,16 +492,23 @@ fn wanted() -> &'static Mutex<HashMap<Slot, Wanted>> {
 
 const REAPPLY_GAP: Duration = Duration::from_secs(60);
 const CONFIG_TTL: Duration = Duration::from_secs(30);
-/// A lookup that came back empty or went unanswered (a busy link, a sleeping
-/// mouse) is asked again after this instead of being kept for good.
+/// A lookup that came back empty or went unanswered, in whole or in part (a
+/// busy link, a sleeping mouse), is asked again after this instead of being
+/// kept for good.
 const EMPTY_FEATURES_RETRY: Duration = Duration::from_secs(60);
 
-/// What was learned before; an empty or failed result only until `retry`.
+/// What was learned before; an empty or failed result only until `retry`. An
+/// incomplete one can be used, so it always waits out the full time: a mouse
+/// that never answers everything would be learned anew for each change.
 fn known_features(key: &Slot, retry: Duration) -> Option<Learned> {
     let cache = feature_cache().lock().unwrap_or_else(|e| e.into_inner());
     let (learned, at) = cache.get(key)?;
-    let settled = learned.as_ref().is_ok_and(|found| !found.is_empty());
-    (settled || at.elapsed() < retry).then(|| learned.clone())
+    let keep = match learned {
+        Ok(found) if found.incomplete => at.elapsed() < EMPTY_FEATURES_RETRY,
+        Ok(found) if !found.is_empty() => true,
+        _ => at.elapsed() < retry,
+    };
+    keep.then(|| learned.clone())
 }
 
 fn learn_features(dev: &HidDevice, index: u8) -> Learned {
@@ -522,9 +529,10 @@ fn features_for(dev: &HidDevice, index: u8) -> Features {
 }
 
 /// The features for a conversation on this handle: just looked up, or
-/// remembered and confirmed. A mouse that answers with another table is not
-/// the one remembered: that one is forgotten and the caller told, and the
-/// next call learns the new one. A mouse that does not answer stays known.
+/// remembered and confirmed. `TABLE_CHANGED` says that another mouse sits in
+/// the slot now, seen by its table or by a choice made on a different one;
+/// what was remembered is forgotten, and the next call goes on with the new
+/// mouse. A mouse that does not answer stays known.
 fn confirmed_features(dev: &HidDevice, index: u8, retry: Duration) -> Learned {
     let key = slot(dev, index);
     let features = match known_features(&key, retry) {
@@ -543,9 +551,18 @@ fn confirmed_features(dev: &HidDevice, index: u8, retry: Duration) -> Learned {
     // Also catches a mouse paired while its receiver was unplugged: the
     // features were forgotten then, so there was nothing to confirm. Empty
     // ones are never written to, so they decide nothing.
+    if features.is_empty() {
+        return Ok(features);
+    }
     let mut wanted = wanted().lock().unwrap_or_else(|e| e.into_inner());
-    if !features.is_empty() && wanted.get(&key).is_some_and(|want| want.features != features) {
+    if wanted.get(&key).is_some_and(|want| want.features.is_other_mouse(&features)) {
         wanted.remove(&key);
+        config_cache().lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+        return Err(logitech_config::TABLE_CHANGED);
+    }
+    // A choice made on an incomplete look gets the full one to compare with.
+    if let Some(want) = wanted.get_mut(&key).filter(|want| want.features.incomplete) {
+        want.features = features.clone();
     }
     Ok(features)
 }
@@ -572,10 +589,13 @@ fn mouse_config(dev: &HidDevice, product_id: u16, index: u8) -> Option<MouseConf
             return Some(config);
         }
     }
-    let features = match confirmed_features(dev, index, EMPTY_FEATURES_RETRY) {
-        Err(logitech_config::TABLE_CHANGED) => confirmed_features(dev, index, EMPTY_FEATURES_RETRY),
-        other => other,
-    };
+    let mut features = confirmed_features(dev, index, EMPTY_FEATURES_RETRY);
+    // Another mouse can be noticed twice: by its table, then by the old choice.
+    for _ in 0..2 {
+        if features == Err(logitech_config::TABLE_CHANGED) {
+            features = confirmed_features(dev, index, EMPTY_FEATURES_RETRY);
+        }
+    }
     let Ok(features) = features else {
         return last_config(&key).map(|(config, _)| config);
     };
@@ -585,7 +605,8 @@ fn mouse_config(dev: &HidDevice, product_id: u16, index: u8) -> Option<MouseConf
     let mut config = logitech_config::read_config(dev, index, product_id, &features);
     if let Some(current) = &config {
         let mut wanted = wanted().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(want) = wanted.get_mut(&key) {
+        // Nobody asked for this write just now, so it waits for a full look.
+        if let Some(want) = wanted.get_mut(&key).filter(|_| !features.incomplete) {
             let missing = drift(current, &want.change);
             if !missing.is_empty() && want.last.is_none_or(|at| at.elapsed() >= REAPPLY_GAP) {
                 want.last = Some(Instant::now());
