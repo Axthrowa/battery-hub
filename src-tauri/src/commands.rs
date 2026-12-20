@@ -85,13 +85,15 @@ pub(crate) fn set_mouse_setting(
     target: String,
     change: MouseChange,
 ) -> Result<MouseConfig, String> {
-    let config = devices::apply_mouse_change(&target, &change)?;
-    devices::diagnostics::emit_line(&format!(
-        "[mouse] {target} set {change:?} -> dpi {:?} stage {:?} rate {:?}",
-        config.dpi, config.stage, config.polling_hz
-    ));
-    publish_mouse_config(&app, &state, config.clone());
-    Ok(config)
+    crate::game_profile::user_change(&app, &state.restores_in_game, &change, || {
+        let config = devices::apply_mouse_change(&target, &change)?;
+        devices::diagnostics::emit_line(&format!(
+            "[mouse] {target} set {change:?} -> dpi {:?} stage {:?} rate {:?}",
+            config.dpi, config.stage, config.polling_hz
+        ));
+        publish_mouse_config(&app, &state, config.clone());
+        Ok(config)
+    })
 }
 
 /// What a Razer headset holds in its firmware; `None` for what it lacks.

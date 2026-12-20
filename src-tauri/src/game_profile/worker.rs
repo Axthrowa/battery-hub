@@ -13,7 +13,7 @@ pub(crate) enum Signal {
 }
 
 /// What a mouse had before a game, to put back after it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Before {
     pub(crate) rate_hz: Option<u16>,
@@ -22,6 +22,37 @@ pub(crate) struct Before {
     /// The Ajazz stage `dpi` is from. A game's DPI goes into that stage and no
     /// other, so one chosen meanwhile by the mouse's button is not overwritten.
     pub(crate) stage: Option<u8>,
+}
+
+impl Before {
+    /// Let go of what the user has just set. A DPI cannot go back without its
+    /// stage, so either one takes both. Says whether anything was let go.
+    fn give_up(&mut self, change: &MouseChange) -> bool {
+        let had = *self;
+        if change.onboard || change.dpi.is_some() || change.stage.is_some() {
+            (self.dpi, self.stage) = (None, None);
+        }
+        if change.onboard || change.polling_hz.is_some() {
+            self.rate_hz = None;
+        }
+        *self != had
+    }
+}
+
+/// The restores still to be made, by mouse target, as they are kept on disk.
+pub(crate) trait Owed {
+    fn owed(&self) -> HashMap<String, Before>;
+    fn set_owed(&self, before: &HashMap<String, Before>);
+}
+
+impl Owed for AppHandle {
+    fn owed(&self) -> HashMap<String, Before> {
+        saved_before(crate::store::session_value(self, RESTORE_KEY))
+    }
+
+    fn set_owed(&self, before: &HashMap<String, Before>) {
+        crate::store::session_set(self, RESTORE_KEY, serde_json::to_value(before).unwrap_or_default());
+    }
 }
 
 /// Whether the mouse still has this stage; one that is switched off holds 0.
@@ -72,8 +103,13 @@ pub(crate) fn retries_restores(signal: Option<&Signal>, in_game: bool) -> bool {
 
 fn run(app: AppHandle, shared: Arc<Shared>, rx: Receiver<Signal>, exits: Sender<Signal>) {
     // The next game must find what the mouse has now, not the last reading.
-    let publish = |config| crate::commands::publish_mouse_config(&app, &shared, config);
-    restore_saved(&app, publish);
+    let restore = || {
+        restore_saved(&app, &shared.restores_in_game, |target, change| {
+            devices::apply_mouse_change(target, change)
+                .inspect(|config| crate::commands::publish_mouse_config(&app, &shared, config.clone()))
+        })
+    };
+    restore();
     // Kept in the shared status only, so the window can forget one.
     shared.game_status.locked().detected = crate::store::session_value(&app, DETECTED_KEY)
         .and_then(|value| serde_json::from_value(value).ok())
@@ -94,7 +130,7 @@ fn run(app: AppHandle, shared: Arc<Shared>, rx: Receiver<Signal>, exits: Sender<
             }
         };
         if retries_restores(signal.as_ref(), running.is_some()) {
-            restore_saved(&app, publish);
+            restore();
         }
         let settings = shared.game_profiles.locked().clone();
         let mut detected = shared.game_status.locked().detected.clone();
@@ -245,9 +281,10 @@ pub(crate) fn plan_entry(
     saved: Option<serde_json::Value>,
     writable: impl Fn(&str) -> bool,
 ) -> (HashMap<String, Before>, Vec<(String, MouseChange)>) {
-    // shortcut: a kept entry can be older than a choice the user has made
-    // since, which the end of this game then overwrites; drop a mouse's entry
-    // when it is changed in this app if that ever bothers anyone.
+    // shortcut: a kept entry can be older than a choice the user has made since
+    // in G HUB or Synapse, which the end of this game then overwrites; compare
+    // it with what the mouse has now if that ever bothers anyone. A choice made
+    // in this app has changed the entry; see `user_change`.
     let mut before = carried.unwrap_or_else(|| saved_before(saved));
     let mut plan = Vec::new();
     for mouse in mice.iter().filter(|mouse| writable(&mouse.target)) {
@@ -276,6 +313,10 @@ pub(crate) fn plan_entry(
 
 fn enter(app: &AppHandle, shared: &Shared, rule: GameRule, carried: Option<HashMap<String, Before>>) -> Running {
     devices::diagnostics::emit_line(&format!("[game] {} started", rule.exe));
+    // From here the entries are what this game's end puts back. A change of the
+    // user's is either in them and in the reading, or comes after both.
+    let mut in_game = shared.restores_in_game.locked();
+    *in_game = true;
     let saved = crate::store::session_value(app, RESTORE_KEY);
     let (before, plan) = plan_entry(&mice(shared), &rule, carried, saved, |target| {
         devices::writable(target)
@@ -283,7 +324,8 @@ fn enter(app: &AppHandle, shared: &Shared, rule: GameRule, carried: Option<HashM
             .is_ok()
     });
     // Written down before the mouse is touched; see the module note.
-    save_restore(app, &before);
+    app.set_owed(&before);
+    drop(in_game);
     let mut raised = HashMap::new();
     for (target, change) in plan {
         if apply(app, shared, &target, &change) {
@@ -302,6 +344,9 @@ fn enter(app: &AppHandle, shared: &Shared, rule: GameRule, carried: Option<HashM
 
 fn leave(app: &AppHandle, shared: &Shared, game: Running, settings: &GameProfileSettings) {
     devices::diagnostics::emit_line(&format!("[game] {} ended", game.rule.exe));
+    // To the end: a change of the user's that comes now waits, is written last,
+    // and finds the entries that are still owed.
+    let mut in_game = shared.restores_in_game.locked();
     let configs: HashMap<String, MouseConfig> = mice(shared).into_iter().map(|c| (c.target.clone(), c)).collect();
     let mut failed = HashMap::new();
     for (target, had) in &game.before {
@@ -316,15 +361,39 @@ fn leave(app: &AppHandle, shared: &Shared, game: Running, settings: &GameProfile
     // A mouse that was asleep, out of range or in G HUB's or Synapse's hands
     // keeps its entry for next launch, the next change of the settings, or the
     // end of the next game.
-    save_restore(app, &failed);
+    app.set_owed(&failed);
+    *in_game = false;
+    drop(in_game);
     shared.game_status.locked().active = None;
     publish_status(app, shared);
 }
 
 /// Called on a clean quit mid-match, so the mouse is not left at the game's
 /// settings.
-pub(crate) fn restore_now(app: &AppHandle) {
-    restore_saved(app, |_| ());
+pub(crate) fn restore_now(app: &AppHandle, shared: &Shared) {
+    restore_saved(app, &shared.restores_in_game, devices::apply_mouse_change);
+}
+
+/// Run a change the user makes in this app. A restore still owed to that mouse
+/// is older, so what has been set is taken out of it. Not while a game runs:
+/// its end puts back what the mouse had before the game.
+pub(crate) fn user_change(
+    store: &impl Owed,
+    in_game: &Mutex<bool>,
+    change: &MouseChange,
+    apply: impl FnOnce() -> Result<MouseConfig, String>,
+) -> Result<MouseConfig, String> {
+    let in_game = in_game.locked();
+    let config = apply()?;
+    if !*in_game {
+        let mut owed = store.owed();
+        // By the name the mouse gives itself, as the entries are.
+        if owed.get_mut(&config.target).is_some_and(|had| had.give_up(change)) {
+            owed.retain(|_, had| *had != Before::default());
+            store.set_owed(&owed);
+        }
+    }
+    Ok(config)
 }
 
 /// The restores still to be made, as the session store holds them.
@@ -343,9 +412,14 @@ pub(crate) fn saved_before(value: Option<serde_json::Value>) -> HashMap<String, 
         .unwrap_or_default()
 }
 
-/// `restored` gets what each mouse holds afterwards.
-fn restore_saved(app: &AppHandle, restored: impl Fn(MouseConfig)) {
-    let saved = saved_before(crate::store::session_value(app, RESTORE_KEY));
+/// Try every saved restore, and keep those that fail.
+pub(crate) fn restore_saved(
+    store: &impl Owed,
+    in_game: &Mutex<bool>,
+    apply: impl Fn(&str, &MouseChange) -> Result<MouseConfig, String>,
+) {
+    let _in_game = in_game.locked();
+    let saved = store.owed();
     if saved.is_empty() {
         return;
     }
@@ -360,23 +434,15 @@ fn restore_saved(app: &AppHandle, restored: impl Fn(MouseConfig)) {
         if change.is_empty() {
             continue;
         }
-        match devices::apply_mouse_change(&target, &change) {
-            Ok(config) => {
-                devices::diagnostics::emit_line(&format!("[game] restored {target} to {change:?}"));
-                restored(config);
-            }
+        match apply(&target, &change) {
+            Ok(_) => devices::diagnostics::emit_line(&format!("[game] restored {target} to {change:?}")),
             Err(err) => {
                 devices::diagnostics::emit_line(&format!("[game] restore {target} failed: {err}"));
                 left.insert(target, had);
             }
         }
     }
-    save_restore(app, &left);
-}
-
-fn save_restore(app: &AppHandle, before: &HashMap<String, Before>) {
-    let value = serde_json::to_value(before).unwrap_or_default();
-    crate::store::session_set(app, RESTORE_KEY, value);
+    store.set_owed(&left);
 }
 
 fn active_game(shared: &Shared, game: &Running) -> ActiveGame {

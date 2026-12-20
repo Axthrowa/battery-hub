@@ -324,6 +324,112 @@ fn saved_restores_are_tried_again_only_when_the_settings_change() {
     }
 }
 
+/// The session store of one test.
+struct Store(std::sync::Mutex<HashMap<String, Before>>);
+
+impl Owed for Store {
+    fn owed(&self) -> HashMap<String, Before> {
+        self.0.locked().clone()
+    }
+
+    fn set_owed(&self, before: &HashMap<String, Before>) {
+        *self.0.locked() = before.clone();
+    }
+}
+
+const OWED: Before = Before { rate_hz: Some(1000), dpi: Some(800), stage: Some(0) };
+
+/// A restore for `mouse()` was refused.
+fn owing() -> Store {
+    Store(std::sync::Mutex::new(HashMap::from([(mouse().target, OWED)])))
+}
+
+fn no_game() -> std::sync::Mutex<bool> {
+    std::sync::Mutex::new(false)
+}
+
+#[test]
+fn a_restore_does_not_write_over_a_dpi_the_user_set_since() {
+    let (store, in_game) = (owing(), no_game());
+    restore_saved(&store, &in_game, |_, _| Err("read-only".into()));
+    assert_eq!(store.owed()[&mouse().target], OWED);
+
+    let dpi = MouseChange { dpi: Some(1600), stage: Some(2), ..Default::default() };
+    assert!(user_change(&store, &in_game, &dpi, || Ok(mouse())).is_ok());
+
+    let written = std::cell::RefCell::new(Vec::new());
+    restore_saved(&store, &in_game, |target, change| {
+        written.borrow_mut().push((target.to_string(), change.clone()));
+        Ok(mouse())
+    });
+    let rate = MouseChange { polling_hz: Some(1000), ..Default::default() };
+    assert_eq!(written.take(), [(mouse().target, rate)]);
+    assert!(store.owed().is_empty());
+}
+
+#[test]
+fn a_saved_restore_gives_up_what_the_user_sets() {
+    let rate_only = Before { dpi: None, stage: None, ..OWED };
+    let dpi_only = Before { rate_hz: None, ..OWED };
+    let change = MouseChange::default();
+    for (change, left) in [
+        (MouseChange { dpi: Some(1600), ..change.clone() }, Some(rate_only)),
+        (MouseChange { dpi: Some(1600), stage: Some(2), ..change.clone() }, Some(rate_only)),
+        (MouseChange { stage: Some(2), ..change.clone() }, Some(rate_only)),
+        (MouseChange { polling_hz: Some(500), ..change.clone() }, Some(dpi_only)),
+        (MouseChange { dpi: Some(1600), polling_hz: Some(500), ..change.clone() }, None),
+        (MouseChange { onboard: true, ..change.clone() }, None),
+        (MouseChange { button: Some(Default::default()), ..change }, Some(OWED)),
+    ] {
+        let store = owing();
+        user_change(&store, &no_game(), &change, || Ok(mouse())).unwrap();
+        assert_eq!(store.owed().get(&mouse().target), left.as_ref(), "{change:?}");
+        assert_eq!(store.owed().len(), usize::from(left.is_some()), "{change:?}");
+    }
+}
+
+#[test]
+fn a_saved_restore_keeps_what_the_user_did_not_set() {
+    let change = MouseChange { dpi: Some(1600), polling_hz: Some(500), ..Default::default() };
+    let onboard = MouseChange { onboard: true, ..Default::default() };
+    let other = MouseConfig { target: "ajazz:4026".into(), ..mouse() };
+    for change in [change, onboard] {
+        let store = owing();
+        assert!(user_change(&store, &no_game(), &change, || Err("refused".into())).is_err());
+        assert_eq!(store.owed()[&mouse().target], OWED, "the change failed");
+        user_change(&store, &no_game(), &change, || Ok(other.clone())).unwrap();
+        assert_eq!(store.owed()[&mouse().target], OWED, "another mouse");
+        user_change(&store, &std::sync::Mutex::new(true), &change, || Ok(mouse())).unwrap();
+        assert_eq!(store.owed()[&mouse().target], OWED, "a game runs, and its end puts these back");
+    }
+}
+
+#[test]
+fn a_restore_that_is_running_does_not_bring_a_dropped_dpi_back() {
+    let (store, in_game) = (owing(), no_game());
+    let order = std::sync::Mutex::new(Vec::new());
+    let (started, begun) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            restore_saved(&store, &in_game, |_, _| {
+                started.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(100));
+                order.locked().push("restore");
+                Err("asleep".into())
+            })
+        });
+        begun.recv().unwrap();
+        let dpi = MouseChange { dpi: Some(1600), ..Default::default() };
+        user_change(&store, &in_game, &dpi, || {
+            order.locked().push("user");
+            Ok(mouse())
+        })
+        .unwrap();
+    });
+    assert_eq!(*order.locked(), ["restore", "user"], "the user's value is the last one written");
+    assert_eq!(store.owed()[&mouse().target], Before { dpi: None, stage: None, ..OWED });
+}
+
 #[test]
 fn detected_games_join_the_listed_ones_unless_ignored() {
     let settings = GameProfileSettings {

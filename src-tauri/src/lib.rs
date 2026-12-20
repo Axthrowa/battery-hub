@@ -136,6 +136,10 @@ struct Shared {
     /// Report rate per game; see `game_profile`.
     game_profiles: Mutex<game_profile::GameProfileSettings>,
     game_status: Mutex<game_profile::GameStatus>,
+    /// Whether the saved restores are a running game's, and so what its end is
+    /// to put back. Held by whoever writes a mouse by them or changes them, so
+    /// that the last write to a mouse and what is left to restore agree.
+    restores_in_game: Mutex<bool>,
     /// The game-profile worker's inbox, once it runs.
     game_tx: Mutex<Option<std::sync::mpsc::Sender<game_profile::Signal>>>,
 }
@@ -179,6 +183,7 @@ impl Shared {
             audio: Mutex::new(audio::AudioSwitch::default()),
             game_profiles: Mutex::new(game_profile::GameProfileSettings::default()),
             game_status: Mutex::new(game_profile::GameStatus::default()),
+            restores_in_game: Mutex::new(false),
             game_tx: Mutex::new(None),
         }
     }
