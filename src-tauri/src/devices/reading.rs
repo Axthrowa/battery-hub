@@ -64,6 +64,10 @@ pub struct DeviceReading {
     /// A taught byte that has stopped looking like a reading: same report, poll
     /// after poll, for hours. Shown, but not as a measurement.
     pub unverified: bool,
+    /// Read from another source while the device's own reader must leave it
+    /// alone (see `hid::pause`): shown, but nothing is concluded from it.
+    #[serde(skip)]
+    pub unasked: bool,
     /// 0-100: how far the level can be believed, from what it does (see
     /// `plausibility`). `None` without a level.
     pub confidence: Option<u8>,
@@ -193,6 +197,7 @@ impl DeviceReading {
             present: true,
             taught: false,
             unverified: false,
+            unasked: false,
             confidence: None,
             doubts: Vec::new(),
             rank: RANK_GENERIC,
@@ -360,6 +365,7 @@ impl DeviceReading {
             present,
             taught: false,
             unverified: false,
+            unasked: false,
             confidence: None,
             doubts: Vec::new(),
             rank: RANK_GENERIC,

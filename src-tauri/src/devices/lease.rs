@@ -63,6 +63,22 @@ pub fn key(path: &str) -> String {
     parts.join("&")
 }
 
+/// The vendor in a key: `vid_046d` over USB, `vid&02046d` or `vid&0002046d`
+/// over Bluetooth, where the digits in front say who assigned the number.
+pub fn vendor(key: &str) -> Option<u16> {
+    let at = key.find("vid_").or_else(|| key.find("vid&"))?;
+    let digits: String = key.get(at + 4..)?.chars().take_while(char::is_ascii_hexdigit).collect();
+    u16::from_str_radix(digits.get(digits.len().checked_sub(4)?..)?, 16).ok()
+}
+
+/// Wait until nobody talks to a device of this vendor, at most `wait`; false
+/// when somebody still does.
+pub fn wait_until_idle(vendor_id: u16, wait: Duration) -> bool {
+    let busy = |lines: &mut Lines| lines.keys().any(|key| vendor(key) == Some(vendor_id));
+    let (mut lines, _) = MOVED.wait_timeout_while(lines(), wait, busy).unwrap_or_else(|e| e.into_inner());
+    !busy(&mut lines)
+}
+
 /// Take the lease for `key`, first come first served, or give up after `wait`.
 /// Never call this while holding the shared HID context: lease first, context
 /// second.
@@ -90,6 +106,35 @@ mod tests {
         assert_eq!(a, b);
         assert_ne!(a, key(r"\\?\hid#vid_3151&pid_4026&mi_02#7&1a2b&0&0000#{guid}"));
         assert_eq!(key("odd path"), "odd path");
+    }
+
+    #[test]
+    fn the_vendor_is_read_from_usb_and_bluetooth_keys() {
+        let usb = key(r"\\?\HID#VID_046D&PID_C54D&MI_02&Col01#7&1a2b&0&0000#{guid}");
+        // The digits before the vendor's own four say who assigned the number.
+        let low_energy =
+            key(r"\\?\hid#{00001812-0000-1000-8000-00805f9b34fb}_dev_vid&02046d_pid&b034_rev&0007_aa01&col02#9&1#{guid}");
+        let classic = key(r"\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002046d_pid&b342&col01#9&1#{guid}");
+        for key in [usb, low_energy, classic] {
+            assert_eq!(vendor(&key), Some(0x046D), "{key}");
+        }
+        assert_eq!(vendor("vid_1532&pid_007d"), Some(0x1532));
+        for odd in ["", "odd path", "vid_", "vid_46d&pid_c54d", "vid&"] {
+            assert_eq!(vendor(odd), None, "{odd}");
+        }
+    }
+
+    #[test]
+    fn waiting_for_a_vendor_ends_when_its_last_conversation_does() {
+        let usb = acquire("vid_fe01&pid_0001".into(), Duration::from_secs(1)).unwrap();
+        let bluetooth = acquire("{1812}_dev_vid&02fe01_pid&0002".into(), Duration::from_secs(1)).unwrap();
+        assert!(wait_until_idle(0xFE02, Duration::ZERO), "another vendor's conversation is no reason to wait");
+        assert!(!wait_until_idle(0xFE01, Duration::from_millis(10)), "gives up instead of hanging");
+        drop(usb);
+        assert!(!wait_until_idle(0xFE01, Duration::from_millis(10)), "the Bluetooth one is still running");
+        let waiter = std::thread::spawn(|| wait_until_idle(0xFE01, Duration::from_secs(5)));
+        drop(bluetooth);
+        assert!(waiter.join().unwrap());
     }
 
     #[test]

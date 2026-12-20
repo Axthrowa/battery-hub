@@ -9,9 +9,9 @@
 
 use super::lease::{self, Lease};
 use hidapi::{BusType, DeviceInfo, HidApi, HidResult};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::{CStr, CString};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 /// How many HID exchanges a device report carries: enough for a few polls
@@ -395,6 +395,109 @@ pub fn infos(filter: impl Fn(&DeviceInfo) -> bool) -> Vec<DeviceInfo> {
 /// Every collection shares the lease, so trying the next one only waits again.
 pub const BUSY: &str = "the device is busy with another request";
 
+/// What `open` answers for a vendor that is being left alone (see `pause`).
+pub const PAUSED: &str = "a firmware update is running";
+
+/// Vendors that are left alone while their own app flashes a device. A frame
+/// from here could disturb that, and a disturbed flash can leave the device
+/// unusable. The whole vendor, since a device and its receiver change their
+/// product ids on the way.
+#[derive(Default)]
+struct Pauses {
+    until: HashMap<u16, Instant>,
+    /// The updates each pause waits for, by the app's own id of the device,
+    /// and whether each was seen running since the pause began.
+    updates: HashMap<(u16, String), bool>,
+}
+
+impl Pauses {
+    fn live(&self, vendor_id: u16, now: Instant) -> bool {
+        self.until.get(&vendor_id).is_some_and(|until| now < *until)
+    }
+
+    fn pause(&mut self, vendor_id: u16, updates: &[String], for_: Duration, now: Instant) {
+        if !self.live(vendor_id, now) {
+            // What a pause that ran out was waiting for is no news any more.
+            self.resume(vendor_id);
+        }
+        self.until.insert(vendor_id, now + for_);
+        self.updates.extend(updates.iter().map(|id| ((vendor_id, id.clone()), false)));
+    }
+
+    fn resume(&mut self, vendor_id: u16) {
+        self.until.remove(&vendor_id);
+        self.updates.retain(|(vendor, _), _| *vendor != vendor_id);
+    }
+
+    fn follow(&mut self, vendor_id: u16, update: &str, running: bool, for_: Duration, now: Instant) {
+        let key = (vendor_id, update.to_string());
+        if running {
+            if !self.live(vendor_id, now) {
+                self.pause(vendor_id, &[], for_, now);
+            }
+            self.updates.insert(key, true);
+        } else if self.updates.get(&key) == Some(&true) {
+            self.updates.remove(&key);
+            if !self.updates.keys().any(|(vendor, _)| *vendor == vendor_id) {
+                self.resume(vendor_id);
+            }
+        }
+    }
+}
+
+fn pauses() -> MutexGuard<'static, Pauses> {
+    static PAUSES: OnceLock<Mutex<Pauses>> = OnceLock::new();
+    PAUSES.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether the device with this lease key belongs to a vendor left alone now.
+fn paused(key: &str, until: &HashMap<u16, Instant>, now: Instant) -> bool {
+    lease::vendor(key).and_then(|vendor| until.get(&vendor)).is_some_and(|until| now < *until)
+}
+
+/// Open no device of this vendor until `updates` have run and ended (see
+/// `follow_update`), and for `for_` at most. A conversation that is already
+/// running goes on: `lease::wait_until_idle` waits for its end.
+pub fn pause(vendor_id: u16, updates: &[String], for_: Duration) {
+    pauses().pause(vendor_id, updates, for_, Instant::now());
+}
+
+pub fn resume(vendor_id: u16) {
+    pauses().resume(vendor_id);
+}
+
+/// Note whether the vendor's app says this update runs. One that nobody here
+/// started begins a pause. The pause ends when every update it waits for was
+/// seen running and then not: right after the start the app may still say the
+/// update is only ready.
+pub fn follow_update(vendor_id: u16, update: &str, running: bool, for_: Duration) {
+    pauses().follow(vendor_id, update, running, for_, Instant::now());
+}
+
+pub fn vendor_paused(vendor_id: u16) -> bool {
+    pauses().live(vendor_id, Instant::now())
+}
+
+/// Whether the device behind this path is to be left alone now. `open` asks by
+/// itself; this is for what reaches a device another way.
+pub fn is_paused(path: &CStr) -> bool {
+    paused(&lease::key(&path.to_string_lossy()), &pauses().until, Instant::now())
+}
+
+/// The same for a Bluetooth device by its `bluetooth:<address>` id. The id
+/// names no vendor, but the HID path of the same device has both. Looked up in
+/// the list as it is: listing anew asks every device for its name.
+pub fn is_bluetooth_paused(device_id: &str) -> bool {
+    let context = hid_context().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    context.as_ref().is_some_and(|api| {
+        api.device_list().any(|info| has_address(&info.path().to_string_lossy(), device_id) && is_paused(info.path()))
+    })
+}
+
+fn has_address(path: &str, device_id: &str) -> bool {
+    device_id.strip_prefix("bluetooth:").is_some_and(|address| path.to_ascii_lowercase().contains(address))
+}
+
 /// Open one interface by path. Opening needs no fresh enumeration and holds
 /// the shared context only for the open call itself.
 ///
@@ -406,7 +509,14 @@ pub fn open(path: &CStr) -> Result<HidDevice, String> {
 }
 
 fn open_within(path: &CStr, wait: Duration) -> Result<HidDevice, String> {
+    if is_paused(path) {
+        return Err(PAUSED.into());
+    }
     let lease = lease::acquire(lease::key(&path.to_string_lossy()), wait).ok_or(BUSY)?;
+    // The pause may have begun while this waited in line.
+    if is_paused(path) {
+        return Err(PAUSED.into());
+    }
     let mut guard = hid_context()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -452,6 +562,125 @@ mod open_tests {
         let _held = lease::acquire(lease::key(r"\\?\hid#test-open&mi_00#1#{guid}"), Duration::from_secs(1)).unwrap();
         let sibling = cr"\\?\hid#test-open&mi_01#2#{guid}";
         assert_eq!(open_within(sibling, Duration::from_millis(10)).err().as_deref(), Some(BUSY));
+    }
+
+    // Each test that pauses for real has a vendor id of its own: the pauses
+    // are shared with every test running beside it.
+    #[test]
+    fn a_paused_vendor_is_not_opened_and_leaves_no_lease_behind() {
+        let path = cr"\\?\hid#vid_fe11&pid_0001&mi_00#1#{guid}";
+        pause(0xFE11, &["dev1".into()], Duration::from_secs(60));
+        assert_eq!(open(path).err().as_deref(), Some(PAUSED));
+        assert!(is_paused(path) && vendor_paused(0xFE11) && !vendor_paused(0xFE12));
+        assert!(lease::wait_until_idle(0xFE11, Duration::ZERO));
+        resume(0xFE11);
+        assert!(!is_paused(path));
+    }
+
+    #[test]
+    fn a_reader_already_in_line_does_not_open_once_the_pause_began() {
+        let path = cr"\\?\hid#vid_fe13&pid_0001&mi_00#1#{guid}";
+        let held = lease::acquire(lease::key(&path.to_string_lossy()), Duration::from_secs(1)).unwrap();
+        let waiter = std::thread::spawn(move || open_within(path, Duration::from_secs(5)).err());
+        std::thread::sleep(Duration::from_millis(50));
+        pause(0xFE13, &["dev1".into()], Duration::from_secs(60));
+        drop(held);
+        assert_eq!(waiter.join().unwrap().as_deref(), Some(PAUSED));
+        assert!(lease::wait_until_idle(0xFE13, Duration::ZERO), "it left the line");
+    }
+}
+
+#[cfg(test)]
+mod pause_tests {
+    use super::*;
+
+    const LIMIT: Duration = Duration::from_secs(600);
+
+    fn started(updates: &[&str], now: Instant) -> Pauses {
+        let mut pauses = Pauses::default();
+        let updates: Vec<String> = updates.iter().map(|id| id.to_string()).collect();
+        pauses.pause(LOGITECH_VID, &updates, LIMIT, now);
+        pauses
+    }
+
+    #[test]
+    fn a_flashing_vendor_is_left_alone_until_its_time_is_up() {
+        let now = Instant::now();
+        let until = HashMap::from([(0x046D, now + Duration::from_secs(600))]);
+        assert!(paused("vid_046d&pid_c54d", &until, now));
+        assert!(!paused("vid_1532&pid_007d", &until, now));
+        assert!(!paused("vid_046d&pid_c54d", &until, now + Duration::from_secs(601)));
+        // Over Bluetooth the same vendor is written another way.
+        assert!(paused("{00001812-0000-1000-8000-00805f9b34fb}_dev_vid&02046d_pid&b034_rev&0007_aa01", &until, now));
+        assert!(!paused("odd path", &until, now));
+    }
+
+    #[test]
+    fn a_bluetooth_device_is_found_by_the_address_in_its_hid_path() {
+        let path = r"\\?\HID#{00001812}_Dev_VID&02046D_PID&B034_REV&0007_D1B2C3D4E5F6&Col02#9&1#{guid}";
+        assert!(has_address(path, "bluetooth:d1b2c3d4e5f6"));
+        assert!(!has_address(path, "bluetooth:d1b2c3d4e5f7"));
+        assert!(!has_address(path, "BluetoothLE#endpoint"), "an id without an address");
+    }
+
+    #[test]
+    fn only_an_update_seen_running_can_end_the_pause() {
+        let now = Instant::now();
+        let mut pauses = started(&["dev1"], now);
+        let mut follow = |running| {
+            pauses.follow(LOGITECH_VID, "dev1", running, LIMIT, now);
+            pauses.live(LOGITECH_VID, now)
+        };
+        assert!(follow(false), "G HUB still says ready right after the start");
+        assert!(follow(true));
+        assert!(!follow(false), "it ran, and runs no more");
+    }
+
+    #[test]
+    fn a_new_pause_does_not_remember_the_last_one() {
+        let now = Instant::now();
+        let mut pauses = started(&["dev1"], now);
+        pauses.follow(LOGITECH_VID, "dev1", true, LIMIT, now);
+        // The window was closed, and nobody saw the end of it.
+        let later = now + LIMIT * 2;
+        assert!(!pauses.live(LOGITECH_VID, later));
+        pauses.pause(LOGITECH_VID, &["dev1".into()], LIMIT, later);
+        pauses.follow(LOGITECH_VID, "dev1", false, LIMIT, later);
+        assert!(pauses.live(LOGITECH_VID, later));
+    }
+
+    #[test]
+    fn another_device_does_not_end_the_pause() {
+        let now = Instant::now();
+        let mut pauses = started(&["dev1", "receiver"], now);
+        pauses.follow(LOGITECH_VID, "dev1", true, LIMIT, now);
+        pauses.follow(LOGITECH_VID, "dev2", false, LIMIT, now);
+        assert!(pauses.live(LOGITECH_VID, now));
+        // One that G HUB flashes on the side ends, the awaited ones have not.
+        pauses.follow(LOGITECH_VID, "dev2", true, LIMIT, now);
+        pauses.follow(LOGITECH_VID, "dev2", false, LIMIT, now);
+        assert!(pauses.live(LOGITECH_VID, now));
+        pauses.follow(LOGITECH_VID, "dev1", false, LIMIT, now);
+        assert!(pauses.live(LOGITECH_VID, now), "the receiver is flashed with it and is not done");
+        pauses.follow(LOGITECH_VID, "receiver", true, LIMIT, now);
+        pauses.follow(LOGITECH_VID, "receiver", false, LIMIT, now);
+        assert!(!pauses.live(LOGITECH_VID, now));
+    }
+
+    #[test]
+    fn an_update_started_elsewhere_begins_a_pause() {
+        let now = Instant::now();
+        let mut pauses = Pauses::default();
+        pauses.follow(LOGITECH_VID, "dev1", false, LIMIT, now);
+        assert!(!pauses.live(LOGITECH_VID, now));
+        pauses.follow(LOGITECH_VID, "dev1", true, LIMIT, now);
+        assert!(pauses.live(LOGITECH_VID, now));
+        pauses.follow(LOGITECH_VID, "dev1", true, LIMIT, now + LIMIT / 2);
+        assert!(!pauses.live(LOGITECH_VID, now + LIMIT), "looking at it does not move the limit");
+        pauses.follow(LOGITECH_VID, "dev1", true, LIMIT, now + LIMIT);
+        assert!(pauses.live(LOGITECH_VID, now + LIMIT), "still running past the limit");
+        pauses.follow(LOGITECH_VID, "dev1", false, LIMIT, now + LIMIT);
+        assert!(!pauses.live(LOGITECH_VID, now + LIMIT));
     }
 }
 

@@ -144,6 +144,11 @@ mod win {
                     .map(|address| canonical_bluetooth_id(address, &id))
                     .unwrap_or_else(|_| id.clone());
 
+                // A read is radio traffic to a device that may be flashing.
+                if crate::devices::hid::is_bluetooth_paused(&device_id) {
+                    continue;
+                }
+
                 // Request shared access so we don't kick other apps.
                 let _ = ble.RequestAccessAsync()?.get();
 
