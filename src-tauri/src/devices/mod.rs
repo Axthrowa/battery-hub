@@ -107,6 +107,7 @@ pub fn apply_mouse_change(target: &str, change: &MouseChange) -> Result<MouseCon
         ["ajazz" | "razer", _] if change.onboard => Err(mouse::NO_ONBOARD_MODE.into()),
         ["ajazz", pid] => {
             let pid = hex(pid)?;
+            ajazz::changeable(pid)?;
             writable(target)?;
             ajazz::apply(pid, change)
         }
@@ -201,15 +202,18 @@ mod tests {
             assert!(writable("razer:0084").unwrap_err().contains("Synapse"));
             assert_eq!(writable("ajazz:5007"), Ok(()), "no app of its own is known");
         });
+        let refused = write_gate::while_read_only(|| writable("ajazz:5007"));
+        assert!(refused.unwrap_err().contains("read-only"));
         assert_eq!(writable("logitech:c54d:1"), Ok(()));
     }
 
     #[test]
-    fn a_change_that_cannot_work_is_not_blamed_on_the_vendor_app() {
+    fn a_change_that_cannot_work_is_not_blamed_on_the_gate() {
         let dpi = MouseChange { dpi: Some(800), ..Default::default() };
         let onboard = MouseChange { onboard: true, ..Default::default() };
-        write_gate::while_running(&["lghub_agent.exe", "RazerAppEngine.exe"], || {
+        write_gate::while_read_only(|| {
             for (target, change, error) in [
+                ("ajazz:fffe", &dpi, "this mouse model is not known well enough to change its settings"),
                 ("logitech:zz:1", &dpi, "bad target logitech:zz:1"),
                 ("logitech:c54d:x", &dpi, "bad target logitech:c54d:x"),
                 ("razer:0084", &onboard, "this mouse has no onboard mode"),

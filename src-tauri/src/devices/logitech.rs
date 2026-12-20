@@ -613,6 +613,12 @@ fn mouse_config(dev: &HidDevice, product_id: u16, index: u8) -> Option<MouseConf
             .map(|want| drift(current, &want.change))
             .unwrap_or_default();
         if !missing.is_empty() {
+            // shortcut: G HUB opened and closed again between two reads goes
+            // unnoticed, and the old choice is written over what was set there.
+            // That is up to a minute (`CONFIG_TTL`, and the tray's poll interval
+            // while a receiver is in), and longer while the mouse does not
+            // answer. Watch for G HUB's process to start if it matters.
+            //
             // Asked even when the re-apply is not due yet: G HUB can be closed
             // again by then, and what the user set there would be overwritten.
             let refused = write_gate::check(LOGITECH_VID).is_err();

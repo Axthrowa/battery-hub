@@ -96,12 +96,18 @@ fn mouse_config(dev: &HidDevice, product_id: u16) -> Option<MouseConfig> {
 const RELINK_ATTEMPTS: u32 = 5;
 const RELINK_WAIT: Duration = Duration::from_millis(800);
 
-/// Change a mouse's DPI or report rate. The mouse is read fresh first, so the
-/// change is checked against what it holds now, and read again afterwards.
-pub fn apply(product_id: u16, change: &MouseChange) -> Result<MouseConfig, String> {
+/// Whether this model's settings can be changed at all.
+pub fn changeable(product_id: u16) -> Result<(), String> {
     if !ajazz_config::writable(product_id) {
         return Err("this mouse model is not known well enough to change its settings".into());
     }
+    Ok(())
+}
+
+/// Change a mouse's DPI or report rate. The mouse is read fresh first, so the
+/// change is checked against what it holds now, and read again afterwards.
+pub fn apply(product_id: u16, change: &MouseChange) -> Result<MouseConfig, String> {
+    changeable(product_id)?;
     let path = hid::with_api(|api| {
         api.device_list()
             .filter(|d| writes_to(&Target::from(*d)) && d.product_id() == product_id)

@@ -208,12 +208,21 @@ pub(crate) fn desktop_change(before: &Before, settings: &GameProfileSettings, mo
 /// What each mouse had before the game, and the changes the game asks for.
 /// A mouse that may not be written gets neither: its settings are in other
 /// hands, and what it has now must not be put back over them later.
+///
+/// `carried`: what the mice had before a game that restarted itself, which
+/// is still what to go back to. Without one it is `saved`, the restores that
+/// were refused so far: those mice still have an earlier game's settings.
 pub(crate) fn plan_entry(
     mice: &[MouseConfig],
     rule: &GameRule,
-    mut before: HashMap<String, Before>,
+    carried: Option<HashMap<String, Before>>,
+    saved: Option<serde_json::Value>,
     writable: impl Fn(&str) -> bool,
 ) -> (HashMap<String, Before>, Vec<(String, MouseChange)>) {
+    // shortcut: a kept entry can be older than a choice the user has made
+    // since, which the end of this game then overwrites; drop a mouse's entry
+    // when it is changed in this app if that ever bothers anyone.
+    let mut before = carried.unwrap_or_else(|| saved_before(saved));
     let mut plan = Vec::new();
     for mouse in mice.iter().filter(|mouse| writable(&mouse.target)) {
         before.entry(mouse.target.clone()).or_insert(Before {
@@ -228,11 +237,10 @@ pub(crate) fn plan_entry(
     (before, plan)
 }
 
-/// `carried`: what the mice had before a game that restarted itself, which
-/// is still what to go back to.
 fn enter(app: &AppHandle, shared: &Shared, rule: GameRule, carried: Option<HashMap<String, Before>>) -> Running {
     devices::diagnostics::emit_line(&format!("[game] {} started", rule.exe));
-    let (before, plan) = plan_entry(&mice(shared), &rule, carried.unwrap_or_default(), |target| {
+    let saved = crate::store::session_value(app, RESTORE_KEY);
+    let (before, plan) = plan_entry(&mice(shared), &rule, carried, saved, |target| {
         devices::writable(target)
             .inspect_err(|err| devices::diagnostics::emit_line(&format!("[game] {target} left alone: {err}")))
             .is_ok()
@@ -268,7 +276,8 @@ fn leave(app: &AppHandle, shared: &Shared, game: Running, settings: &GameProfile
             failed.insert(target.clone(), *had);
         }
     }
-    // A mouse that was asleep or out of range keeps its entry for next launch.
+    // A mouse that was asleep, out of range or in G HUB's or Synapse's hands
+    // keeps its entry for next launch, or the end of the next game.
     save_restore(app, &failed);
     shared.game_status.locked().active = None;
     publish_status(app, shared);
@@ -280,10 +289,11 @@ pub(crate) fn restore_now(app: &AppHandle) {
     restore_saved(app);
 }
 
-fn restore_saved(app: &AppHandle) {
-    let Some(value) = crate::store::session_value(app, RESTORE_KEY) else { return };
+/// The restores still to be made, as the session store holds them.
+pub(crate) fn saved_before(value: Option<serde_json::Value>) -> HashMap<String, Before> {
+    let Some(value) = value else { return HashMap::new() };
     // Before 0.3.46 only the rate was kept, as a bare number.
-    let saved: HashMap<String, Before> = serde_json::from_value(value.clone())
+    serde_json::from_value(value.clone())
         .or_else(|_| {
             serde_json::from_value::<HashMap<String, u16>>(value).map(|rates| {
                 rates
@@ -292,7 +302,11 @@ fn restore_saved(app: &AppHandle) {
                     .collect()
             })
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+fn restore_saved(app: &AppHandle) {
+    let saved = saved_before(crate::store::session_value(app, RESTORE_KEY));
     if saved.is_empty() {
         return;
     }

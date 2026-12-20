@@ -29,7 +29,7 @@ fn vendor_app(vendor_id: u16) -> Option<(&'static str, &'static [&'static str])>
 
 fn decide(read_only: bool, running: &[String], vendor_id: u16) -> Result<(), String> {
     if read_only {
-        return Err("read-only mode is on; switch off \"Never change device settings\" in the settings first".into());
+        return Err("read-only mode is on in the settings; switch it off to change this device".into());
     }
     match vendor_app(vendor_id) {
         Some((app, processes)) if running.iter().any(|name| processes.iter().any(|p| p.eq_ignore_ascii_case(name))) => {
@@ -41,17 +41,33 @@ fn decide(read_only: bool, running: &[String], vendor_id: u16) -> Result<(), Str
 
 /// Asked before every settings write. It lists the running processes, so not
 /// while holding a lock others wait on.
+///
+/// When Windows cannot list them the list is empty and the write goes ahead:
+/// a refusal would name an app that may not even be installed, and leave the
+/// user nothing to close.
 pub(super) fn check(vendor_id: u16) -> Result<(), String> {
-    decide(READ_ONLY.load(Ordering::Relaxed), &running(), vendor_id)
+    decide(read_only(), &running(), vendor_id)
+}
+
+#[cfg(not(test))]
+fn read_only() -> bool {
+    READ_ONLY.load(Ordering::Relaxed)
 }
 
 #[cfg(not(test))]
 use super::report::process_names as running;
 
-// What runs on the PC the tests run on must not decide whether they pass.
+// What runs on the PC the tests run on must not decide whether they pass, nor
+// must one test's read-only mode reach the tests beside it.
 #[cfg(test)]
 thread_local! {
+    static READ_ONLY_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static RUNNING: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+fn read_only() -> bool {
+    READ_ONLY_HERE.get()
 }
 
 #[cfg(test)]
@@ -65,6 +81,15 @@ pub(super) fn while_running<T>(names: &[&str], body: impl FnOnce() -> T) -> T {
     RUNNING.set(names.iter().map(|name| name.to_string()).collect());
     let result = body();
     RUNNING.take();
+    result
+}
+
+/// Runs `body` with read-only mode on.
+#[cfg(test)]
+pub(super) fn while_read_only<T>(body: impl FnOnce() -> T) -> T {
+    READ_ONLY_HERE.set(true);
+    let result = body();
+    READ_ONLY_HERE.set(false);
     result
 }
 
@@ -88,5 +113,14 @@ mod tests {
         for vendor in [0x046D, 0x1532, 0x3151] {
             assert!(decide(true, &[], vendor).unwrap_err().contains("read-only"));
         }
+    }
+
+    #[test]
+    fn the_check_follows_the_setting() {
+        assert_eq!(check(0x3151), Ok(()));
+        let refused = while_read_only(|| check(0x3151));
+        // No label: the settings window is in the user's language, this is not.
+        assert_eq!(refused, Err("read-only mode is on in the settings; switch it off to change this device".into()));
+        assert_eq!(check(0x3151), Ok(()));
     }
 }

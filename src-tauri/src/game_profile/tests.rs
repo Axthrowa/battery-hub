@@ -176,16 +176,31 @@ fn a_mouse_that_may_not_be_written_is_left_out_of_the_game() {
     let writable = |target: &str| target == free.target;
     let rule = rules().remove(0);
 
-    let (before, plan) = plan_entry(&mice, &rule, HashMap::new(), writable);
+    let (before, plan) = plan_entry(&mice, &rule, None, None, writable);
     assert_eq!(before.keys().collect::<Vec<_>>(), [&free.target], "nothing to put back on the other");
     assert_eq!(plan.iter().map(|(target, _)| target).collect::<Vec<_>>(), [&free.target]);
 
     // From before the game restarted itself, when both could be written.
     let had = Before { rate_hz: Some(500), dpi: Some(400), stage: None };
     let carried = HashMap::from([(free.target.clone(), had), (held.target.clone(), had)]);
-    let (before, plan) = plan_entry(&mice, &rule, carried.clone(), writable);
+    let (before, plan) = plan_entry(&mice, &rule, Some(carried.clone()), None, writable);
     assert_eq!(before, carried, "still what to go back to");
     assert_eq!(plan.len(), 1);
+}
+
+/// The mouse still has the last game's settings, so those are not "before".
+#[test]
+fn a_refused_restore_is_still_owed_after_the_next_game() {
+    let raised = MouseConfig { polling_hz: Some(4000), dpi: Some(800), ..mouse() };
+    let owed = HashMap::from([(raised.target.clone(), Before { rate_hz: Some(1000), dpi: Some(1600), stage: Some(2) })]);
+    let saved = serde_json::to_value(&owed).unwrap();
+    let rule = rules().remove(0);
+    for writable in [false, true] {
+        let (before, _) = plan_entry(std::slice::from_ref(&raised), &rule, None, Some(saved.clone()), |_| writable);
+        assert_eq!(before, owed, "writable: {writable}");
+    }
+    let (before, _) = plan_entry(&[], &rule, Some(HashMap::new()), Some(saved), |_| true);
+    assert!(before.is_empty(), "a game that restarted itself brings its own");
 }
 
 #[test]
@@ -208,10 +223,10 @@ fn detected_games_join_the_listed_ones_unless_ignored() {
 #[test]
 fn a_rate_only_restore_from_an_older_version_is_still_read() {
     let old = serde_json::json!({ "logitech:c547:1": 1000 });
-    let parsed: Result<HashMap<String, Before>, _> = serde_json::from_value(old.clone());
-    assert!(parsed.is_err(), "the old shape needs the fallback");
-    let rates: HashMap<String, u16> = serde_json::from_value(old).unwrap();
-    assert_eq!(rates["logitech:c547:1"], 1000);
+    let rate_only = Before { rate_hz: Some(1000), dpi: None, stage: None };
+    assert_eq!(saved_before(Some(old)), HashMap::from([("logitech:c547:1".to_string(), rate_only)]));
+    assert!(saved_before(None).is_empty());
+    assert!(saved_before(Some(serde_json::json!("damaged"))).is_empty());
 }
 
 #[test]
