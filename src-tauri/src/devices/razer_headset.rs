@@ -10,8 +10,9 @@
 //! an equalizer change made here is overridden while Synapse is open.
 
 use super::hid::{self, RAZER_VID};
-use super::razer::{device_score, drain, write_report, REPORT_ID, REPORT_LEN};
+use super::razer::{device_score, drain, is_headset, write_report, REPORT_ID, REPORT_LEN};
 use super::hid::HidDevice;
+use super::target::Target;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
@@ -61,6 +62,10 @@ pub const ANC_AMBIENT: u8 = 255;
 pub const MIC_SENSITIVITY_MAX: u8 = 2;
 /// Default, mic boost, broadcast, conference.
 pub const MIC_PRESETS: [u8; 4] = [0, 1, 2, 3];
+/// The longest wait offered, in minutes; 0 is never.
+pub const AUTO_OFF_MAX: u8 = 60;
+/// What the light is switched on with when the mode it had is not known.
+pub const DONGLE_LIGHT_ON: u8 = 255;
 
 /// What a headset holds; `None` for what it does not offer.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,12 +142,17 @@ struct Link {
 impl Link {
     fn open(product_id: u16) -> Result<Self, String> {
         let path = hid::with_api(|api| {
-            api.device_list()
+            let mut connected = api
+                .device_list()
                 .filter(|d| d.vendor_id() == RAZER_VID && d.product_id() == product_id)
+                .peekable();
+            connected.peek().ok_or("the Razer headset is not connected")?;
+            connected
+                .filter(|d| is_headset(&Target::from(*d)))
                 .max_by_key(|d| device_score(d))
                 .map(|d| d.path().to_owned())
-        })?
-        .ok_or("the Razer headset is not connected")?;
+                .ok_or("this is not a Razer headset")
+        })??;
         Ok(Self { dev: hid::open(&path)?, tid: 0 })
     }
 
@@ -207,30 +217,85 @@ impl Link {
         }
         Ok(settings)
     }
+
+    /// Write what the headset offers and holds differently, then read it all
+    /// back. One value out of range and nothing is written.
+    fn apply(&mut self, want: &HeadsetSettings) -> Result<HeadsetSettings, String> {
+        let have = self.read()?;
+        validate(want, &have)?;
+        let flag = |b: bool| [u8::from(b)];
+        if let Some(preset) = changed(&want.eq_preset, &have.eq_preset) {
+            self.put(EQ_PRESET, &[preset])?;
+        }
+        if let Some(bands) = changed_bands(want, &have) {
+            let bands: Vec<u8> = bands.iter().map(|&b| encode_band(b)).collect();
+            self.put(EQ_BANDS, &bands)?;
+        }
+        if let Some(on) = changed(&want.eq_enabled, &have.eq_enabled) {
+            self.put(HARDWARE_EQ, &flag(on))?;
+        }
+        if let Some(on) = changed(&want.sidetone, &have.sidetone) {
+            self.put(SIDETONE, &flag(on))?;
+        }
+        if let Some(level) = changed(&want.sidetone_level, &have.sidetone_level) {
+            self.put(SIDETONE_LEVEL, &[level])?;
+        }
+        if let Some(minutes) = changed(&want.auto_off_minutes, &have.auto_off_minutes) {
+            self.put(AUTO_OFF, &[minutes])?;
+        }
+        if let Some(on) = changed(&want.do_not_disturb, &have.do_not_disturb) {
+            self.put(DO_NOT_DISTURB, &flag(on))?;
+        }
+        if let Some(level) = changed(&want.anc, &have.anc) {
+            self.put(ANC, &[level])?;
+        }
+        // The mic's mute is read only: the BlackShark V2 HyperSpeed refuses
+        // 0xE9 both ways and Synapse never sends it; the headset's button rules.
+        if let Some(level) = changed(&want.mic_sensitivity, &have.mic_sensitivity) {
+            self.put(MIC_SENSITIVITY, &[level])?;
+        }
+        if let Some(preset) = changed(&want.mic_preset, &have.mic_preset) {
+            self.put(MIC_PRESET, &[preset])?;
+        }
+        if let Some(light) = changed(&want.dongle_light, &have.dongle_light) {
+            self.put(DONGLE_LIGHT, &[light])?;
+        }
+        self.read()
+    }
 }
 
 pub fn read(product_id: u16) -> Result<HeadsetSettings, String> {
     Link::open(product_id)?.read()
 }
 
-pub fn validate(want: &HeadsetSettings) -> Result<(), String> {
-    if want.eq_preset.is_some_and(|p| !PRESETS.contains(&p)) {
+/// Whether `apply` may write what differs. The window sends the whole draft,
+/// so a value the headset already holds is never refused, known or not.
+pub fn validate(want: &HeadsetSettings, have: &HeadsetSettings) -> Result<(), String> {
+    if changed(&want.eq_preset, &have.eq_preset).is_some_and(|p| !PRESETS.contains(&p)) {
         return Err("unknown equalizer preset".into());
     }
-    if want.eq_bands.as_ref().is_some_and(|b| b.len() != BANDS || b.iter().any(|b| b.abs() > BAND_LIMIT)) {
+    if changed_bands(want, have)
+        .is_some_and(|b| b.len() != BANDS || b.iter().any(|b| !(-BAND_LIMIT..=BAND_LIMIT).contains(b)))
+    {
         return Err(format!("the equalizer takes {BANDS} bands of -{BAND_LIMIT}..{BAND_LIMIT} dB"));
     }
-    if want.sidetone_level.is_some_and(|l| l > SIDETONE_MAX) {
+    if changed(&want.sidetone_level, &have.sidetone_level).is_some_and(|l| l > SIDETONE_MAX) {
         return Err(format!("sidetone runs 0..{SIDETONE_MAX}"));
     }
-    if want.anc.is_some_and(|a| a > ANC_MAX_LEVEL && a != ANC_AMBIENT) {
+    if changed(&want.auto_off_minutes, &have.auto_off_minutes).is_some_and(|m| m > AUTO_OFF_MAX) {
+        return Err(format!("auto power off runs 0..{AUTO_OFF_MAX} minutes"));
+    }
+    if changed(&want.anc, &have.anc).is_some_and(|a| a > ANC_MAX_LEVEL && a != ANC_AMBIENT) {
         return Err("unknown noise cancelling level".into());
     }
-    if want.mic_sensitivity.is_some_and(|m| m > MIC_SENSITIVITY_MAX) {
+    if changed(&want.mic_sensitivity, &have.mic_sensitivity).is_some_and(|m| m > MIC_SENSITIVITY_MAX) {
         return Err("unknown mic sensitivity".into());
     }
-    if want.mic_preset.is_some_and(|p| !MIC_PRESETS.contains(&p)) {
+    if changed(&want.mic_preset, &have.mic_preset).is_some_and(|p| !MIC_PRESETS.contains(&p)) {
         return Err("unknown mic preset".into());
+    }
+    if changed(&want.dongle_light, &have.dongle_light).is_some_and(|l| ![0, DONGLE_LIGHT_ON].contains(&l)) {
+        return Err("unknown dongle light mode".into());
     }
     Ok(())
 }
@@ -243,51 +308,14 @@ fn changed<T: PartialEq + Clone>(want: &Option<T>, have: &Option<T>) -> Option<T
     }
 }
 
-/// Write what the headset offers and holds differently, then read it all back.
-pub fn apply(product_id: u16, want: &HeadsetSettings) -> Result<HeadsetSettings, String> {
-    validate(want)?;
-    let mut link = Link::open(product_id)?;
-    let have = link.read()?;
-    let flag = |b: bool| [u8::from(b)];
-    if let Some(preset) = changed(&want.eq_preset, &have.eq_preset) {
-        link.put(EQ_PRESET, &[preset])?;
-    }
-    // The firmware takes band writes only while the custom preset is selected.
+/// The firmware takes band writes only while the custom preset is selected.
+fn changed_bands(want: &HeadsetSettings, have: &HeadsetSettings) -> Option<Vec<i8>> {
     let custom = want.eq_preset.or(have.eq_preset) == Some(PRESET_CUSTOM);
-    if let Some(bands) = changed(&want.eq_bands, &have.eq_bands).filter(|_| custom) {
-        let bands: Vec<u8> = bands.iter().map(|&b| encode_band(b)).collect();
-        link.put(EQ_BANDS, &bands)?;
-    }
-    if let Some(on) = changed(&want.eq_enabled, &have.eq_enabled) {
-        link.put(HARDWARE_EQ, &flag(on))?;
-    }
-    if let Some(on) = changed(&want.sidetone, &have.sidetone) {
-        link.put(SIDETONE, &flag(on))?;
-    }
-    if let Some(level) = changed(&want.sidetone_level, &have.sidetone_level) {
-        link.put(SIDETONE_LEVEL, &[level])?;
-    }
-    if let Some(minutes) = changed(&want.auto_off_minutes, &have.auto_off_minutes) {
-        link.put(AUTO_OFF, &[minutes])?;
-    }
-    if let Some(on) = changed(&want.do_not_disturb, &have.do_not_disturb) {
-        link.put(DO_NOT_DISTURB, &flag(on))?;
-    }
-    if let Some(level) = changed(&want.anc, &have.anc) {
-        link.put(ANC, &[level])?;
-    }
-    // The mic's mute is read only: the BlackShark V2 HyperSpeed refuses
-    // 0xE9 both ways and Synapse never sends it; the headset's button rules.
-    if let Some(level) = changed(&want.mic_sensitivity, &have.mic_sensitivity) {
-        link.put(MIC_SENSITIVITY, &[level])?;
-    }
-    if let Some(preset) = changed(&want.mic_preset, &have.mic_preset) {
-        link.put(MIC_PRESET, &[preset])?;
-    }
-    if let Some(light) = changed(&want.dongle_light, &have.dongle_light) {
-        link.put(DONGLE_LIGHT, &[light])?;
-    }
-    link.read()
+    changed(&want.eq_bands, &have.eq_bands).filter(|_| custom)
+}
+
+pub fn apply(product_id: u16, want: &HeadsetSettings) -> Result<HeadsetSettings, String> {
+    Link::open(product_id)?.apply(want)
 }
 
 #[cfg(test)]
@@ -358,6 +386,18 @@ mod tests {
 
     #[test]
     fn out_of_range_settings_are_refused() {
+        // Every field is offered and holds another value, so each is a change.
+        let have = HeadsetSettings {
+            eq_preset: Some(0),
+            eq_bands: Some(vec![1; BANDS]),
+            sidetone_level: Some(1),
+            auto_off_minutes: Some(5),
+            anc: Some(1),
+            mic_sensitivity: Some(0),
+            mic_preset: Some(0),
+            dongle_light: Some(1),
+            ..Default::default()
+        };
         let ok = HeadsetSettings {
             eq_preset: Some(PRESET_CUSTOM),
             eq_bands: Some(vec![0; BANDS]),
@@ -365,14 +405,84 @@ mod tests {
             anc: Some(ANC_AMBIENT),
             ..Default::default()
         };
-        assert!(validate(&ok).is_ok());
-        assert!(validate(&HeadsetSettings::default()).is_ok(), "nothing offered, nothing to check");
-        assert!(validate(&HeadsetSettings { eq_preset: Some(3), ..ok.clone() }).is_err());
-        assert!(validate(&HeadsetSettings { eq_bands: Some(vec![6; BANDS]), ..ok.clone() }).is_err());
-        assert!(validate(&HeadsetSettings { eq_bands: Some(vec![0; 9]), ..ok.clone() }).is_err());
-        assert!(validate(&HeadsetSettings { sidetone_level: Some(16), ..ok.clone() }).is_err());
-        assert!(validate(&HeadsetSettings { anc: Some(11), ..ok.clone() }).is_err());
-        assert!(validate(&HeadsetSettings { mic_sensitivity: Some(3), ..ok.clone() }).is_err());
-        assert!(validate(&HeadsetSettings { mic_preset: Some(255), ..ok }).is_err());
+        let refused = |want: HeadsetSettings| validate(&want, &have).is_err();
+        assert!(validate(&ok, &have).is_ok());
+        assert!(validate(&HeadsetSettings::default(), &have).is_ok(), "nothing wanted, nothing to check");
+        assert!(refused(HeadsetSettings { eq_preset: Some(3), ..ok.clone() }));
+        assert!(refused(HeadsetSettings { eq_bands: Some(vec![6; BANDS]), ..ok.clone() }));
+        assert!(refused(HeadsetSettings { eq_bands: Some(vec![i8::MIN; BANDS]), ..ok.clone() }));
+        assert!(refused(HeadsetSettings { eq_bands: Some(vec![0; 9]), ..ok.clone() }));
+        assert!(refused(HeadsetSettings { sidetone_level: Some(16), ..ok.clone() }));
+        assert!(refused(HeadsetSettings { auto_off_minutes: Some(61), ..ok.clone() }));
+        assert!(refused(HeadsetSettings { anc: Some(11), ..ok.clone() }));
+        assert!(refused(HeadsetSettings { mic_sensitivity: Some(3), ..ok.clone() }));
+        assert!(refused(HeadsetSettings { mic_preset: Some(255), ..ok.clone() }));
+        assert!(refused(HeadsetSettings { dongle_light: Some(2), ..ok }));
+    }
+
+    #[test]
+    fn power_off_and_light_take_known_values_only() {
+        let have = HeadsetSettings { auto_off_minutes: Some(90), dongle_light: Some(40), ..Default::default() };
+        let want = |auto, light| HeadsetSettings { auto_off_minutes: Some(auto), dongle_light: Some(light), ..Default::default() };
+        assert!(validate(&want(90, 40), &have).is_ok(), "what the headset already holds is not a change");
+        assert!(validate(&want(60, 255), &have).is_ok());
+        assert!(validate(&want(0, 0), &have).is_ok());
+        assert!(validate(&want(61, 40), &have).is_err());
+        assert!(validate(&want(90, 41), &have).is_err());
+    }
+
+    #[test]
+    fn what_is_not_written_is_not_checked() {
+        // A headset holding a value outside every known range.
+        let have = HeadsetSettings {
+            eq_preset: Some(3),
+            eq_bands: Some(vec![9; BANDS]),
+            sidetone_level: Some(99),
+            anc: Some(99),
+            mic_sensitivity: Some(99),
+            mic_preset: Some(99),
+            ..Default::default()
+        };
+        assert!(validate(&have, &have).is_ok());
+        assert!(validate(&have, &HeadsetSettings::default()).is_ok(), "not offered, so never written");
+        let bands = HeadsetSettings { eq_bands: Some(vec![8; BANDS]), ..have.clone() };
+        assert!(validate(&bands, &have).is_ok(), "bands are written with the custom preset only");
+        let custom = HeadsetSettings { eq_preset: Some(PRESET_CUSTOM), ..bands };
+        assert!(validate(&custom, &have).is_err());
+    }
+
+    /// A headset that holds 7 for every setting and accepts every write.
+    fn headset_holding_seven() -> (Link, crate::devices::hid::Sent) {
+        let (dev, sent) = HidDevice::fake(|frame| {
+            let mut reply = frame.to_vec();
+            reply[1] = STATUS_OK;
+            reply[13..23].fill(7);
+            Some(reply)
+        });
+        (Link { dev, tid: 0 }, sent)
+    }
+
+    const READS: usize = 12;
+
+    #[test]
+    fn one_invalid_value_stops_every_write() {
+        let (mut link, sent) = headset_holding_seven();
+        let have = link.read().unwrap();
+        // The preset alone would be fine, and is the first thing written.
+        let want = HeadsetSettings { eq_preset: Some(8), dongle_light: Some(41), ..have };
+        assert!(link.apply(&want).is_err());
+        assert_eq!(sent.lock().unwrap().len(), 2 * READS, "asked twice, never written");
+    }
+
+    #[test]
+    fn a_change_is_written_next_to_an_odd_held_value() {
+        let (mut link, sent) = headset_holding_seven();
+        let have = link.read().unwrap();
+        assert_eq!(have.mic_sensitivity, Some(7), "outside the known range");
+        link.apply(&HeadsetSettings { auto_off_minutes: Some(30), ..have }).unwrap();
+        let reads = [HARDWARE_EQ, EQ_PRESET, EQ_BANDS, SIDETONE, SIDETONE_LEVEL, AUTO_OFF, DO_NOT_DISTURB, ANC, MIC_MUTED, MIC_SENSITIVITY, MIC_PRESET, DONGLE_LIGHT].map(|c| c.get);
+        let written: Vec<(u8, u8)> =
+            sent.lock().unwrap().iter().filter(|f| !reads.contains(&f[10])).map(|f| (f[10], f[13])).collect();
+        assert_eq!(written, [(AUTO_OFF.set, 30)]);
     }
 }

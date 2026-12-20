@@ -1,8 +1,9 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 //! What a reader is about to write to, as plain values.
 //!
-//! Every reader that sends a vendor frame decides from a `Target` alone, so
-//! the decision can be pinned by a table instead of by hardware.
+//! Every built-in reader and settings writer that sends a vendor frame decides
+//! from a `Target` alone, so the decision can be pinned by a table instead of
+//! by hardware. Catalogue rules (`rules.rs`) have a matcher of their own.
 
 use hidapi::DeviceInfo;
 

@@ -255,7 +255,7 @@ const STATUS_OK: u8 = 0x02;
 /// How long a model takes to fill its reply. OpenRazer waits 31 ms before the
 /// first read on most receivers, 59.9 ms on some, and 400 ms on the Atheris and
 /// Orochi V2.
-fn openrazer_wait(product_id: u16) -> Duration {
+pub(super) fn openrazer_wait(product_id: u16) -> Duration {
     if matches!(product_id, 0x0062 | 0x0094 | 0x0095 | 0x00E0) {
         Duration::from_millis(450)
     } else {
@@ -271,8 +271,8 @@ enum Reply {
     Failed,
 }
 
-fn judge(buf: &[u8; 91], n: usize, tid: u8, cmd_id: u8) -> Reply {
-    let ours = n >= 11 && buf[2] == tid && buf[7] == 0x07 && buf[8] == cmd_id;
+fn judge(buf: &[u8; 91], n: usize, req: &[u8; 91]) -> Reply {
+    let ours = n >= 11 && buf[2] == req[2] && buf[7] == req[7] && buf[8] == req[8];
     match buf[1] {
         STATUS_OK if ours => Reply::Done,
         STATUS_BUSY if ours && buf[10] != 0 => Reply::Busy,
@@ -283,13 +283,12 @@ fn judge(buf: &[u8; 91], n: usize, tid: u8, cmd_id: u8) -> Reply {
     }
 }
 
-/// Reads until the reply to our frame is ready. A busy reply that carries a
+/// Reads until the reply to our frame `req` is ready. A busy reply that carries a
 /// value counts at the deadline when `accept_busy` (OpenRazer counts it as
 /// success); nothing is sent again while waiting.
 fn await_reply(
     mut read: impl FnMut() -> Option<([u8; 91], usize)>,
-    tid: u8,
-    cmd_id: u8,
+    req: &[u8; 91],
     within: Duration,
     accept_busy: bool,
 ) -> Option<[u8; 91]> {
@@ -297,7 +296,7 @@ fn await_reply(
     loop {
         let (buf, n) = read()?;
         let mut busy = None;
-        match judge(&buf, n, tid, cmd_id) {
+        match judge(&buf, n, req) {
             Reply::Done => return Some(buf),
             Reply::Failed => return None,
             Reply::Busy => busy = Some(buf),
@@ -316,12 +315,17 @@ fn openrazer_query(dev: &HidDevice, tid: u8, cmd_id: u8, within: Duration, accep
     if dev.send_feature_report(&req).is_err() && dev.write(&req).is_err() {
         return None;
     }
+    openrazer_reply(dev, &req, within, accept_busy)
+}
+
+/// The reply to `req`, the frame this device was sent last.
+pub(super) fn openrazer_reply(dev: &HidDevice, req: &[u8; 91], within: Duration, accept_busy: bool) -> Option<[u8; 91]> {
     let read = || {
         let mut buf = [0u8; 91];
         let n = dev.get_feature_report(&mut buf).ok()?;
         Some((buf, n))
     };
-    await_reply(read, tid, cmd_id, within, accept_busy)
+    await_reply(read, req, within, accept_busy)
 }
 
 fn query_openrazer_battery(dev: &HidDevice, tid: u8, within: Duration) -> Option<(u8, bool)> {
@@ -442,7 +446,7 @@ pub fn read_all() -> Vec<DeviceReading> {
                     let may_configure =
                         kind == crate::devices::DeviceKind::Mouse || kind == crate::devices::DeviceKind::Device;
                     if may_configure && experimental {
-                        reading.mouse_config = super::razer_config::mouse_config(&dev, *pid);
+                        reading.mouse_config = super::razer_config::mouse_config(&dev, *pid, tid);
                     }
                     out.push(reading);
                 }
@@ -587,10 +591,15 @@ mod reply_tests {
 
     const SHORT: Duration = Duration::from_millis(20);
 
+    /// The frame the replies here answer: the battery level.
+    fn asked() -> [u8; 91] {
+        build_razer_frame(TID, 0x07, 0x80, 0x02)
+    }
+
     #[test]
     fn an_ok_reply_is_taken_at_once() {
         let started = Instant::now();
-        let got = await_reply(scripted(vec![reply(0x02, TID, 0x80, 200)]), TID, 0x80, Duration::from_secs(5), true);
+        let got = await_reply(scripted(vec![reply(0x02, TID, 0x80, 200)]), &asked(), Duration::from_secs(5), true);
         assert_eq!(got.map(|b| b[10]), Some(200));
         assert!(started.elapsed() < Duration::from_millis(500));
     }
@@ -598,19 +607,25 @@ mod reply_tests {
     #[test]
     fn busy_then_ok_is_read_when_the_mouse_gets_to_it() {
         let script = vec![reply(0x01, TID, 0x80, 0), reply(0x00, TID, 0x80, 0), reply(0x02, TID, 0x80, 128)];
-        let got = await_reply(scripted(script), TID, 0x80, Duration::from_secs(5), true);
+        let got = await_reply(scripted(script), &asked(), Duration::from_secs(5), true);
         assert_eq!(got.map(|b| b[10]), Some(128));
     }
 
     #[test]
     fn another_transaction_id_is_never_accepted() {
         let stale = || reply(0x02, 0x1F, 0x80, 200);
-        assert!(await_reply(move || Some(stale()), TID, 0x80, SHORT, true).is_none());
+        assert!(await_reply(move || Some(stale()), &asked(), SHORT, true).is_none());
         let wrong_cmd = || reply(0x02, TID, 0x84, 200);
-        assert!(await_reply(move || Some(wrong_cmd()), TID, 0x80, SHORT, true).is_none());
+        assert!(await_reply(move || Some(wrong_cmd()), &asked(), SHORT, true).is_none());
+        let wrong_class = || {
+            let (mut buf, n) = reply(0x02, TID, 0x80, 200);
+            buf[7] = 0x04;
+            (buf, n)
+        };
+        assert!(await_reply(move || Some(wrong_class()), &asked(), SHORT, true).is_none());
         // A stale reply does not stop the wait: the real one comes behind it.
         let script = vec![reply(0x02, 0x1F, 0x80, 7), reply(0x02, TID, 0x80, 128)];
-        assert_eq!(await_reply(scripted(script), TID, 0x80, Duration::from_secs(5), true).map(|b| b[10]), Some(128));
+        assert_eq!(await_reply(scripted(script), &asked(), Duration::from_secs(5), true).map(|b| b[10]), Some(128));
     }
 
     #[test]
@@ -619,7 +634,7 @@ mod reply_tests {
             let started = Instant::now();
             // A later OK reply is never reached.
             let script = vec![reply(status, TID, 0x80, 0), reply(0x02, TID, 0x80, 128)];
-            assert!(await_reply(scripted(script), TID, 0x80, Duration::from_secs(5), true).is_none());
+            assert!(await_reply(scripted(script), &asked(), Duration::from_secs(5), true).is_none());
             assert!(started.elapsed() < Duration::from_millis(500));
         }
     }
@@ -627,7 +642,7 @@ mod reply_tests {
     #[test]
     fn a_mouse_that_is_never_ready_ends_at_the_deadline() {
         let started = Instant::now();
-        assert!(await_reply(|| Some(reply(0x00, TID, 0x80, 0)), TID, 0x80, SHORT, true).is_none());
+        assert!(await_reply(|| Some(reply(0x00, TID, 0x80, 0)), &asked(), SHORT, true).is_none());
         assert!(started.elapsed() >= SHORT);
         assert!(started.elapsed() < Duration::from_millis(500));
     }
@@ -635,10 +650,10 @@ mod reply_tests {
     #[test]
     fn busy_with_a_level_at_the_deadline_counts_for_the_level_only() {
         let busy = || Some(reply(0x01, TID, 0x80, 128));
-        assert_eq!(await_reply(busy, TID, 0x80, SHORT, true).map(|b| b[10]), Some(128));
-        assert!(await_reply(busy, TID, 0x80, SHORT, false).is_none(), "charging: busy is not an answer");
+        assert_eq!(await_reply(busy, &asked(), SHORT, true).map(|b| b[10]), Some(128));
+        assert!(await_reply(busy, &asked(), SHORT, false).is_none(), "charging: busy is not an answer");
         let empty = || Some(reply(0x01, TID, 0x80, 0));
-        assert!(await_reply(empty, TID, 0x80, SHORT, true).is_none(), "busy with no value");
+        assert!(await_reply(empty, &asked(), SHORT, true).is_none(), "busy with no value");
     }
 
     #[test]
