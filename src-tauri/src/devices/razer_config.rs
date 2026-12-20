@@ -15,7 +15,7 @@ use super::mouse::{self, MouseChange, MouseConfig};
 use super::hid::HidDevice;
 use super::razer;
 use super::target::Target;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -35,7 +35,7 @@ const VARSTORE: u8 = 0x01;
 const RATE_CODES: [(u16, u8); 3] = [(1000, 0x01), (500, 0x02), (125, 0x08)];
 
 /// Every Razer sensor of the last decade reaches this; higher is only offered
-/// once the mouse itself is already set above it.
+/// once the mouse itself has been seen set above it.
 const SAFE_MAX_DPI: u16 = 16_000;
 
 const CONFIG_TTL: Duration = Duration::from_secs(30);
@@ -80,7 +80,19 @@ fn config_cache() -> &'static Mutex<ReadConfigs> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// The highest DPI offered to a mouse that holds `current`.
+/// The highest DPI each product has reported, `dpi` included. A game profile
+/// that lowers a mouse must still be able to put it back.
+/// shortcut: kept in memory, so after a restart only the DPI held now counts;
+/// store it when a mouse has to be raised again across restarts.
+fn highest_shown(product_id: u16, dpi: u16) -> u16 {
+    static SHOWN: Mutex<BTreeMap<u16, u16>> = Mutex::new(BTreeMap::new());
+    let mut shown = SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let highest = shown.entry(product_id).or_insert(dpi);
+    *highest = dpi.max(*highest);
+    *highest
+}
+
+/// The highest DPI offered to a mouse that has shown `current`.
 fn ceiling(current: u16) -> u16 {
     current.max(SAFE_MAX_DPI)
 }
@@ -94,7 +106,7 @@ fn read_config(dev: &HidDevice, product_id: u16, tid: u8) -> Option<MouseConfig>
         dpi: Some(dpi),
         stage: None,
         stages: Vec::new(),
-        dpi_ranges: vec![[100, ceiling(dpi), 50]],
+        dpi_ranges: vec![[100, ceiling(highest_shown(product_id, dpi)), 50]],
         polling_hz,
         polling_choices: if polling_hz.is_some() { vec![125, 500, 1000] } else { Vec::new() },
         volatile: false,
@@ -122,9 +134,15 @@ pub fn mouse_config(dev: &HidDevice, product_id: u16, tid: u8) -> Option<MouseCo
     }
 }
 
-/// Send a change that `mouse::validate` has accepted, then read the mouse back
-/// so the caller shows what it actually holds.
-fn write(dev: &HidDevice, product_id: u16, tid: u8, change: &MouseChange) -> Result<MouseConfig, String> {
+/// Send a change that `mouse::validate` has accepted against `current`, then
+/// read the mouse back so the caller shows what it actually holds.
+fn write(
+    dev: &HidDevice,
+    product_id: u16,
+    tid: u8,
+    current: &MouseConfig,
+    change: &MouseChange,
+) -> Result<MouseConfig, String> {
     const SILENT: &str = "the mouse did not answer after the change";
     let within = razer::openrazer_wait(product_id);
     if let Some(dpi) = change.dpi {
@@ -138,17 +156,21 @@ fn write(dev: &HidDevice, product_id: u16, tid: u8, change: &MouseChange) -> Res
             .ok_or("the report rate was refused")?;
     }
     let updated = read_config(dev, product_id, tid).ok_or(SILENT)?;
-    let mut kept = Vec::new();
-    if change.dpi.is_some_and(|dpi| updated.dpi != Some(dpi)) {
-        kept.push("DPI");
-    }
-    if let Some(hz) = change.polling_hz {
-        if updated.polling_hz.ok_or(SILENT)? != hz {
-            kept.push("report rate");
+    let verb = |same| if same { "kept" } else { "went to" };
+    let mut differs = Vec::new();
+    if let (Some(dpi), Some(held)) = (change.dpi, updated.dpi) {
+        if held != dpi {
+            differs.push(format!("{} {held} DPI", verb(current.dpi == Some(held))));
         }
     }
-    if !kept.is_empty() {
-        return Err(format!("the mouse kept its old {}", kept.join(" and ")));
+    if let Some(hz) = change.polling_hz {
+        let held = updated.polling_hz.ok_or(SILENT)?;
+        if held != hz {
+            differs.push(format!("{} {held} Hz", verb(current.polling_hz == Some(held))));
+        }
+    }
+    if !differs.is_empty() {
+        return Err(format!("the mouse {}", differs.join(" and ")));
     }
     Ok(updated)
 }
@@ -187,7 +209,7 @@ pub fn apply(product_id: u16, change: &MouseChange) -> Result<MouseConfig, Strin
             continue;
         };
         mouse::validate(&current, change)?;
-        let written = write(&dev, product_id, tid, change);
+        let written = write(&dev, product_id, tid, &current, change);
         remember(product_id, &written);
         return written;
     }
@@ -217,6 +239,51 @@ mod tests {
     fn a_mouse_is_never_offered_more_than_it_has_shown() {
         assert_eq!(ceiling(800), 16_000);
         assert_eq!(ceiling(26_000), 26_000);
+    }
+
+    /// Answers reads with each DPI in turn, staying on the last one.
+    fn showing(dpis: &'static [u16]) -> HidDevice {
+        let mut dpis = dpis.iter();
+        let mut dpi = [0; 2];
+        HidDevice::fake(move |frame| {
+            if frame[8] == CMD_GET_DPI && frame[7] == CLASS_SENSOR {
+                dpi = dpis.next().map_or(dpi, |next| next.to_be_bytes());
+            }
+            let mut reply = frame.to_vec();
+            reply[1] = OK;
+            reply[10..12].copy_from_slice(&dpi);
+            Some(reply)
+        })
+        .0
+    }
+
+    #[test]
+    fn a_lowered_mouse_is_still_offered_the_dpi_it_came_from() {
+        // In no table, so no other test shares what these have shown.
+        let (high, low) = (0xFFF2, 0xFFF3);
+        let top = |dev: &HidDevice, pid| read_config(dev, pid, 0x3F).unwrap().dpi_ranges[0][1];
+        let dev = showing(&[26_000, 800]);
+        assert_eq!(top(&dev, high), 26_000);
+        assert_eq!(top(&dev, high), 26_000, "now at 800, as a game profile leaves it");
+        assert_eq!(top(&showing(&[800]), low), 16_000, "another model never showed more");
+    }
+
+    #[test]
+    fn only_what_the_mouse_reported_raises_the_ceiling() {
+        let pid = 0xFFF4; // in no table, as above
+        let (dev, _) = mouse(false, |_, _| OK);
+        let current = read_config(&dev, pid, 0x3F).unwrap();
+        let change = MouseChange { dpi: Some(26_000), ..Default::default() };
+        assert!(write(&dev, pid, 0x3F, &current, &change).is_err());
+        assert_eq!(read_config(&dev, pid, 0x3F).unwrap().dpi_ranges, vec![[100, 16_000, 50]]);
+    }
+
+    #[test]
+    fn a_mouse_that_goes_its_own_way_is_said_to_hold_what_it_holds() {
+        let dev = showing(&[800, 10_000]);
+        let current = read_config(&dev, 0xFFF5, 0x3F).unwrap();
+        let change = MouseChange { dpi: Some(16_000), ..Default::default() };
+        assert_eq!(write(&dev, 0xFFF5, 0x3F, &current, &change), Err("the mouse went to 10000 DPI".into()));
     }
 
     /// A DeathAdder V2 Pro, which is asked with 0x3F.
@@ -277,20 +344,20 @@ mod tests {
     fn a_change_is_read_back() {
         let (dev, _) = mouse(true, |_, _| OK);
         let change = MouseChange { dpi: Some(1600), polling_hz: Some(500), ..Default::default() };
-        let updated = write(&dev, PID, table_id(), &change).unwrap();
+        let updated = write(&dev, PID, table_id(), &read_config(&dev, PID, table_id()).unwrap(), &change).unwrap();
         assert_eq!((updated.dpi, updated.polling_hz), (Some(1600), Some(500)));
     }
 
     #[test]
     fn a_mouse_that_kept_its_old_value_is_an_error() {
         for (dpi, polling_hz, kept) in [
-            (Some(1600), None, "the mouse kept its old DPI"),
-            (Some(800), Some(500), "the mouse kept its old report rate"),
-            (Some(1600), Some(500), "the mouse kept its old DPI and report rate"),
+            (Some(1600), None, "the mouse kept 800 DPI"),
+            (Some(800), Some(500), "the mouse kept 1000 Hz"),
+            (Some(1600), Some(500), "the mouse kept 800 DPI and kept 1000 Hz"),
         ] {
             let (dev, _) = mouse(false, |_, _| OK);
             let change = MouseChange { dpi, polling_hz, ..Default::default() };
-            assert_eq!(write(&dev, PID, table_id(), &change), Err(kept.into()));
+            assert_eq!(write(&dev, PID, table_id(), &read_config(&dev, PID, table_id()).unwrap(), &change), Err(kept.into()));
         }
     }
 
@@ -301,15 +368,15 @@ mod tests {
         assert_eq!(read_config(&dev, PID, table_id()), None);
         let (dev, sent) = mouse(true, |_, id| if id == CMD_SET_DPI { BUSY } else { OK });
         let change = MouseChange { dpi: Some(1600), ..Default::default() };
-        assert_eq!(write(&dev, PID, table_id(), &change), Err("the DPI was refused".into()));
-        assert_eq!(commands(&sent), [(CLASS_SENSOR, CMD_SET_DPI)]);
+        assert_eq!(write(&dev, PID, table_id(), &read_config(&dev, PID, table_id()).unwrap(), &change), Err("the DPI was refused".into()));
+        assert_eq!(commands(&sent).last(), Some(&(CLASS_SENSOR, CMD_SET_DPI)), "not read back");
     }
 
     #[test]
     fn a_rate_that_does_not_read_back_is_silence_not_a_refusal() {
         let (dev, _) = mouse(true, |class, id| if (class, id) == (CLASS_STANDARD, CMD_GET_RATE) { 0x04 } else { OK });
         let change = MouseChange { polling_hz: Some(500), ..Default::default() };
-        assert_eq!(write(&dev, PID, table_id(), &change), Err("the mouse did not answer after the change".into()));
+        assert_eq!(write(&dev, PID, table_id(), &read_config(&dev, PID, table_id()).unwrap(), &change), Err("the mouse did not answer after the change".into()));
     }
 
     #[test]
@@ -321,10 +388,10 @@ mod tests {
         let once = asked();
         mouse_config(&dev, pid, 0x3F).unwrap();
         assert_eq!(asked(), once, "trusted for a while");
-        remember(pid, &Err("the mouse kept its old DPI".into()));
+        remember(pid, &Err("the mouse kept 800 DPI".into()));
         assert_eq!(mouse_config(&dev, pid, 0x3F), Some(held.clone()));
         assert!(asked() > once, "part of the change may be on the mouse");
-        remember(pid, &Err("the mouse kept its old DPI".into()));
+        remember(pid, &Err("the mouse kept 800 DPI".into()));
         let (silent, _) = HidDevice::fake(|_| None);
         assert_eq!(mouse_config(&silent, pid, 0x3F), Some(held), "the last settings stay until it answers");
     }
