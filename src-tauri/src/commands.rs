@@ -141,8 +141,12 @@ pub(crate) fn publish_mouse_config(app: &AppHandle, state: &Shared, config: devi
 /// turned off mid-match is left straight away.
 #[tauri::command]
 pub(crate) fn set_game_profiles(state: State<'_, Arc<Shared>>, settings: crate::game_profile::GameProfileSettings) {
-    *state.game_profiles.locked() = settings.sanitized();
-    state.game_signal(crate::game_profile::Signal::Settings);
+    let settings = settings.sanitized();
+    let before = std::mem::replace(&mut *state.game_profiles.locked(), settings.clone());
+    // The window sends its settings each time it opens, which is no change.
+    if settings != before {
+        state.game_signal(crate::game_profile::Signal::Settings);
+    }
 }
 
 /// Settings → Games: drop a game found on its own from the list.
@@ -191,17 +195,23 @@ pub(crate) fn assistant_retry(vendor_id: u16, product_id: u16) {
 }
 
 /// Turn experimental (unverified) device settings on or off, then poll again
-/// so cards gain or lose their settings at once.
+/// so cards gain or lose their settings at once. A mouse that could not get its
+/// settings back after a game gets them now.
 #[tauri::command]
 pub(crate) fn set_experimental_devices(state: State<'_, Arc<Shared>>, enabled: bool) {
-    devices::set_experimental(enabled);
+    if devices::set_experimental(enabled) {
+        state.game_signal(crate::game_profile::Signal::Settings);
+    }
     state.nudge(true);
 }
 
 /// Keep every device's settings as they are: this app then only reads.
+/// Switched off, a mouse that was refused its settings after a game gets them.
 #[tauri::command]
-pub(crate) fn set_device_read_only(enabled: bool) {
-    devices::set_read_only(enabled);
+pub(crate) fn set_device_read_only(state: State<'_, Arc<Shared>>, enabled: bool) {
+    if devices::set_read_only(enabled) {
+        state.game_signal(crate::game_profile::Signal::Settings);
+    }
 }
 
 /// Store a sound the user picked, or clear it when given nothing.

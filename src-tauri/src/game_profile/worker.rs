@@ -63,8 +63,17 @@ pub(crate) fn effective_rules(settings: &GameProfileSettings, detected: &[String
     rules
 }
 
+/// Whether to try the saved restores now: a setting may be what had them
+/// refused. Not with every poll: by then they could overwrite what the user
+/// has set in G HUB or Synapse meanwhile.
+pub(crate) fn retries_restores(signal: Option<&Signal>, in_game: bool) -> bool {
+    matches!(signal, Some(Signal::Settings)) && !in_game
+}
+
 fn run(app: AppHandle, shared: Arc<Shared>, rx: Receiver<Signal>, exits: Sender<Signal>) {
-    restore_saved(&app);
+    // The next game must find what the mouse has now, not the last reading.
+    let publish = |config| crate::commands::publish_mouse_config(&app, &shared, config);
+    restore_saved(&app, publish);
     // Kept in the shared status only, so the window can forget one.
     shared.game_status.locked().detected = crate::store::session_value(&app, DETECTED_KEY)
         .and_then(|value| serde_json::from_value(value).ok())
@@ -84,6 +93,9 @@ fn run(app: AppHandle, shared: Arc<Shared>, rx: Receiver<Signal>, exits: Sender<
                 Err(_) => return,
             }
         };
+        if retries_restores(signal.as_ref(), running.is_some()) {
+            restore_saved(&app, publish);
+        }
         let settings = shared.game_profiles.locked().clone();
         let mut detected = shared.game_status.locked().detected.clone();
         if let Some(Signal::Foreground { exe, path, .. }) = &signal {
@@ -302,7 +314,8 @@ fn leave(app: &AppHandle, shared: &Shared, game: Running, settings: &GameProfile
         }
     }
     // A mouse that was asleep, out of range or in G HUB's or Synapse's hands
-    // keeps its entry for next launch, or the end of the next game.
+    // keeps its entry for next launch, the next change of the settings, or the
+    // end of the next game.
     save_restore(app, &failed);
     shared.game_status.locked().active = None;
     publish_status(app, shared);
@@ -311,7 +324,7 @@ fn leave(app: &AppHandle, shared: &Shared, game: Running, settings: &GameProfile
 /// Called on a clean quit mid-match, so the mouse is not left at the game's
 /// settings.
 pub(crate) fn restore_now(app: &AppHandle) {
-    restore_saved(app);
+    restore_saved(app, |_| ());
 }
 
 /// The restores still to be made, as the session store holds them.
@@ -330,7 +343,8 @@ pub(crate) fn saved_before(value: Option<serde_json::Value>) -> HashMap<String, 
         .unwrap_or_default()
 }
 
-fn restore_saved(app: &AppHandle) {
+/// `restored` gets what each mouse holds afterwards.
+fn restore_saved(app: &AppHandle, restored: impl Fn(MouseConfig)) {
     let saved = saved_before(crate::store::session_value(app, RESTORE_KEY));
     if saved.is_empty() {
         return;
@@ -347,7 +361,10 @@ fn restore_saved(app: &AppHandle) {
             continue;
         }
         match devices::apply_mouse_change(&target, &change) {
-            Ok(_) => devices::diagnostics::emit_line(&format!("[game] restored {target} to {change:?}")),
+            Ok(config) => {
+                devices::diagnostics::emit_line(&format!("[game] restored {target} to {change:?}"));
+                restored(config);
+            }
             Err(err) => {
                 devices::diagnostics::emit_line(&format!("[game] restore {target} failed: {err}"));
                 left.insert(target, had);

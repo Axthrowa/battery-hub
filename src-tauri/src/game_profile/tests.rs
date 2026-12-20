@@ -315,6 +315,16 @@ fn a_refused_restore_is_still_owed_after_the_next_game() {
 }
 
 #[test]
+fn saved_restores_are_tried_again_only_when_the_settings_change() {
+    let foreground = Signal::Foreground { pid: 7, exe: "x.exe".into(), path: String::new() };
+    assert!(retries_restores(Some(&Signal::Settings), false));
+    assert!(!retries_restores(Some(&Signal::Settings), true), "the end of the game does it");
+    for signal in [None, Some(&foreground), Some(&Signal::Exited { pid: 7 })] {
+        assert!(!retries_restores(signal, false));
+    }
+}
+
+#[test]
 fn detected_games_join_the_listed_ones_unless_ignored() {
     let settings = GameProfileSettings {
         rules: rules(),

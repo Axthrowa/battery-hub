@@ -81,8 +81,9 @@ pub fn on_bluetooth_inventory_update(callback: impl Fn() + Send + Sync + 'static
 /// hardware here (Razer today) stay off until the user opts in.
 static EXPERIMENTAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-pub fn set_experimental(enabled: bool) {
-    EXPERIMENTAL.store(enabled, std::sync::atomic::Ordering::Relaxed);
+/// Whether that changed anything.
+pub fn set_experimental(enabled: bool) -> bool {
+    EXPERIMENTAL.swap(enabled, std::sync::atomic::Ordering::Relaxed) != enabled
 }
 
 pub fn experimental() -> bool {

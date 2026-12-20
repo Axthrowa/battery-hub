@@ -13,8 +13,9 @@ use super::hid::{LOGITECH_VID, RAZER_VID};
 /// Off until the user asks for it.
 static READ_ONLY: AtomicBool = AtomicBool::new(false);
 
-pub fn set_read_only(enabled: bool) {
-    READ_ONLY.store(enabled, Ordering::Relaxed);
+/// Whether that changed anything.
+pub fn set_read_only(enabled: bool) -> bool {
+    READ_ONLY.swap(enabled, Ordering::Relaxed) != enabled
 }
 
 /// The maker's app and the processes that mean it is running, matched whole:
@@ -113,6 +114,12 @@ mod tests {
         for vendor in [0x046D, 0x1532, 0x3151] {
             assert!(decide(true, &[], vendor).unwrap_err().contains("read-only"));
         }
+    }
+
+    /// The window sends the switch each time it opens.
+    #[test]
+    fn the_switch_says_whether_it_moved() {
+        assert_eq!([true, true, false, false].map(set_read_only), [true, false, true, false]);
     }
 
     #[test]
