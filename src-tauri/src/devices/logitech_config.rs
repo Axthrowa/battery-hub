@@ -492,8 +492,36 @@ pub fn release(dev: &HidDevice, index: u8, features: &Features) -> Result<(), St
         .ok_or_else(|| "the mouse refused onboard mode".into())
 }
 
-/// Nothing is written unless every feature is where it was learned.
-pub fn write(dev: &HidDevice, index: u8, features: &Features, change: &MouseChange) -> Result<(), String> {
+/// How one SET of `value` ended, kept in `chosen`, what is to be brought back
+/// after a power cycle. A refusal leaves the earlier choice. Without an answer
+/// the mouse may have taken the value all the same: the earlier choice would
+/// then undo it, so nothing is brought back until the next one.
+fn settle(
+    answer: Result<Option<Vec<u8>>, &'static str>,
+    value: u16,
+    chosen: &mut Option<u16>,
+    refused: &str,
+) -> Result<(), String> {
+    match answer {
+        Ok(Some(_)) => {
+            *chosen = Some(value);
+            return Ok(());
+        }
+        Ok(None) => {}
+        Err(_) => *chosen = None,
+    }
+    Err(refused.into())
+}
+
+/// Nothing is written unless every feature is where it was learned. `chosen`
+/// follows the DPI and the rate, also when the change fails half-way.
+pub fn write(
+    dev: &HidDevice,
+    index: u8,
+    features: &Features,
+    change: &MouseChange,
+    chosen: &mut MouseChange,
+) -> Result<(), String> {
     confirm(dev, index, features)?;
     if let Some(button) = &change.button {
         let analog = features.analog.ok_or("this mouse has no analog buttons")?;
@@ -509,29 +537,29 @@ pub fn write(dev: &HidDevice, index: u8, features: &Features, change: &MouseChan
         let feature = features.dpi.ok_or("this mouse has no adjustable DPI")?;
         let [hi, lo] = dpi.to_be_bytes();
         let sent = match feature {
-            DpiFeature::Adjustable(f) => call(dev, index, f, 3, &[0, hi, lo]),
+            DpiFeature::Adjustable(f) => ask(dev, index, f, 3, &[0, hi, lo]),
             DpiFeature::Extended(f) => {
                 let (_, _, lod) = current_dpi(dev, index, feature).ok_or("the mouse did not answer")?;
-                call(dev, index, f, 6, &[0, hi, lo, hi, lo, lod])
+                ask(dev, index, f, 6, &[0, hi, lo, hi, lo, lod])
             }
         };
-        sent.ok_or("the DPI was refused")?;
+        settle(sent, dpi, &mut chosen.dpi, "the DPI was refused")?;
     }
     if let Some(hz) = change.polling_hz {
         let feature = features.rate.ok_or("this mouse has no adjustable report rate")?;
         let sent = match feature {
             RateFeature::Extended(f) => {
                 let code = EXTENDED_RATES.iter().position(|r| *r == hz).ok_or("unsupported rate")?;
-                call(dev, index, f, 3, &[code as u8])
+                ask(dev, index, f, 3, &[code as u8])
             }
             RateFeature::Milliseconds(f) => {
                 if hz == 0 || 1000 % hz != 0 {
                     return Err("unsupported rate".into());
                 }
-                call(dev, index, f, 2, &[(1000 / hz) as u8])
+                ask(dev, index, f, 2, &[(1000 / hz) as u8])
             }
         };
-        sent.ok_or("the report rate was refused")?;
+        settle(sent, hz, &mut chosen.polling_hz, "the report rate was refused")?;
     }
     Ok(())
 }
@@ -599,7 +627,7 @@ mod tests {
         let (dev, sent) = mouse(&[(FEAT_ADJUSTABLE_DPI, 10)]);
         let features = Features { dpi: Some(DpiFeature::Adjustable(9)), ..Default::default() };
         let change = MouseChange { dpi: Some(800), ..Default::default() };
-        assert!(write(&dev, 1, &features, &change).is_err());
+        assert!(write(&dev, 1, &features, &change, &mut MouseChange::default()).is_err());
         assert!(sent.lock().unwrap().iter().all(|f| f[2] == 0x00), "only root lookups were sent");
     }
 
@@ -607,7 +635,8 @@ mod tests {
     fn a_confirmed_feature_is_written() {
         let (dev, sent) = mouse(&[(FEAT_ADJUSTABLE_DPI, 9)]);
         let features = Features { dpi: Some(DpiFeature::Adjustable(9)), ..Default::default() };
-        assert!(write(&dev, 1, &features, &MouseChange { dpi: Some(800), ..Default::default() }).is_ok());
+        let change = MouseChange { dpi: Some(800), ..Default::default() };
+        assert!(write(&dev, 1, &features, &change, &mut MouseChange::default()).is_ok());
         assert!(sent.lock().unwrap().iter().any(|f| f[2] == 9 && f[4..7] == [0, 0x03, 0x20]));
     }
 
@@ -636,7 +665,7 @@ mod tests {
         ];
         for table in tables {
             let (dev, sent) = mouse(table);
-            assert_eq!(write(&dev, 1, &features, &change), Err(TABLE_CHANGED.into()));
+            assert_eq!(write(&dev, 1, &features, &change, &mut MouseChange::default()), Err(TABLE_CHANGED.into()));
             assert!(sent.lock().unwrap().iter().all(|f| f[2] == 0x00), "{table:?}");
         }
     }
@@ -646,7 +675,8 @@ mod tests {
         let features = Features { dpi: Some(DpiFeature::Adjustable(9)), onboard: Some(7), ..Default::default() };
         let (dev, sent) = HidDevice::fake(|_| None);
         let change = MouseChange { dpi: Some(800), ..Default::default() };
-        assert_eq!(write(&dev, 1, &features, &change), Err("the mouse did not answer".into()));
+        let written = write(&dev, 1, &features, &change, &mut MouseChange::default());
+        assert_eq!(written, Err("the mouse did not answer".into()));
         assert_eq!(release(&dev, 1, &features), Err("the mouse did not answer".into()));
         assert_eq!(sent.lock().unwrap().len(), 2, "one unanswered lookup each is enough");
     }

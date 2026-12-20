@@ -44,12 +44,14 @@ fn scripted_with(
     onboard_at: u8,
     mut lost: impl FnMut(&[u8]) -> bool + Send + 'static,
 ) -> (HidDevice, Sent) {
+    let answer = answers(dpi_at, onboard_at);
+    HidDevice::fake(move |frame| if lost(frame) { None } else { answer(frame) })
+}
+
+fn answers(dpi_at: u8, onboard_at: u8) -> impl Fn(&[u8]) -> Option<Vec<u8>> + Send {
     let features =
         [(0x0001u16, 1), (0x0003, 2), (0x1B0C, 5), (0x8060, 8), (0x2201, dpi_at), (0x8100, onboard_at)];
-    HidDevice::fake(move |frame| {
-        if lost(frame) {
-            return None;
-        }
+    move |frame| {
         let mut reply = frame.to_vec();
         match (frame[2], frame[3] >> 4) {
             (0, 0) => {
@@ -70,6 +72,43 @@ fn scripted_with(
             _ => {}
         }
         Some(reply)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ends {
+    Taken,
+    /// Taken, but the answer never came.
+    Lost,
+    Refused,
+}
+
+const SET_DPI: (u8, u8) = (9, 3);
+const SET_RATE: (u8, u8) = (8, 2);
+
+/// `scripted(9)` at `dpi`, which takes a new one over. `ends` says how each of
+/// its SETs ends; after `then_silent` it does not answer at all.
+fn holding(mut dpi: u16, ends: &'static [((u8, u8), Ends)], then_silent: bool) -> (HidDevice, Sent) {
+    let answer = answers(9, 7);
+    let mut silent = false;
+    HidDevice::fake(move |frame| {
+        let call = (frame[2], frame[3] >> 4);
+        if silent {
+            return None;
+        }
+        silent = then_silent && call == SET_RATE;
+        let end = ends.iter().find(|(set, _)| *set == call).map_or(Ends::Taken, |(_, end)| *end);
+        if end == Ends::Refused {
+            return Some(vec![frame[0], frame[1], 0xFF, frame[2], frame[3], 2]);
+        }
+        if call == SET_DPI {
+            dpi = u16::from_be_bytes([frame[5], frame[6]]);
+        }
+        let mut reply = answer(frame)?;
+        if call == (9, 2) {
+            reply[5..7].copy_from_slice(&dpi.to_be_bytes());
+        }
+        (end == Ends::Taken).then_some(reply)
     })
 }
 
@@ -80,7 +119,7 @@ fn choose_800_dpi(dev: &HidDevice, index: u8) -> Slot {
     let features = features_for(dev, index);
     let config = logitech_config::read_config(dev, index, 0xC54D, &features).unwrap();
     let old = Instant::now() - CONFIG_TTL;
-    config_cache().lock().unwrap().insert(key.clone(), (MouseConfig { dpi: Some(800), ..config }, old));
+    config_cache().lock().unwrap().insert(key.clone(), (MouseConfig { dpi: Some(800), ..config }, Some(old)));
     let change = MouseChange { dpi: Some(800), ..Default::default() };
     wanted().lock().unwrap().insert(key.clone(), Wanted { change, features, last: None });
     key
@@ -210,7 +249,7 @@ fn one_lost_reply_while_relearning_costs_nothing_the_user_chose() {
 
         feature_cache().lock().unwrap().get_mut(&key).unwrap().1 = Instant::now() - EMPTY_FEATURES_RETRY;
         if let Some((_, at)) = config_cache().lock().unwrap().get_mut(&key) {
-            *at = Instant::now() - CONFIG_TTL;
+            *at = None;
         }
         mouse_config(&dev, 0xC54D, index);
         assert!(set_800(&sent));
@@ -262,7 +301,7 @@ fn a_choice_g_hub_overrides_is_not_brought_back_later() {
         assert!(!wanted().lock().unwrap().contains_key(&key));
 
         // G HUB is closed; the next read leaves the mouse as it was set there.
-        config_cache().lock().unwrap().get_mut(&key).unwrap().1 = Instant::now() - CONFIG_TTL;
+        config_cache().lock().unwrap().get_mut(&key).unwrap().1 = None;
         mouse_config(&dev, 0xC54D, index);
         assert!(sent.lock().unwrap().iter().all(|f| !(f[2] == 9 && f[3] >> 4 == 3)));
     }
@@ -294,10 +333,61 @@ fn a_silent_mouse_keeps_what_is_known_about_it() {
 fn a_release_that_times_out_is_not_undone_by_the_reapply() {
     let (dev, sent) = scripted(9);
     let key = choose_800_dpi(&dev, 7);
+    mouse_config(&dev, 0xC54D, 7);
     let onboard = MouseChange { onboard: true, ..Default::default() };
     assert!(change_settings(&dev, 0xC54D, 7, &onboard).is_err());
     assert!(sent.lock().unwrap().iter().any(|f| f[2] == 7 && f[3] >> 4 == 1), "the release was sent");
     assert!(!wanted().lock().unwrap().contains_key(&key));
+    sent.lock().unwrap().clear();
+    mouse_config(&dev, 0xC54D, 7);
+    assert!(!sent.lock().unwrap().is_empty(), "the next poll asks what the mouse holds now");
+}
+
+/// 800 DPI was chosen before; now 1600 DPI and 1000 Hz are.
+#[test]
+fn a_change_that_failed_half_way_is_shown_and_not_undone() {
+    for (index, ends, then_silent, held, chosen) in [
+        (23, &[(SET_RATE, Ends::Refused)][..], false, 1600, (Some(1600), None)),
+        (24, &[(SET_RATE, Ends::Lost)], false, 1600, (Some(1600), None)),
+        // It may or may not have been taken, so neither is written again.
+        (25, &[(SET_DPI, Ends::Lost)], false, 1600, (None, None)),
+        (26, &[(SET_DPI, Ends::Refused)], false, 800, (Some(800), None)),
+        // Every part was confirmed, only the look at the result was not.
+        (27, &[], true, 1600, (Some(1600), Some(1000))),
+    ] {
+        let (dev, _) = holding(800, ends, then_silent);
+        let key = choose_800_dpi(&dev, index);
+        assert_eq!(mouse_config(&dev, 0xC54D, index).and_then(|c| c.dpi), Some(800), "read just now");
+        let change = MouseChange { dpi: Some(1600), polling_hz: Some(1000), ..Default::default() };
+        assert!(change_settings(&dev, 0xC54D, index, &change).is_err(), "{ends:?}");
+        let left = wanted().lock().unwrap()[&key].change.clone();
+        assert_eq!((left.dpi, left.polling_hz), chosen, "{ends:?}");
+
+        // The mouse as the next poll finds it, with a re-apply due.
+        wanted().lock().unwrap().get_mut(&key).unwrap().last = None;
+        let (dev, sent) = holding(held, &[], false);
+        assert_eq!(mouse_config(&dev, 0xC54D, index).and_then(|c| c.dpi), Some(held), "{ends:?}");
+        assert!(sent.lock().unwrap().iter().all(|f| (f[2], f[3] >> 4) != SET_DPI), "{ends:?}");
+    }
+}
+
+#[test]
+fn a_reapply_that_failed_half_way_is_shown() {
+    let (dev, _) = holding(1600, &[(SET_RATE, Ends::Refused)], false);
+    let key = choose_800_dpi(&dev, 29);
+    wanted().lock().unwrap().get_mut(&key).unwrap().change.polling_hz = Some(500);
+    mouse_config(&dev, 0xC54D, 29);
+    assert_eq!(mouse_config(&dev, 0xC54D, 29).and_then(|c| c.dpi), Some(800));
+    let left = wanted().lock().unwrap()[&key].change.clone();
+    assert_eq!((left.dpi, left.polling_hz), (Some(800), Some(500)), "still what the user chose");
+}
+
+#[test]
+fn a_refused_change_is_not_remembered() {
+    let (dev, _) = holding(800, &[(SET_DPI, Ends::Refused)], false);
+    let change = MouseChange { dpi: Some(1600), ..Default::default() };
+    assert!(change_settings(&dev, 0xC54D, 28, &change).is_err());
+    assert!(!wanted().lock().unwrap().contains_key(&slot(&dev, 28)));
 }
 
 #[test]

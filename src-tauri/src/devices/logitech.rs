@@ -468,9 +468,12 @@ fn feature_cache() -> &'static Mutex<FeatureCache> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Last sensor settings per device slot, with when they were read.
-fn config_cache() -> &'static Mutex<HashMap<Slot, (MouseConfig, Instant)>> {
-    static CACHE: OnceLock<Mutex<HashMap<Slot, (MouseConfig, Instant)>>> = OnceLock::new();
+/// Sensor settings, and when they were read; `None` has the next poll ask.
+type ReadConfig = (MouseConfig, Option<Instant>);
+
+/// Last sensor settings per device slot.
+fn config_cache() -> &'static Mutex<HashMap<Slot, ReadConfig>> {
+    static CACHE: OnceLock<Mutex<HashMap<Slot, ReadConfig>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -567,7 +570,7 @@ fn confirmed_features(dev: &HidDevice, index: u8, retry: Duration) -> Learned {
     Ok(features)
 }
 
-fn last_config(key: &Slot) -> Option<(MouseConfig, Instant)> {
+fn last_config(key: &Slot) -> Option<ReadConfig> {
     config_cache().lock().unwrap_or_else(|e| e.into_inner()).get(key).cloned()
 }
 
@@ -585,7 +588,7 @@ fn drift(config: &MouseConfig, want: &MouseChange) -> MouseChange {
 fn mouse_config(dev: &HidDevice, product_id: u16, index: u8) -> Option<MouseConfig> {
     let key = slot(dev, index);
     if let Some((config, at)) = last_config(&key) {
-        if at.elapsed() < CONFIG_TTL {
+        if at.is_some_and(|at| at.elapsed() < CONFIG_TTL) {
             return Some(config);
         }
     }
@@ -603,6 +606,7 @@ fn mouse_config(dev: &HidDevice, product_id: u16, index: u8) -> Option<MouseConf
         return None;
     }
     let mut config = logitech_config::read_config(dev, index, product_id, &features);
+    let mut read_at = Some(Instant::now());
     if let Some(current) = &config {
         // Nobody asked for this write just now, so it waits for a full look.
         let missing = wanted()
@@ -633,8 +637,17 @@ fn mouse_config(dev: &HidDevice, product_id: u16, index: u8) -> Option<MouseConf
                     .map(|want| want.last = Some(Instant::now()))
                     .is_some()
             };
-            if due && logitech_config::write(dev, index, &features, &missing).is_ok() {
-                config = logitech_config::read_config(dev, index, product_id, &features).or(config);
+            // What was chosen stays chosen however this ends.
+            let chosen = &mut MouseChange::default();
+            if due {
+                // Part of a failed one may have reached the mouse.
+                read_at = None;
+                if logitech_config::write(dev, index, &features, &missing, chosen).is_ok() {
+                    if let Some(updated) = logitech_config::read_config(dev, index, product_id, &features) {
+                        config = Some(updated);
+                        read_at = Some(Instant::now());
+                    }
+                }
             }
         }
     }
@@ -643,7 +656,7 @@ fn mouse_config(dev: &HidDevice, product_id: u16, index: u8) -> Option<MouseConf
             config_cache()
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .insert(key, (config.clone(), Instant::now()));
+                .insert(key, (config.clone(), read_at));
             Some(config)
         }
         None => last_config(&key).map(|(config, _)| config),
@@ -693,32 +706,43 @@ fn change_settings(dev: &HidDevice, product_id: u16, index: u8, change: &MouseCh
         .ok_or("the mouse did not answer; is it awake?")?;
     mouse::validate(&current, change)?;
     let key = slot(dev, index);
+    if change.onboard && features.onboard.is_none() {
+        return Err(NO_ONBOARD_MODE.into());
+    }
+    // Part of a change that fails may have reached the mouse, so until one has
+    // gone through the next poll asks it again.
+    if let Some((_, read_at)) = config_cache().lock().unwrap_or_else(|e| e.into_inner()).get_mut(&key) {
+        *read_at = None;
+    }
     if change.onboard {
-        if features.onboard.is_none() {
-            return Err(NO_ONBOARD_MODE.into());
-        }
         // Before the release: one that timed out may still have worked, and
         // the re-apply would take the mouse back to host mode.
         wanted().lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
         logitech_config::release(dev, index, &features)?;
     } else {
-        logitech_config::write(dev, index, &features, change)?;
-        let mut wanted = wanted().lock().unwrap_or_else(|e| e.into_inner());
-        let entry = wanted.entry(key.clone()).or_insert_with(|| Wanted {
-            change: MouseChange::default(),
-            features: features.clone(),
-            last: None,
-        });
-        entry.change.dpi = change.dpi.or(entry.change.dpi);
-        entry.change.polling_hz = change.polling_hz.or(entry.change.polling_hz);
-        entry.last = Some(Instant::now());
+        // The lease on the device keeps the slot's choice as it is meanwhile.
+        let earlier =
+            wanted().lock().unwrap_or_else(|e| e.into_inner()).get(&key).map(|want| want.change.clone()).unwrap_or_default();
+        let mut chosen = earlier.clone();
+        let written = logitech_config::write(dev, index, &features, change, &mut chosen);
+        if written.is_ok() || chosen != earlier {
+            let mut wanted = wanted().lock().unwrap_or_else(|e| e.into_inner());
+            let entry = wanted.entry(key.clone()).or_insert_with(|| Wanted {
+                change: MouseChange::default(),
+                features: features.clone(),
+                last: None,
+            });
+            entry.change = chosen;
+            entry.last = Some(Instant::now());
+        }
+        written?;
     }
     let updated = logitech_config::read_config(dev, index, product_id, &features)
         .ok_or("the mouse did not answer after the change")?;
     config_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(key, (updated.clone(), Instant::now()));
+        .insert(key, (updated.clone(), Some(Instant::now())));
     Ok(updated)
 }
 
