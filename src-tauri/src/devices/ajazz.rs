@@ -13,6 +13,7 @@
 use super::ajazz_config;
 use super::mouse::{self, MouseChange, MouseConfig};
 use super::hid::{self, AJAZZ_VIDS};
+use super::target::Target;
 use super::{Brand, DeviceReading};
 use hidapi::DeviceInfo;
 use super::hid::HidDevice;
@@ -96,7 +97,7 @@ const RELINK_WAIT: Duration = Duration::from_millis(800);
 pub fn apply(product_id: u16, change: &MouseChange) -> Result<MouseConfig, String> {
     let path = hid::with_api(|api| {
         api.device_list()
-            .filter(|d| name_looks_ajazz(d) && d.product_id() == product_id)
+            .filter(|d| writes_to(&Target::from(*d)) && d.product_id() == product_id)
             .max_by_key(|d| device_score(d))
             .map(|d| d.path().to_owned())
     })?
@@ -157,20 +158,11 @@ fn model_label(info: &DeviceInfo) -> String {
         .to_string()
 }
 
-fn name_looks_ajazz(info: &DeviceInfo) -> bool {
-    let product = info.product_string().unwrap_or("").to_ascii_lowercase();
-    let manufacturer = info
-        .manufacturer_string()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let vid = info.vendor_id();
-    let pid = info.product_id();
-    product.contains("ajazz")
-        || manufacturer.contains("ajazz")
-        || AJAZZ_VIDS.contains(&vid)
-        || (crate::devices::hid::AJAZZ_VID_PRIMARY != 0
-            && vid == crate::devices::hid::AJAZZ_VID_PRIMARY)
-        || (vid == 0x3151 && pid == 0x5007)
+/// Only the control collection of an Ajazz id is written to: the receivers and
+/// the mouse on its cable share it, and a product name proves nothing (an
+/// Ajazz-branded keyboard on a Compx receiver is not spoken to in 0xF7).
+pub(super) fn writes_to(t: &Target) -> bool {
+    AJAZZ_VIDS.contains(&t.vendor_id) && t.usage_page == 0xFFFF && t.usage == 0x0002
 }
 
 fn device_score(info: &DeviceInfo) -> i32 {
@@ -262,7 +254,7 @@ fn read_aj_series_battery(dev: &HidDevice) -> Option<(u8, bool)> {
 }
 
 pub fn receiver_present() -> bool {
-    hid::with_api(|api| api.device_list().any(name_looks_ajazz)).unwrap_or(false)
+    hid::with_api(|api| api.device_list().any(|d| writes_to(&Target::from(d)))).unwrap_or(false)
 }
 
 pub fn read_all() -> Vec<DeviceReading> {
@@ -272,7 +264,7 @@ pub fn read_all() -> Vec<DeviceReading> {
     let listed = hid::with_api(|api| {
         let mut ranked: Vec<(i32, CString, String, u16, u16)> = api
             .device_list()
-            .filter(|d| name_looks_ajazz(d))
+            .filter(|d| writes_to(&Target::from(*d)))
             .map(|d| {
                 (
                     device_score(d),
@@ -451,7 +443,7 @@ mod tests {
         let before = hid::with_api(|api| {
             let path = api
                 .device_list()
-                .filter(|d| name_looks_ajazz(d) && d.product_id() == pid)
+                .filter(|d| writes_to(&Target::from(*d)) && d.product_id() == pid)
                 .max_by_key(|d| device_score(d))
                 .map(|d| d.path().to_owned())
                 .unwrap();

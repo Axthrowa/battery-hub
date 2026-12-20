@@ -5,6 +5,7 @@ use super::hid::{self, RAZER_PID_DONGLE, RAZER_PID_WIRED, RAZER_VID};
 use super::{Brand, DeviceReading};
 use hidapi::DeviceInfo;
 use super::hid::HidDevice;
+use super::target::Target;
 use std::cmp::Reverse;
 use std::ffi::CString;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -177,11 +178,11 @@ fn try_open(dev: &HidDevice, product_id: u16, product: &str) -> Option<DeviceRea
     )
 }
 
-fn build_razer_frame(cmd_class: u8, cmd_id: u8, data_len: u8) -> [u8; 91] {
+fn build_razer_frame(tid: u8, cmd_class: u8, cmd_id: u8, data_len: u8) -> [u8; 91] {
     let mut buf = [0u8; 91];
     buf[0] = 0x00; // Report ID
     buf[1] = 0x00; // Status
-    buf[2] = 0x1F; // Transaction ID
+    buf[2] = tid;
     buf[3] = 0x00;
     buf[4] = 0x00;
     buf[5] = 0x00;
@@ -197,33 +198,80 @@ fn build_razer_frame(cmd_class: u8, cmd_id: u8, data_len: u8) -> [u8; 91] {
     buf
 }
 
-fn query_openrazer_battery(dev: &HidDevice) -> Option<(u8, bool)> {
-    let req = build_razer_frame(0x07, 0x80, 0x02);
+/// Transaction ID the firmware of each product answers to, from OpenRazer's
+/// `razer_attr_read_charge_level` (read from the source 2026-12-20). A frame
+/// with another ID is not answered, or is taken for something else, so a model
+/// not listed here is only asked when the experimental switch is on, with the
+/// ID most models use.
+pub(super) fn openrazer_id(product_id: u16, experimental: bool) -> Option<u8> {
+    const TID_3F: &[u16] = &[0x0059, 0x005A, 0x0072, 0x0073, 0x007C, 0x007D, 0x025A];
+    const TID_FF: &[u16] = &[
+        0x001F, 0x0024, 0x0025, 0x0032, 0x003E, 0x003F, 0x0044, 0x0045, 0x007A, 0x007B, 0x0083,
+    ];
+    const TID_9F: &[u16] = &[0x025C, 0x0271, 0x02BA, 0x0290, 0x0296, 0x02D5, 0x02D2];
+    const TID_1F: &[u16] = &[
+        0x008F, 0x0090, 0x0088, 0x0086, 0x006F, 0x0070, 0x0062, 0x0094, 0x0095, 0x00E0, 0x0077, 0x0080,
+        0x009C, 0x00A6, 0x00A5, 0x009E, 0x009F, 0x00DB, 0x00DA, 0x00B0, 0x00AF, 0x00B7, 0x00B6, 0x00C3,
+        0x00C2, 0x00C4, 0x00C5, 0x00B3, 0x00AA, 0x00AB, 0x00CB, 0x00CC, 0x00CD, 0x00D6, 0x00D7, 0x009A,
+        0x00A7, 0x00A8, 0x00B4, 0x00B8, 0x00B9, 0x00D4, 0x00D3, 0x00BE, 0x00BF, 0x00E5, 0x00E6, 0x00C0,
+        0x00C1, 0x00DE, 0x00DF, 0x00C8, 0x00C7, 0x00D0, 0x00D1, 0x0258, 0x02B9, 0x02CD, 0x0292, 0x0298,
+        0x02D7, 0x02D4,
+    ];
+    if TID_3F.contains(&product_id) {
+        Some(0x3F)
+    } else if TID_FF.contains(&product_id) {
+        Some(0xFF)
+    } else if TID_9F.contains(&product_id) {
+        Some(0x9F)
+    } else if TID_1F.contains(&product_id) || experimental {
+        Some(0x1F)
+    } else {
+        None
+    }
+}
+
+/// Razer's own headset protocol is for the BlackShark ids and for any other
+/// Razer product whose name says it is a headset.
+pub(super) fn is_headset(t: &Target) -> bool {
+    t.vendor_id == RAZER_VID
+        && (t.product_id == RAZER_PID_DONGLE
+            || t.product_id == RAZER_PID_WIRED
+            || crate::devices::DeviceKind::from_name(t.product) == crate::devices::DeviceKind::Headset)
+}
+
+const STATUS_BUSY: u8 = 0x01;
+const STATUS_OK: u8 = 0x02;
+
+/// One OpenRazer command and its reply. A mouse that is still busy with an
+/// earlier request says so in the status byte, and is asked again; only an
+/// answer with our transaction ID and command counts.
+fn openrazer_query(dev: &HidDevice, tid: u8, cmd_id: u8) -> Option<[u8; 91]> {
+    let req = build_razer_frame(tid, 0x07, cmd_id, 0x02);
     if dev.send_feature_report(&req).is_err() && dev.write(&req).is_err() {
         return None;
     }
-    let mut buf = [0u8; 91];
-    buf[0] = 0x00;
-    if let Ok(n) = dev.get_feature_report(&mut buf) {
-        if n >= 11 && buf[7] == 0x07 && buf[8] == 0x80 {
-            // OpenRazer reports the level on a 0-255 scale, always.
-            let pct = ((u32::from(buf[10]) * 100 + 127) / 255) as u8;
-            if (1..=100).contains(&pct) {
-                let chg_req = build_razer_frame(0x07, 0x84, 0x02);
-                let mut chg_buf = [0u8; 91];
-                let charging = if (dev.send_feature_report(&chg_req).is_ok()
-                    || dev.write(&chg_req).is_ok())
-                    && dev.get_feature_report(&mut chg_buf).is_ok()
-                {
-                    chg_buf[10] > 0
-                } else {
-                    false
-                };
-                return Some((pct, charging));
-            }
+    for _ in 0..6 {
+        thread::sleep(Duration::from_millis(4));
+        let mut buf = [0u8; 91];
+        let n = dev.get_feature_report(&mut buf).ok()?;
+        match buf[1] {
+            STATUS_BUSY => continue,
+            STATUS_OK if n >= 11 && buf[2] == tid && buf[7] == 0x07 && buf[8] == cmd_id => return Some(buf),
+            _ => return None,
         }
     }
     None
+}
+
+fn query_openrazer_battery(dev: &HidDevice, tid: u8) -> Option<(u8, bool)> {
+    let reply = openrazer_query(dev, tid, 0x80)?;
+    // OpenRazer reports the level on a 0-255 scale, always.
+    let pct = ((u32::from(reply[10]) * 100 + 127) / 255) as u8;
+    if !(1..=100).contains(&pct) {
+        return None;
+    }
+    let charging = openrazer_query(dev, tid, 0x84).is_some_and(|r| r[10] > 0);
+    Some((pct, charging))
 }
 
 /// Cheap presence probe: enumerates our VID/PIDs without talking to the headset.
@@ -232,29 +280,40 @@ pub fn dongle_present() -> bool {
 }
 
 pub fn read_all() -> Vec<DeviceReading> {
-    let devices: Vec<(CString, u16, String, String)> = match hid::with_api(|api| {
-        let mut list: Vec<(i32, CString, u16, String, String)> = api
+    let experimental = crate::devices::experimental();
+    // (path, product id, name, link, headset protocol, OpenRazer transaction id)
+    let devices: Vec<(CString, u16, String, String, bool, Option<u8>)> = match hid::with_api(|api| {
+        let mut list: Vec<_> = api
             .device_list()
             .filter(|d| d.vendor_id() == RAZER_VID)
-            .map(|d| {
+            .filter_map(|d| {
+                let target = Target::from(d);
+                let headset = is_headset(&target);
+                let tid = openrazer_id(d.product_id(), experimental);
+                // Nothing is written to a Razer device neither protocol knows.
+                if !headset && tid.is_none() {
+                    return None;
+                }
                 let prod = d
                     .product_string()
                     .unwrap_or("Razer Device")
                     .trim()
                     .to_string();
                 let transport = hid::transport_label(d).to_string();
-                (
+                Some((
                     device_score(d),
                     d.path().to_owned(),
                     d.product_id(),
                     prod,
                     transport,
-                )
+                    headset,
+                    tid,
+                ))
             })
             .collect();
-        list.sort_by_key(|(score, _, _, _, _)| Reverse(*score));
+        list.sort_by_key(|(score, ..)| Reverse(*score));
         list.into_iter()
-            .map(|(_, path, pid, prod, transport)| (path, pid, prod, transport))
+            .map(|(_, path, pid, prod, transport, headset, tid)| (path, pid, prod, transport, headset, tid))
             .collect()
     }) {
         Ok(v) => v,
@@ -282,16 +341,13 @@ pub fn read_all() -> Vec<DeviceReading> {
     let mut out = Vec::new();
     // Opened and read outside the shared HID lock; see `hid::infos`.
     {
-        for (path, pid, product, transport) in &devices {
+        for (path, pid, product, transport, headset, tid) in &devices {
             let Ok(dev) = hid::open(path) else {
                 continue;
             };
 
             // 1. Razer's headset protocol, for the BlackShark ids and any other headset by name.
-            if *pid == RAZER_PID_DONGLE
-                || *pid == RAZER_PID_WIRED
-                || crate::devices::DeviceKind::from_name(product) == crate::devices::DeviceKind::Headset
-            {
+            if *headset {
                 if let Some(ok) = try_open(&dev, *pid, product) {
                     if !out.iter().any(|d: &DeviceReading| d.product == ok.product) {
                         out.push(ok);
@@ -300,8 +356,11 @@ pub fn read_all() -> Vec<DeviceReading> {
                 }
             }
 
-            // 2. Try OpenRazer generic battery protocol
-            if let Some((percent, charging)) = query_openrazer_battery(&dev) {
+            // 2. Try OpenRazer generic battery protocol, for a model it has an ID for
+            let Some(tid) = *tid else {
+                continue;
+            };
+            if let Some((percent, charging)) = query_openrazer_battery(&dev, tid) {
                 let name = if product.is_empty() || product == "Razer Device" {
                     "Razer Wireless Device".to_string()
                 } else {
@@ -321,7 +380,7 @@ pub fn read_all() -> Vec<DeviceReading> {
                     .of_kind(kind);
                     let may_configure =
                         kind == crate::devices::DeviceKind::Mouse || kind == crate::devices::DeviceKind::Device;
-                    if may_configure && crate::devices::experimental() {
+                    if may_configure && experimental {
                         reading.mouse_config = super::razer_config::mouse_config(&dev, *pid);
                     }
                     out.push(reading);
@@ -336,7 +395,7 @@ pub fn read_all() -> Vec<DeviceReading> {
         // beside the one the headset left when it answered.
         let (pid, product) = devices
             .first()
-            .map(|(_, pid, p, _)| (*pid, p.as_str()))
+            .map(|(_, pid, p, ..)| (*pid, p.as_str()))
             .unwrap_or((0, "Razer Device"));
         let headset = pid == RAZER_PID_DONGLE
             || pid == RAZER_PID_WIRED
@@ -425,5 +484,20 @@ mod tests {
         let mut padded = vec![0x00];
         padded.extend_from_slice(&reply(CMD_BATTERY, 0x01, 42));
         assert_eq!(parse_reply(&padded, CMD_BATTERY), Some(42));
+    }
+}
+
+#[cfg(test)]
+mod transaction_tests {
+    use super::*;
+
+    #[test]
+    fn each_razer_model_gets_its_own_transaction_id() {
+        assert_eq!(openrazer_id(0x007D, false), Some(0x3F));
+        assert_eq!(openrazer_id(0x00C1, false), Some(0x1F));
+        assert_eq!(openrazer_id(0x007B, false), Some(0xFF));
+        assert_eq!(openrazer_id(0x0271, false), Some(0x9F));
+        assert_eq!(openrazer_id(0x0F1F, false), None);
+        assert_eq!(openrazer_id(0x0F1F, true), Some(0x1F), "unlisted models only when experimental is on");
     }
 }

@@ -24,6 +24,7 @@ use super::hid;
 use super::{Brand, DeviceKind, DeviceReading, RANK_VENDOR};
 use hidapi::DeviceInfo;
 use super::hid::HidDevice;
+use super::target::Target;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::thread;
@@ -43,6 +44,11 @@ pub const AULA_VIDS: &[u16] = &[
 
 fn is_compx_usage_page(page: u16) -> bool {
     page == 0xFF02 || page == 0xFF00
+}
+
+/// The 19-byte vendor collection of an Aula/Compx receiver, and nothing else.
+pub(super) fn writes_to(t: &Target) -> bool {
+    AULA_VIDS.contains(&t.vendor_id) && is_compx_usage_page(t.usage_page)
 }
 
 const REPORT_ID: u8 = 0x13;
@@ -326,14 +332,11 @@ fn cached_label(info: &DeviceInfo) -> String {
 /// later is found the moment it is paired.
 pub fn read_all() -> Vec<DeviceReading> {
     // Opened and read outside the shared HID lock; see `hid::infos`.
-    let interfaces = hid::infos(|info| AULA_VIDS.contains(&info.vendor_id()));
+    let interfaces = hid::infos(|info| writes_to(&Target::from(info)));
     {
         let mut out = Vec::new();
         let mut queried: Vec<(u16, u16, i32)> = Vec::new();
         for info in &interfaces {
-            if !AULA_VIDS.contains(&info.vendor_id()) || !is_compx_usage_page(info.usage_page()) {
-                continue;
-            }
             let key = (info.vendor_id(), info.product_id(), info.interface_number());
             if queried.contains(&key) {
                 continue;
@@ -442,9 +445,7 @@ fn fold_cable_into_receiver(out: &mut Vec<DeviceReading>) {
 
 pub fn receiver_present() -> bool {
     hid::with_api(|api| {
-        api.device_list().any(|info| {
-            AULA_VIDS.contains(&info.vendor_id()) && is_compx_usage_page(info.usage_page())
-        })
+        api.device_list().any(|info| writes_to(&Target::from(info)))
     })
     .unwrap_or(false)
 }

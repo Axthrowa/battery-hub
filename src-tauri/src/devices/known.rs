@@ -13,6 +13,7 @@
 //! that does not decode is treated as "no reading", never as a level.
 
 use super::hid;
+use super::target::Target;
 use super::{Brand, DeviceKind, DeviceReading, RANK_VENDOR};
 use hidapi::DeviceInfo;
 use super::hid::HidDevice;
@@ -101,11 +102,11 @@ fn run(dev: &HidDevice, exchange: &Exchange) -> Option<Vec<u8>> {
     receive(dev, exchange.reply_len)
 }
 
-fn matches(model: &Model, info: &DeviceInfo) -> bool {
-    info.vendor_id() == model.vendor_id
-        && model.product_ids.contains(&info.product_id())
-        && model.interface.is_none_or(|iface| info.interface_number() == iface)
-        && model.usage_page.is_none_or(|page| info.usage_page() == page)
+pub(super) fn matches(model: &Model, t: &Target) -> bool {
+    t.vendor_id == model.vendor_id
+        && model.product_ids.contains(&t.product_id)
+        && model.interface.is_none_or(|iface| t.interface == iface)
+        && model.usage_page.is_none_or(|page| t.usage_page == page)
 }
 
 fn read_one(model: &Model, info: &DeviceInfo) -> Option<Outcome> {
@@ -122,11 +123,11 @@ fn read_one(model: &Model, info: &DeviceInfo) -> Option<Outcome> {
 
 /// Read every connected device that matches one of `models`.
 pub fn read(models: &[Model]) -> Vec<DeviceReading> {
-    let found = hid::infos(|info| models.iter().any(|m| matches(m, info)));
+    let found = hid::infos(|info| models.iter().any(|m| matches(m, &Target::from(info))));
     {
         let mut out: Vec<DeviceReading> = Vec::new();
         for info in &found {
-            let Some(model) = models.iter().find(|m| matches(m, info)) else {
+            let Some(model) = models.iter().find(|m| matches(m, &Target::from(info))) else {
                 continue;
             };
             let pid = info.product_id();

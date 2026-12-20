@@ -242,8 +242,6 @@ pub const LOGITECH_PID_OVERRIDE: Option<u16> = None;
 // ---------------------------------------------------------------------------
 // AJAZZ — 2.4 GHz OEM receivers (Usage Page 0xFF00 / 0xFFFF / Battery 0x85)
 // ---------------------------------------------------------------------------
-// BURAYA AJAZZ VID GİRİLECEK: 0x3151
-pub const AJAZZ_VID_PRIMARY: u16 = 0x3151;
 
 pub const AJAZZ_VIDS: &[u16] = &[
     0x3151, // AJAZZ 2.4G 8K (this machine)
@@ -252,7 +250,8 @@ pub const AJAZZ_VIDS: &[u16] = &[
     // it can reach: aimed at an Aula receiver those frames leave its own
     // request/response channel unable to answer, so the keyboard reads as
     // silent while a mouse two entries up is reporting fine.
-    0x1A2C, 0x093A, 0x18F8,
+    // 0x093A, 0x18F8 and 0x1A2C went the same way: shared OEM ids, not Ajazz
+    // ones. 0x1A2C is still covered, through the Aula list.
 ];
 
 // ---------------------------------------------------------------------------

@@ -15,6 +15,7 @@ use super::mouse::AnalogChange;
 use super::{Brand, DeviceReading};
 use hidapi::DeviceInfo;
 use super::hid::HidDevice;
+use super::target::Target;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
@@ -137,6 +138,18 @@ pub(super) fn device_score(info: &DeviceInfo) -> i32 {
         score += 50;
     }
     score
+}
+
+/// Receivers and mice stuck in a bootloader (fwupd's logitech-hidpp.quirk)
+/// enumerate with the same vendor page and answer HID++ with a firmware
+/// update, not a battery: nothing is sent to them.
+const BOOTLOADER_PIDS: &[u16] = &[0xAAAA, 0xAAAC, 0xAAAD, 0xAAAE, 0xAAE5, 0xAAF8, 0xAB07];
+
+pub(super) fn writes_to(t: &Target) -> bool {
+    t.vendor_id == LOGITECH_VID
+        && pid_allowed(t.product_id)
+        && !BOOTLOADER_PIDS.contains(&t.product_id)
+        && is_hidpp_interface(t.usage_page, t.usage)
 }
 
 fn pid_allowed(pid: u16) -> bool {
@@ -538,8 +551,7 @@ fn mouse_config(dev: &HidDevice, product_id: u16, index: u8) -> Option<MouseConf
 pub fn apply(product_id: u16, index: u8, change: &MouseChange) -> Result<MouseConfig, String> {
     let path = hid::with_api(|api| {
         api.device_list()
-            .filter(|d| d.vendor_id() == LOGITECH_VID && d.product_id() == product_id)
-            .filter(|d| is_hidpp_interface(d.usage_page(), d.usage()))
+            .filter(|d| writes_to(&Target::from(*d)) && d.product_id() == product_id)
             .max_by_key(|d| device_score(d))
             .map(|d| d.path().to_owned())
     })?
@@ -569,11 +581,7 @@ pub fn apply(product_id: u16, index: u8, change: &MouseChange) -> Result<MouseCo
 
 pub fn receiver_present() -> bool {
     hid::with_api(|api| {
-        api.device_list().any(|d| {
-            d.vendor_id() == LOGITECH_VID
-                && pid_allowed(d.product_id())
-                && is_hidpp_interface(d.usage_page(), d.usage())
-        })
+        api.device_list().any(|d| writes_to(&Target::from(d)))
     })
     .unwrap_or(false)
 }
@@ -582,9 +590,7 @@ pub fn read_all() -> Vec<DeviceReading> {
     let ranked: Vec<(i32, CString, String, u16, u16)> = match hid::with_api(|api| {
         let mut ranked: Vec<(i32, CString, String, u16, u16)> = api
             .device_list()
-            .filter(|d| d.vendor_id() == LOGITECH_VID)
-            .filter(|d| pid_allowed(d.product_id()))
-            .filter(|d| is_hidpp_interface(d.usage_page(), d.usage()))
+            .filter(|d| writes_to(&Target::from(*d)))
             .map(|d| {
                 (
                     device_score(d),
