@@ -84,6 +84,8 @@ struct Fake {
     sent: Sent,
     input: Mutex<VecDeque<Vec<u8>>>,
     feature: Mutex<Option<Vec<u8>>>,
+    /// Every frame is refused, as by a collection that does not take it.
+    refuses: bool,
 }
 
 #[cfg(test)]
@@ -132,8 +134,19 @@ impl HidDevice {
             sent: sent.clone(),
             input: Mutex::default(),
             feature: Mutex::default(),
+            refuses: false,
         };
         (HidDevice { inner: Io::Fake(fake), tag: "fake".into(), path: c"fake".into(), _lease: None }, sent)
+    }
+
+    /// A device that takes no frame at all.
+    #[cfg(test)]
+    pub fn refusing() -> HidDevice {
+        let (mut dev, _) = HidDevice::fake(|_| None);
+        if let Io::Fake(fake) = &mut dev.inner {
+            fake.refuses = true;
+        }
+        dev
     }
 
     /// Where this interface was opened. Two devices of one model differ here
@@ -165,6 +178,8 @@ impl HidDevice {
         let result = match &self.inner {
             Io::Real(real) => real.write(data),
             #[cfg(test)]
+            Io::Fake(fake) if fake.refuses => Err(hidapi::HidError::HidApiErrorEmpty),
+            #[cfg(test)]
             Io::Fake(fake) => {
                 if let Some(reply) = fake.ask(data) {
                     fake.input.lock().unwrap().push_back(reply);
@@ -179,6 +194,8 @@ impl HidDevice {
     pub fn send_feature_report(&self, data: &[u8]) -> HidResult<()> {
         let result = match &self.inner {
             Io::Real(real) => real.send_feature_report(data),
+            #[cfg(test)]
+            Io::Fake(fake) if fake.refuses => Err(hidapi::HidError::HidApiErrorEmpty),
             #[cfg(test)]
             Io::Fake(fake) => {
                 *fake.feature.lock().unwrap() = fake.ask(data);

@@ -15,7 +15,7 @@ use serde::Deserialize;
 
 use super::hid::{self, HidDevice};
 use super::known::{flush, receive, scale, send};
-use super::{Brand, DeviceKind, DeviceReading, RANK_VENDOR};
+use super::{quiet, Brand, DeviceKind, DeviceReading, RANK_VENDOR};
 use hidapi::DeviceInfo;
 
 /// Longest report a rule may send or read: every vendor frame we know fits.
@@ -253,6 +253,7 @@ pub fn read_all() -> Vec<DeviceReading> {
     }
     let found = hid::infos(|info| !hid::covered_by_a_reader(info.vendor_id()) && list.iter().any(|r| r.matches(info)));
     let mut out: Vec<DeviceReading> = Vec::new();
+    let mut poll = quiet::Poll::new("rules");
     for info in &found {
         let Some(rule) = list.iter().find(|r| r.matches(info)) else {
             continue;
@@ -261,7 +262,7 @@ pub fn read_all() -> Vec<DeviceReading> {
         if out.iter().any(|d| d.vendor_id == rule.vendor_id && d.product_id == pid) {
             continue;
         }
-        let Some(decoded) = hid::open(info.path()).ok().and_then(|dev| ask(rule, &dev)) else {
+        let Some(decoded) = poll.ask(rule.vendor_id, pid, || hid::open(info.path()), |dev| ask(rule, &dev)) else {
             continue;
         };
         let brand = Brand::new(&rule.brand);

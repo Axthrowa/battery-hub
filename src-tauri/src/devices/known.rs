@@ -14,7 +14,7 @@
 
 use super::hid;
 use super::target::Target;
-use super::{Brand, DeviceKind, DeviceReading, RANK_VENDOR};
+use super::{quiet, Brand, DeviceKind, DeviceReading, RANK_VENDOR};
 use hidapi::DeviceInfo;
 use super::hid::HidDevice;
 
@@ -109,14 +109,13 @@ pub(super) fn matches(model: &Model, t: &Target) -> bool {
         && model.usage_page.is_none_or(|page| t.usage_page == page)
 }
 
-fn read_one(model: &Model, info: &DeviceInfo) -> Option<Outcome> {
-    let dev = hid::open(info.path()).ok()?;
+fn read_one(model: &Model, info: &DeviceInfo, dev: &HidDevice) -> Option<Outcome> {
     if let Some(custom) = model.custom {
-        return custom(&dev, info);
+        return custom(dev, info);
     }
     let mut replies = Vec::with_capacity(model.exchanges.len());
     for exchange in model.exchanges {
-        replies.push(run(&dev, exchange)?);
+        replies.push(run(dev, exchange)?);
     }
     (model.decode)(info.product_id(), &replies)
 }
@@ -126,6 +125,7 @@ pub fn read(models: &[Model]) -> Vec<DeviceReading> {
     let found = hid::infos(|info| models.iter().any(|m| matches(m, &Target::from(info))));
     {
         let mut out: Vec<DeviceReading> = Vec::new();
+        let mut poll = quiet::Poll::new("known");
         for info in &found {
             let Some(model) = models.iter().find(|m| matches(m, &Target::from(info))) else {
                 continue;
@@ -134,7 +134,8 @@ pub fn read(models: &[Model]) -> Vec<DeviceReading> {
             if out.iter().any(|d| d.vendor_id == model.vendor_id && d.product_id == pid) {
                 continue;
             }
-            let reading = match read_one(model, info) {
+            let answer = poll.ask(model.vendor_id, pid, || hid::open(info.path()), |dev| read_one(model, info, &dev));
+            let reading = match answer {
                 Some(Outcome::Level { percent, charging }) => {
                     DeviceReading::ok(Brand::new(model.brand), model.name, "2.4 GHz", percent.min(100), charging)
                         .ranked(RANK_VENDOR)

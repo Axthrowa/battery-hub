@@ -155,6 +155,7 @@ pub(crate) fn refresh_now(state: State<'_, Arc<Shared>>) {
     // A scan that started before a cable was unplugged may contain the old
     // endpoint. Queue one more pass in that case; the user should not need to
     // click Refresh twice to observe the new wireless connection.
+    devices::quiet::reset();
     state.nudge(true);
 }
 

@@ -19,6 +19,7 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_NOTIFY_FILTER_FLAG_ALL_INTERFACE_CLASSES, CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE, CR_SUCCESS,
     HCMNOTIFICATION,
 };
+use windows::Win32::Devices::HumanInterfaceDevice::GUID_DEVINTERFACE_HID;
 
 /// A device that has just enumerated often needs a moment before it answers.
 const SETTLE: Duration = Duration::from_millis(2500);
@@ -41,15 +42,31 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Whether the notification is about a HID interface, the only kind that is
+/// asked less often when it stays silent.
+///
+/// # Safety
+/// `data` is null or what Windows passes along with an interface notification.
+unsafe fn is_hid(data: *const CM_NOTIFY_EVENT_DATA) -> bool {
+    // SAFETY: an interface notification carries the interface member of the union.
+    unsafe { data.as_ref().is_some_and(|data| data.u.DeviceInterface.ClassGuid == GUID_DEVINTERFACE_HID) }
+}
+
 unsafe extern "system" fn on_change(
     _notify: HCMNOTIFICATION,
     _context: *const core::ffi::c_void,
     action: CM_NOTIFY_ACTION,
-    _data: *const CM_NOTIFY_EVENT_DATA,
+    data: *const CM_NOTIFY_EVENT_DATA,
     _size: u32,
 ) -> u32 {
     if action != CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL && action != CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL {
         return 0;
+    }
+    // Windows announces an interface when its driver starts, not when somebody
+    // opens it, so the polls themselves cannot cause this.
+    // SAFETY: `data` is what Windows passed for this interface.
+    if action == CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL && unsafe { is_hid(data) } {
+        crate::devices::quiet::reset();
     }
     let Some(poll) = nudge().get() else {
         return 0;
@@ -99,5 +116,26 @@ mod tests {
     #[test]
     fn windows_accepts_the_registration() {
         assert!(start(|| {}), "CM_Register_Notification refused the filter");
+    }
+
+    #[test]
+    fn only_an_arriving_hid_interface_has_silent_devices_asked_at_once() {
+        use crate::devices::quiet;
+        let still_silent_after = |action, class| {
+            for _ in 0..3 {
+                quiet::note("t:1", false);
+            }
+            let mut data = CM_NOTIFY_EVENT_DATA { FilterType: CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE, ..Default::default() };
+            data.u.DeviceInterface.ClassGuid = class;
+            // SAFETY: `data` outlives the call and holds the interface member.
+            unsafe { on_change(HCMNOTIFICATION::default(), std::ptr::null(), action, &data, 0) };
+            let silent = quiet::silent("t:1");
+            quiet::reset();
+            silent
+        };
+        let other = windows::core::GUID::zeroed();
+        assert!(!still_silent_after(CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL, GUID_DEVINTERFACE_HID));
+        assert!(still_silent_after(CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL, GUID_DEVINTERFACE_HID));
+        assert!(still_silent_after(CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL, other), "a speaker, a drive");
     }
 }

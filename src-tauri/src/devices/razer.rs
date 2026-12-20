@@ -2,13 +2,12 @@
 //! Razer BlackShark V2 HyperSpeed — vendor HID over the HyperSpeed dongle.
 
 use super::hid::{self, RAZER_PID_DONGLE, RAZER_PID_WIRED, RAZER_VID};
-use super::{Brand, DeviceReading};
+use super::{quiet, Brand, DeviceReading};
 use hidapi::DeviceInfo;
 use super::hid::HidDevice;
 use super::target::Target;
 use std::cmp::Reverse;
 use std::ffi::CString;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -122,23 +121,33 @@ fn query_byte(dev: &HidDevice, cmd: u8, dongle: bool, timeout_ms: u64) -> Option
     }
 }
 
-/// Consecutive polls the headset has stayed silent.
+/// This reader's name in `quiet`.
+const READER: &str = "razer";
+
+/// Milliseconds to wait for one reply, given how long the headset has been off.
 ///
 /// A dongle left plugged into a desktop is the normal case, and a headset that
 /// is switched off answers none of these queries: at full timeouts that is
-/// three seconds burned on every poll, which is most of what the refresh button
+/// five seconds burned on every poll, which is most of what the refresh button
 /// waits for. Once it is clearly off the same queries are asked briefly, and a
 /// single answer puts the full budget back.
-static SILENT_POLLS: AtomicU32 = AtomicU32::new(0);
-const SILENT_POLLS_BEFORE_BACKOFF: u32 = 3;
-
-/// Milliseconds to wait for one reply, given how long the headset has been off.
-fn budget(full: u64) -> u64 {
-    if SILENT_POLLS.load(Ordering::Relaxed) >= SILENT_POLLS_BEFORE_BACKOFF {
+fn budget(full: u64, product_id: u16) -> u64 {
+    if quiet::silent(&quiet::key(READER, RAZER_VID, product_id)) {
         (full / 8).max(60)
     } else {
         full
     }
+}
+
+/// One round of questions, up to the level.
+fn headset_level(dev: &HidDevice, product_id: u16, dongle: bool) -> Option<u8> {
+    let _ = query_byte(dev, CMD_LINK, dongle, budget(500, product_id));
+
+    let mut percent = query_byte(dev, CMD_BATTERY, dongle, budget(1200, product_id));
+    if percent.is_none() && dongle {
+        percent = query_byte(dev, CMD_BATTERY, false, budget(800, product_id));
+    }
+    percent
 }
 
 fn try_open(dev: &HidDevice, product_id: u16, product: &str) -> Option<DeviceReading> {
@@ -150,19 +159,15 @@ fn try_open(dev: &HidDevice, product_id: u16, product: &str) -> Option<DeviceRea
         product
     };
 
-    let mut wake = [0u8; REPORT_LEN];
-    wake[0] = RF_WAKE;
-    let _ = write_report(dev, &wake);
-    thread::sleep(Duration::from_millis(40));
-
-    let _ = query_byte(dev, CMD_LINK, dongle, budget(500));
-
-    let mut percent = query_byte(dev, CMD_BATTERY, dongle, budget(1200));
-    if percent.is_none() && dongle {
-        percent = query_byte(dev, CMD_BATTERY, false, budget(800));
-    }
-    let percent = percent?;
-    let charging = query_byte(dev, CMD_CHARGING, dongle, budget(800)).unwrap_or(0) > 0;
+    // The wake frame goes out over the air, so only to a headset that needs it.
+    let percent = headset_level(dev, product_id, dongle).or_else(|| {
+        let mut wake = [0u8; REPORT_LEN];
+        wake[0] = RF_WAKE;
+        let _ = write_report(dev, &wake);
+        thread::sleep(Duration::from_millis(40));
+        headset_level(dev, product_id, dongle)
+    })?;
+    let charging = query_byte(dev, CMD_CHARGING, dongle, budget(800, product_id)).unwrap_or(0) > 0;
 
     Some(
         DeviceReading::ok(
@@ -176,6 +181,14 @@ fn try_open(dev: &HidDevice, product_id: u16, product: &str) -> Option<DeviceRea
         .measured_on(RAZER_VID, product_id)
         .of_kind(crate::devices::DeviceKind::Headset),
     )
+}
+
+/// Asks one collection of a headset and notes whether it answered. A silent
+/// headset is still asked on every poll, only more briefly (see `budget`).
+fn ask_headset(poll: &mut quiet::Poll, dev: &HidDevice, product_id: u16, product: &str) -> Option<DeviceReading> {
+    let reading = try_open(dev, product_id, product);
+    poll.note(RAZER_VID, product_id, reading.is_some());
+    reading
 }
 
 fn build_razer_frame(tid: u8, cmd_class: u8, cmd_id: u8, data_len: u8) -> [u8; 91] {
@@ -417,28 +430,35 @@ pub fn read_all() -> Vec<DeviceReading> {
     }
 
     let mut out = Vec::new();
+    let mut poll = quiet::Poll::new(READER);
     // Opened and read outside the shared HID lock; see `hid::infos`.
     {
         for (path, pid, product, transport, headset, tid) in &devices {
-            let Ok(dev) = hid::open(path) else {
-                continue;
-            };
-
             // 1. Razer's headset protocol, for the BlackShark ids and any other headset by name.
             if *headset {
-                if let Some(ok) = try_open(&dev, *pid, product) {
+                // Its other collections do not answer, and would have it woken for that.
+                if poll.answered(RAZER_VID, *pid) {
+                    continue;
+                }
+                let Ok(dev) = hid::open(path) else {
+                    continue;
+                };
+                if let Some(ok) = ask_headset(&mut poll, &dev, *pid, product) {
                     if !out.iter().any(|d: &DeviceReading| d.product == ok.product) {
                         out.push(ok);
-                        continue;
                     }
                 }
+                continue;
             }
 
             // 2. Try OpenRazer generic battery protocol, for a model it has an ID for
             let Some(tid) = *tid else {
                 continue;
             };
-            if let Some((percent, charging)) = query_openrazer_battery(&dev, tid, openrazer_wait(*pid)) {
+            let answer = poll.ask(RAZER_VID, *pid, || hid::open(path), |dev| {
+                query_openrazer_battery(&dev, tid, openrazer_wait(*pid)).map(|level| (dev, level))
+            });
+            if let Some((dev, (percent, charging))) = answer {
                 let name = if product.is_empty() || product == "Razer Device" {
                     "Razer Wireless Device".to_string()
                 } else {
@@ -562,6 +582,56 @@ mod tests {
         let mut padded = vec![0x00];
         padded.extend_from_slice(&reply(CMD_BATTERY, 0x01, 42));
         assert_eq!(parse_reply(&padded, CMD_BATTERY), Some(42));
+    }
+
+    /// Echoes the query a frame asks, with `value`, as a headset that is on.
+    fn answer_battery(frame: &[u8], value: u8) -> Option<Vec<u8>> {
+        (frame[0] == REPORT_ID).then(|| reply(frame[10], 0x01, value).to_vec())
+    }
+
+    #[test]
+    fn a_headset_that_answers_is_not_woken() {
+        let (dev, sent) = HidDevice::fake(|f| answer_battery(f, 80));
+        assert_eq!(try_open(&dev, RAZER_PID_DONGLE, "").and_then(|r| r.percent), Some(80));
+        assert!(sent.lock().unwrap().iter().all(|f| f[0] != RF_WAKE));
+    }
+
+    /// One poll of a headset's only collection.
+    fn poll(dev: &HidDevice) -> Option<u8> {
+        ask_headset(&mut quiet::Poll::new(READER), dev, RAZER_PID_DONGLE, "").and_then(|r| r.percent)
+    }
+
+    #[test]
+    fn three_silent_polls_shorten_the_wait_for_a_headset_and_one_answer_restores_it() {
+        let wait = || budget(1200, RAZER_PID_DONGLE);
+        for _ in 0..3 {
+            assert_eq!(wait(), 1200);
+            assert_eq!(poll(&HidDevice::refusing()), None);
+        }
+        assert_eq!(wait(), 150);
+
+        // Still asked on every poll, and woken between two rounds of queries.
+        let (off, sent) = HidDevice::fake(|_| None);
+        let started = Instant::now();
+        assert_eq!(poll(&off), None);
+        assert!(started.elapsed() < Duration::from_millis(2500), "less than the one full round it was");
+        let asked: Vec<(u8, u8)> = sent.lock().unwrap().iter().map(|f| (f[0], f[10])).collect();
+        let round = [(REPORT_ID, CMD_LINK), (REPORT_ID, CMD_BATTERY), (REPORT_ID, CMD_BATTERY)];
+        assert_eq!(asked, [&round[..], &[(RF_WAKE, 0)], &round[..]].concat());
+
+        assert_eq!(poll(&HidDevice::fake(|f| answer_battery(f, 80)).0), Some(80));
+        assert_eq!(wait(), 1200);
+    }
+
+    #[test]
+    fn a_headset_that_slept_answers_after_the_wake_frame() {
+        for _ in 0..3 { poll(&HidDevice::refusing()); }
+        let mut awake = false;
+        let (dev, _) = HidDevice::fake(move |f| {
+            awake |= f[0] == RF_WAKE;
+            if awake { answer_battery(f, 55) } else { None }
+        });
+        assert_eq!(poll(&dev), Some(55));
     }
 }
 

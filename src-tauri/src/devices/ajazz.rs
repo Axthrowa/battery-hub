@@ -14,7 +14,7 @@ use super::ajazz_config;
 use super::mouse::{self, MouseChange, MouseConfig};
 use super::hid::{self, AJAZZ_VIDS};
 use super::target::Target;
-use super::{Brand, DeviceReading};
+use super::{quiet, Brand, DeviceReading};
 use hidapi::DeviceInfo;
 use super::hid::HidDevice;
 use std::cmp::Reverse;
@@ -242,8 +242,21 @@ fn parse_report05(buf: &[u8]) -> Option<(u8, bool)> {
     Some((percent, on_air))
 }
 
-fn read_aj_series_battery(dev: &HidDevice) -> Option<(u8, bool)> {
-    for attempt in 0..4 {
+/// This reader's name in `quiet`.
+const READER: &str = "ajazz";
+
+/// How often to ask in one poll: a receiver whose mouse has been off for a few
+/// polls is asked once, and one answer brings the retries back.
+fn attempts_for(ids: (u16, u16)) -> u32 {
+    if quiet::silent(&quiet::key(READER, ids.0, ids.1)) {
+        1
+    } else {
+        4
+    }
+}
+
+fn read_aj_series_battery(dev: &HidDevice, attempts: u32) -> Option<(u8, bool)> {
+    for attempt in 0..attempts {
         let mut poll = [0u8; 65];
         poll[0] = 0x00;
         poll[1] = 0xF7;
@@ -320,9 +333,12 @@ pub fn read_all() -> Vec<DeviceReading> {
         }
 
         let mut out = Vec::new();
+        let mut poll = quiet::Poll::new(READER);
         for (_, path, product, vid, pid) in &ranked {
             if let Ok(dev) = hid::open(path) {
-                if let Some((percent, on_air)) = read_aj_series_battery(&dev) {
+                let battery = read_aj_series_battery(&dev, attempts_for((*vid, *pid)));
+                let mut answered = battery.is_some();
+                if let Some((percent, on_air)) = battery {
                     let brand = Brand::identify(*vid, "Ajazz", product);
                     let wired = cable_mouse(*pid);
                     if wired || on_air {
@@ -359,6 +375,7 @@ pub fn read_all() -> Vec<DeviceReading> {
                     // No battery poll answer: a wired mouse may still answer
                     // its settings directly, and deserves a card for them.
                     if let Some(config) = wired_config(&dev, *pid) {
+                        answered = true;
                         let mut reading =
                             DeviceReading::without_battery(Brand::identify(*vid, "Ajazz", product), product, "USB")
                                 .ranked(crate::devices::RANK_VENDOR)
@@ -368,6 +385,7 @@ pub fn read_all() -> Vec<DeviceReading> {
                         out.push(reading);
                     }
                 }
+                poll.note(*vid, *pid, answered);
             }
         }
 
@@ -539,6 +557,21 @@ mod tests {
         remember(pid, &Err("the rate could not be sent".into()));
         assert_eq!(mouse_config(&dev, pid), Some(held), "still shown while the mouse is silent");
         assert!(!sent.lock().unwrap().is_empty(), "asked at once");
+    }
+
+    #[test]
+    fn a_silent_receiver_is_asked_once_instead_of_four_times() {
+        let asked = || {
+            let (dev, sent) = HidDevice::fake(|_| None);
+            assert_eq!(read_aj_series_battery(&dev, attempts_for((0x3151, 0x5007))), None);
+            let asked = sent.lock().unwrap().len();
+            asked
+        };
+        assert_eq!(asked(), 4);
+        for _ in 0..3 {
+            quiet::Poll::new(READER).note(0x3151, 0x5007, false);
+        }
+        assert_eq!(asked(), 1);
     }
 
     #[test]

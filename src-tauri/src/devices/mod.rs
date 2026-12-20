@@ -36,6 +36,7 @@ pub mod soundcore;
 #[cfg(windows)]
 mod soundcore_rfcomm;
 mod known;
+pub mod quiet;
 mod steelseries;
 mod target;
 mod trust;
