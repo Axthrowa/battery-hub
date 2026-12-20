@@ -157,35 +157,36 @@ pub(super) fn battery_collection(usage_page: u16) -> bool {
     usage_page == desc::PAGE_BATTERY_SYSTEM || usage_page == desc::PAGE_GENERIC_DEVICE
 }
 
+/// Gamepads only: other 054C products (headsets) have no such report, and
+/// asking them for one is a request they were never built to answer.
+fn sony_gamepad(product_id: u16) -> bool {
+    matches!(product_id, 0x05C4 | 0x09CC | 0x0BA0 | 0x0CE6 | 0x0DF2)
+}
+
+/// Battery nibble of a full input report: byte 30 on a DualShock 4, byte 53 on
+/// a DualSense.
+fn decode_sony(product_id: u16, report: &[u8]) -> Option<(u8, bool)> {
+    let offset = match product_id {
+        0x05C4 | 0x09CC | 0x0BA0 => 30,
+        0x0CE6 | 0x0DF2 => 53,
+        _ => return None,
+    };
+    let byte = *report.get(offset)?;
+    let level = (byte & 0x0F).min(10);
+    Some((level * 10, (byte & 0x10) != 0))
+}
+
 fn read_sony_gamepad(dev: &HidDevice, product_id: u16) -> Option<(u8, bool)> {
     let mut buf = [0u8; 64];
     buf[0] = 0x01;
     if let Ok(n) = dev.get_feature_report(&mut buf) {
-        if n >= 54 {
-            let byte = buf[53];
-            let level = (byte & 0x0F).min(10);
-            let percent = (level * 10).min(100);
-            let charging = (byte & 0x10) != 0;
-            return Some((percent, charging));
+        if let Some(found) = buf.get(..n).and_then(|report| decode_sony(product_id, report)) {
+            return Some(found);
         }
     }
     let mut in_buf = [0u8; 64];
-    if let Ok(n) = dev.read_timeout(&mut in_buf, 40) {
-        if n >= 54 && in_buf[0] == 0x01 {
-            let byte = in_buf[53];
-            let level = (byte & 0x0F).min(10);
-            let percent = (level * 10).min(100);
-            let charging = (byte & 0x10) != 0;
-            return Some((percent, charging));
-        } else if n >= 32 && (product_id == 0x05C4 || product_id == 0x09CC) {
-            let byte = in_buf[30];
-            let level = (byte & 0x0F).min(10);
-            let percent = (level * 10).min(100);
-            let charging = (byte & 0x10) != 0;
-            return Some((percent, charging));
-        }
-    }
-    None
+    let n = dev.read_timeout(&mut in_buf, 40).ok()?;
+    in_buf.get(..n).filter(|report| report.first() == Some(&0x01)).and_then(|report| decode_sony(product_id, report))
 }
 
 /// Laptop / UPS batteries — Battery Hub is for peripherals.
@@ -338,7 +339,7 @@ pub fn read_all() -> Vec<DeviceReading> {
                 _ => None,
             };
             let mut evidence = if reading.is_some() { 3 } else { 0 };
-            if reading.is_none() && info.vendor_id() == 0x054C {
+            if reading.is_none() && info.vendor_id() == 0x054C && sony_gamepad(info.product_id()) {
                 reading = read_sony_gamepad(&dev, info.product_id());
                 if reading.is_some() {
                     evidence = 2;
@@ -379,7 +380,7 @@ pub fn read_all() -> Vec<DeviceReading> {
 
 #[cfg(test)]
 mod tests {
-    use super::{keep_best_reading, physical_instance_key_from_parts, reading_key};
+    use super::{decode_sony, keep_best_reading, physical_instance_key_from_parts, reading_key};
     use crate::devices::{Brand, DeviceKind, DeviceReading};
     use std::collections::HashMap;
 
@@ -428,5 +429,18 @@ mod tests {
         );
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].percent, Some(80));
+    }
+
+    #[test]
+    fn sony_pads_are_read_at_their_own_offsets() {
+        let mut report = [0u8; 64];
+        report[0] = 0x01;
+        report[30] = 0x18; // DS4: level 8, cable
+        report[53] = 0x05; // DualSense: level 5
+        assert_eq!(decode_sony(0x05C4, &report), Some((80, true)));
+        assert_eq!(decode_sony(0x09CC, &report), Some((80, true)));
+        assert_eq!(decode_sony(0x0CE6, &report), Some((50, false)));
+        assert_eq!(decode_sony(0x0CE6, &report[..40]), None, "too short");
+        assert_eq!(decode_sony(0x0D58, &report), None, "a headset is not a gamepad");
     }
 }

@@ -129,6 +129,12 @@ fn hidpp_unified(dev: &HidDevice, _: &DeviceInfo) -> Option<Outcome> {
 const G930_REQUEST: [u8; 11] = [0xFF, 0x09, 0x00, 0xFD, 0xF4, 0x10, 0x05, 0xB1, 0xBF, 0xA0, 0x04];
 const G930_REPORT_LEN: usize = 64;
 
+/// Raw 0 is a headset that has not answered; scaling it would read as empty.
+fn decode_g930(reply: &[u8]) -> Option<Outcome> {
+    let raw = *reply.get(13).filter(|raw| **raw != 0)?;
+    Some(Outcome::Level { percent: known::scale(raw, 44, 91), charging: false })
+}
+
 /// One feature report out, then the answer read back as a feature report
 /// (three times, as the firmware settles); the level is at 13, raw 44–91.
 fn g930(dev: &HidDevice, _: &DeviceInfo) -> Option<Outcome> {
@@ -143,7 +149,7 @@ fn g930(dev: &HidDevice, _: &DeviceInfo) -> Option<Outcome> {
             std::thread::sleep(Duration::from_millis(100));
         }
     }
-    Some(Outcome::Level { percent: known::scale(reply[13], 44, 91), charging: false })
+    decode_g930(&reply)
 }
 
 // ---------------------------------------------------------------------------
@@ -401,6 +407,16 @@ pub fn read_all() -> Vec<DeviceReading> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn a_silent_g930_is_not_an_empty_one() {
+        let mut reply = [0u8; 64];
+        assert_eq!(decode_g930(&reply), None);
+        reply[13] = 91;
+        assert_eq!(decode_g930(&reply), Some(Outcome::Level { percent: 100, charging: false }));
+    }
+
     #[test]
     fn no_panic_on_any_reply() {
         for input in crate::devices::fuzz_inputs(&[]) {
@@ -413,7 +429,6 @@ mod tests {
         }
     }
 
-    use super::*;
 
     #[test]
     fn curves_interpolate_and_refuse_the_floor() {

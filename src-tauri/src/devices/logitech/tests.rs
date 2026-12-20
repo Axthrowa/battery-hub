@@ -61,3 +61,19 @@ fn nothing_and_near_nothing_are_refused() {
         "two characters is not a product name"
     );
 }
+
+// The reply echoes index, feature and call byte, then level, next level, status.
+#[test]
+fn an_unknown_0x1000_level_is_not_five_percent() {
+    use super::hidpp;
+    use crate::devices::hid::HidDevice;
+    let answer = |level: u8| HidDevice::fake(move |f| {
+        let mut r = vec![0u8; 20];
+        r[..4].copy_from_slice(&f[..4]);
+        r[4] = level;
+        Some(r)
+    }).0;
+    assert_eq!(hidpp::read_battery_status(&answer(0), 1, 6), None, "0 means the mouse does not know");
+    assert_eq!(hidpp::read_battery_status(&answer(3), 1, 6), Some((3, false)), "3 is 3 %, not a band");
+    assert_eq!(hidpp::read_battery_status(&answer(101), 1, 6), None);
+}

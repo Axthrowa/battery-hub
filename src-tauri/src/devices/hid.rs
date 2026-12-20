@@ -51,8 +51,49 @@ pub fn trace() -> Vec<TraceEntry> {
 /// shows what each reader asked and what came back. Everything else goes
 /// straight to hidapi through `Deref`.
 pub struct HidDevice {
-    inner: hidapi::HidDevice,
+    inner: Io,
     tag: String,
+}
+
+enum Io {
+    Real(hidapi::HidDevice),
+    #[cfg(test)]
+    Fake(Fake),
+}
+
+/// Frames a fake device was sent, in order.
+#[cfg(test)]
+pub type Sent = std::sync::Arc<Mutex<Vec<Vec<u8>>>>;
+
+/// What a fake device says to each frame it is sent.
+#[cfg(test)]
+type Answer = Box<dyn FnMut(&[u8]) -> Option<Vec<u8>> + Send>;
+
+/// A scripted device for tests: `answer` sees every frame written or sent as a
+/// feature report. A reply to a write waits as one input report; a reply to a
+/// feature send stays readable until the next send.
+#[cfg(test)]
+struct Fake {
+    answer: Mutex<Answer>,
+    sent: Sent,
+    input: Mutex<VecDeque<Vec<u8>>>,
+    feature: Mutex<Option<Vec<u8>>>,
+}
+
+#[cfg(test)]
+impl Fake {
+    fn ask(&self, data: &[u8]) -> Option<Vec<u8>> {
+        self.sent.lock().unwrap().push(data.to_vec());
+        (self.answer.lock().unwrap())(data)
+    }
+}
+
+/// Copies as much of `from` as fits, like hidapi does into the caller's buffer.
+#[cfg(test)]
+fn fill(buf: &mut [u8], from: &[u8]) -> usize {
+    let n = buf.len().min(from.len());
+    buf[..n].copy_from_slice(&from[..n]);
+    n
 }
 
 impl From<hidapi::HidDevice> for HidDevice {
@@ -61,18 +102,34 @@ impl From<hidapi::HidDevice> for HidDevice {
             .get_device_info()
             .map(|i| format!("{:04x}:{:04x} {:04x}", i.vendor_id(), i.product_id(), i.usage_page()))
             .unwrap_or_else(|_| "?".into());
-        Self { inner, tag }
+        Self { inner: Io::Real(inner), tag }
     }
 }
 
 impl std::ops::Deref for HidDevice {
     type Target = hidapi::HidDevice;
     fn deref(&self) -> &hidapi::HidDevice {
-        &self.inner
+        match &self.inner {
+            Io::Real(real) => real,
+            #[cfg(test)]
+            Io::Fake(_) => unreachable!("a fake device has no hidapi handle"),
+        }
     }
 }
 
 impl HidDevice {
+    #[cfg(test)]
+    pub fn fake(answer: impl FnMut(&[u8]) -> Option<Vec<u8>> + Send + 'static) -> (HidDevice, Sent) {
+        let sent = Sent::default();
+        let fake = Fake {
+            answer: Mutex::new(Box::new(answer)),
+            sent: sent.clone(),
+            input: Mutex::default(),
+            feature: Mutex::default(),
+        };
+        (HidDevice { inner: Io::Fake(fake), tag: "fake".into() }, sent)
+    }
+
     fn record<T>(&self, op: &'static str, data: &[u8], result: &HidResult<T>) {
         let entry = TraceEntry {
             at_ms: started().elapsed().as_millis() as u64,
@@ -93,26 +150,59 @@ impl HidDevice {
     }
 
     pub fn write(&self, data: &[u8]) -> HidResult<usize> {
-        let result = self.inner.write(data);
+        let result = match &self.inner {
+            Io::Real(real) => real.write(data),
+            #[cfg(test)]
+            Io::Fake(fake) => {
+                if let Some(reply) = fake.ask(data) {
+                    fake.input.lock().unwrap().push_back(reply);
+                }
+                Ok(data.len())
+            }
+        };
         self.record("write", data, &result);
         result
     }
 
     pub fn send_feature_report(&self, data: &[u8]) -> HidResult<()> {
-        let result = self.inner.send_feature_report(data);
+        let result = match &self.inner {
+            Io::Real(real) => real.send_feature_report(data),
+            #[cfg(test)]
+            Io::Fake(fake) => {
+                *fake.feature.lock().unwrap() = fake.ask(data);
+                Ok(())
+            }
+        };
         self.record("setFeature", data, &result);
         result
     }
 
     pub fn get_feature_report(&self, buf: &mut [u8]) -> HidResult<usize> {
-        let result = self.inner.get_feature_report(buf);
+        let result = match &self.inner {
+            Io::Real(real) => real.get_feature_report(buf),
+            #[cfg(test)]
+            Io::Fake(fake) => Ok(fake.feature.lock().unwrap().as_deref().map_or(0, |reply| fill(buf, reply))),
+        };
         let n = *result.as_ref().unwrap_or(&0);
         self.record("getFeature", buf.get(..n).unwrap_or(buf), &result);
         result
     }
 
     pub fn read_timeout(&self, buf: &mut [u8], timeout: i32) -> HidResult<usize> {
-        let result = self.inner.read_timeout(buf, timeout);
+        let result = match &self.inner {
+            Io::Real(real) => real.read_timeout(buf, timeout),
+            #[cfg(test)]
+            Io::Fake(fake) => {
+                let next = fake.input.lock().unwrap().pop_front();
+                match next {
+                    Some(report) => Ok(fill(buf, &report)),
+                    None => {
+                        std::thread::sleep(Duration::from_millis(1));
+                        Ok(0)
+                    }
+                }
+            }
+        };
         self.record_read(buf, &result);
         result
     }
@@ -324,5 +414,25 @@ mod transport_tests {
         );
         assert_eq!(wireless_usb_label("USB Gaming Mouse"), None);
         assert_eq!(wireless_usb_label("USB Input Device"), None);
+    }
+}
+
+#[cfg(test)]
+mod fake_tests {
+    use super::HidDevice;
+
+    #[test]
+    fn a_fake_device_records_what_is_sent_and_replays_answers() {
+        let (dev, sent) = HidDevice::fake(|frame| (frame[0] == 0x10).then(|| vec![0x11, 0x22]));
+        let mut buf = [0u8; 8];
+        assert_eq!(dev.read_timeout(&mut buf, 1).unwrap(), 0, "nothing asked yet");
+        dev.write(&[0x10, 0x01]).unwrap();
+        assert_eq!(dev.read_timeout(&mut buf, 1).unwrap(), 2);
+        assert_eq!(&buf[..2], &[0x11, 0x22]);
+        assert_eq!(dev.read_timeout(&mut buf, 1).unwrap(), 0, "an input report is read once");
+        dev.send_feature_report(&[0x10]).unwrap();
+        assert_eq!(dev.get_feature_report(&mut buf).unwrap(), 2);
+        assert_eq!(dev.get_feature_report(&mut buf).unwrap(), 2, "a feature reply stays until the next send");
+        assert_eq!(*sent.lock().unwrap(), vec![vec![0x10, 0x01], vec![0x10]]);
     }
 }

@@ -153,7 +153,8 @@ pub(super) fn read_unified_battery(dev: &HidDevice, device_index: u8, feat_index
     Some((percent, charging))
 }
 
-/// 0x1000 Battery Level Status — percent or coarse bands.
+/// 0x1000 Battery Level Status. Level 0 is "unknown" and 1..=100 is the
+/// percent; the band mapping that used to live here read both wrongly.
 pub(super) fn read_battery_status(dev: &HidDevice, device_index: u8, feat_index: u8) -> Option<(u8, bool)> {
     let mut msg = [0u8; LONG_LEN];
     msg[0] = LONG_ID;
@@ -167,21 +168,11 @@ pub(super) fn read_battery_status(dev: &HidDevice, device_index: u8, feat_index:
     }
     let body = read_matching(dev, LONG_ID, device_index, feat_index, 0x00, 600)?;
     let discharge = *body.get(3)?;
-    let status = body.get(5).copied().unwrap_or(0);
-    let charging = matches!(status, 1..=3);
     if !(1..=100).contains(&discharge) {
-        let pct = match discharge {
-            0 => 5,
-            1 => 20,
-            2 => 40,
-            3 => 60,
-            4 => 80,
-            5..=7 => 100,
-            _ => return None,
-        };
-        return Some((pct, charging));
+        return None;
     }
-    Some((discharge, charging))
+    let status = body.get(5).copied().unwrap_or(0);
+    Some((discharge, matches!(status, 1..=3)))
 }
 
 /// HID++ 1.0 GetRegister(0x0D) — only accept real replies, never error frames.
