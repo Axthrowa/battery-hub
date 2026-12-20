@@ -154,6 +154,8 @@ export interface MouseChange {
   stage?: number;
   pollingHz?: number;
   button?: AnalogChange;
+  /** Return the mouse to the profile in its own memory; never sent with the rest. */
+  onboard?: boolean;
 }
 
 /** Settings for vendors whose protocol is documented but untested here. */

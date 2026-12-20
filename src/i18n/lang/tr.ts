@@ -446,6 +446,7 @@ const tr = {
   mouseFailed: "Uygulanamadı:",
   mouseUnverified: "Bu marka için ayar yazma yayımlanmış protokolüne göre yapılıyor, bu fare modelinde denenmedi. Fare komutu tanımazsa değişiklik reddedilir.",
   mouseVolatile: "Bu fare ayarları kendi hafızasına yazmaz; Battery Hub açıkken fare yeniden bağlandığında ayarları yeniden uygular.",
+  mouseOnboard: "Farenin kendi profiline dön",
   online: "Bağlı",
   detected: "Algılandı · pil verisi yok",
   identifiedByHardware: "Model donanım kimliğiyle eşleşti",

@@ -410,7 +410,7 @@ fn probe_devices(
                 .measured_on(vendor_id, product_id)
                 .of_kind(kind);
             reading.mouse_config = mouse_config(dev, product_id, index);
-            reading.firmware = features_for(dev, product_id, index).firmware;
+            reading.firmware = features_for(dev, index).firmware;
             out.push(reading);
         } else if index == DIRECT_INDEX && !is_receiver_name(product) {
             // A wired mouse with no battery still has settings worth a card.
@@ -430,7 +430,7 @@ fn probe_devices(
                     .measured_on(vendor_id, product_id)
                     .of_kind(kind);
                 reading.mouse_config = Some(config);
-                reading.firmware = features_for(dev, product_id, index).firmware;
+                reading.firmware = features_for(dev, index).firmware;
                 out.push(reading);
             }
         }
@@ -450,8 +450,15 @@ pub(super) fn all_device_indices(product: &str) -> &'static [u8] {
     }
 }
 
-/// Per (product ID, device slot): the sensor features and when they were looked up.
-type FeatureCache = HashMap<(u16, u8), (Features, Instant)>;
+/// One device: the HID path of the interface it answers on and its index
+/// there. The product ID would not do, two identical receivers share it.
+type Slot = (CString, u8);
+
+fn slot(dev: &HidDevice, index: u8) -> Slot {
+    (dev.path().to_owned(), index)
+}
+
+type FeatureCache = HashMap<Slot, (Features, Instant)>;
 
 /// Sensor features per device slot, with when they were looked up.
 fn feature_cache() -> &'static Mutex<FeatureCache> {
@@ -459,14 +466,14 @@ fn feature_cache() -> &'static Mutex<FeatureCache> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Last sensor settings per target, with when they were read.
-fn config_cache() -> &'static Mutex<HashMap<String, (MouseConfig, Instant)>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, (MouseConfig, Instant)>>> = OnceLock::new();
+/// Last sensor settings per device slot, with when they were read.
+fn config_cache() -> &'static Mutex<HashMap<Slot, (MouseConfig, Instant)>> {
+    static CACHE: OnceLock<Mutex<HashMap<Slot, (MouseConfig, Instant)>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Per target: the chosen settings and when they were last written.
-type Wanted = HashMap<String, (MouseChange, Option<Instant>)>;
+/// Per device slot: the chosen settings and when they were last written.
+type Wanted = HashMap<Slot, (MouseChange, Option<Instant>)>;
 
 /// What the user chose, and when it was last pushed back to the mouse.
 /// Host-mode values are gone after a power cycle; these bring them back.
@@ -481,8 +488,8 @@ const CONFIG_TTL: Duration = Duration::from_secs(30);
 /// mouse), so it is asked again after this instead of being kept for good.
 const EMPTY_FEATURES_RETRY: Duration = Duration::from_secs(60);
 
-fn features_for(dev: &HidDevice, product_id: u16, index: u8) -> Features {
-    let key = (product_id, index);
+fn features_for(dev: &HidDevice, index: u8) -> Features {
+    let key = slot(dev, index);
     if let Some((found, at)) = feature_cache().lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         if !found.is_empty() || at.elapsed() < EMPTY_FEATURES_RETRY {
             return found.clone();
@@ -496,6 +503,11 @@ fn features_for(dev: &HidDevice, product_id: u16, index: u8) -> Features {
     found
 }
 
+/// After a refused write the remembered indices are suspect: look them up again.
+fn forget_features(key: &Slot) {
+    feature_cache().lock().unwrap_or_else(|e| e.into_inner()).remove(key);
+}
+
 /// The part of `want` the mouse does not currently hold.
 fn drift(config: &MouseConfig, want: &MouseChange) -> MouseChange {
     MouseChange {
@@ -503,19 +515,20 @@ fn drift(config: &MouseConfig, want: &MouseChange) -> MouseChange {
         stage: None,
         polling_hz: want.polling_hz.filter(|hz| config.polling_hz != Some(*hz)),
         button: None,
+        onboard: false,
     }
 }
 
 fn mouse_config(dev: &HidDevice, product_id: u16, index: u8) -> Option<MouseConfig> {
-    let features = features_for(dev, product_id, index);
+    let features = features_for(dev, index);
     if features.is_empty() {
         return None;
     }
-    let target = logitech_config::target(product_id, index);
+    let key = slot(dev, index);
     let cached = config_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .get(&target)
+        .get(&key)
         .cloned();
     if let Some((config, at)) = &cached {
         if at.elapsed() < CONFIG_TTL {
@@ -525,12 +538,14 @@ fn mouse_config(dev: &HidDevice, product_id: u16, index: u8) -> Option<MouseConf
     let mut config = logitech_config::read_config(dev, index, product_id, &features);
     if let Some(current) = &config {
         let mut wanted = wanted().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((want, last)) = wanted.get_mut(&target) {
+        if let Some((want, last)) = wanted.get_mut(&key) {
             let missing = drift(current, want);
             if !missing.is_empty() && last.is_none_or(|at| at.elapsed() >= REAPPLY_GAP) {
                 *last = Some(Instant::now());
                 if logitech_config::write(dev, index, &features, &missing).is_ok() {
                     config = logitech_config::read_config(dev, index, product_id, &features).or(config);
+                } else {
+                    forget_features(&key);
                 }
             }
         }
@@ -540,42 +555,66 @@ fn mouse_config(dev: &HidDevice, product_id: u16, index: u8) -> Option<MouseConf
             config_cache()
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .insert(target, (config.clone(), Instant::now()));
+                .insert(key, (config.clone(), Instant::now()));
             Some(config)
         }
         None => cached.map(|(config, _)| config),
     }
 }
 
-/// Change a Logitech mouse's DPI or report rate, addressed by its target.
+/// The best-scored interface of one product. Only the path tells two receivers
+/// of one model apart and the target does not carry it, so with both connected
+/// the change is refused rather than sent to a guess.
+fn best_path(candidates: Vec<(i32, CString)>) -> Result<CString, String> {
+    let best = candidates.iter().map(|(score, _)| *score).max();
+    let mut top = candidates.into_iter().filter(|(score, _)| Some(*score) == best).map(|(_, path)| path);
+    match (top.next(), top.next()) {
+        (Some(path), None) => Ok(path),
+        (Some(_), Some(_)) => Err("two identical receivers are connected; unplug one to change settings".into()),
+        (None, _) => Err("the mouse is not connected".into()),
+    }
+}
+
+/// Change a Logitech mouse's DPI or report rate, or return it to its onboard
+/// profile, addressed by its target.
 pub fn apply(product_id: u16, index: u8, change: &MouseChange) -> Result<MouseConfig, String> {
-    let path = hid::with_api(|api| {
+    let candidates = hid::with_api(|api| {
         api.device_list()
             .filter(|d| writes_to(&Target::from(*d)) && d.product_id() == product_id)
-            .max_by_key(|d| device_score(d))
-            .map(|d| d.path().to_owned())
-    })?
-    .ok_or("the mouse is not connected")?;
-    let dev = hid::open(&path)?;
-    let features = features_for(&dev, product_id, index);
-    let current = logitech_config::read_config(&dev, index, product_id, &features)
+            .map(|d| (device_score(d), d.path().to_owned()))
+            .collect()
+    })?;
+    change_settings(&hid::open(&best_path(candidates)?)?, product_id, index, change)
+}
+
+fn change_settings(dev: &HidDevice, product_id: u16, index: u8, change: &MouseChange) -> Result<MouseConfig, String> {
+    let features = features_for(dev, index);
+    let current = logitech_config::read_config(dev, index, product_id, &features)
         .ok_or("the mouse did not answer; is it awake?")?;
     mouse::validate(&current, change)?;
-    logitech_config::write(&dev, index, &features, change)?;
-    let target = logitech_config::target(product_id, index);
-    {
+    let key = slot(dev, index);
+    let sent = if change.onboard {
+        // Before the release: one that timed out may still have worked, and
+        // the re-apply would take the mouse back to host mode.
+        wanted().lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+        logitech_config::release(dev, index, &features)
+    } else {
+        logitech_config::write(dev, index, &features, change)
+    };
+    sent.inspect_err(|_| forget_features(&key))?;
+    if !change.onboard {
         let mut wanted = wanted().lock().unwrap_or_else(|e| e.into_inner());
-        let entry = wanted.entry(target.clone()).or_insert((MouseChange::default(), None));
+        let entry = wanted.entry(key.clone()).or_insert((MouseChange::default(), None));
         entry.0.dpi = change.dpi.or(entry.0.dpi);
         entry.0.polling_hz = change.polling_hz.or(entry.0.polling_hz);
         entry.1 = Some(Instant::now());
     }
-    let updated = logitech_config::read_config(&dev, index, product_id, &features)
+    let updated = logitech_config::read_config(dev, index, product_id, &features)
         .ok_or("the mouse did not answer after the change")?;
     config_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(target, (updated.clone(), Instant::now()));
+        .insert(key, (updated.clone(), Instant::now()));
     Ok(updated)
 }
 

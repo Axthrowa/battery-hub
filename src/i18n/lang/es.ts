@@ -443,6 +443,7 @@ const es: Record<keyof typeof tr, string> = {
   mouseFailed: "No se pudo aplicar:",
   mouseUnverified: "Los ajustes de esta marca se escriben según su protocolo publicado y no se han probado con este modelo. Si el ratón no reconoce la orden, el cambio se rechaza.",
   mouseVolatile: "Este ratón no guarda estos ajustes por sí mismo; mientras Battery Hub esté en marcha, los vuelve a aplicar cuando el ratón se reconecta.",
+  mouseOnboard: "Volver al perfil del ratón",
   online: "Conectado",
   detected: "Detectado · sin datos de batería",
   identifiedByHardware: "Modelo identificado por el ID de hardware",

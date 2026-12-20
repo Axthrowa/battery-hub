@@ -448,6 +448,7 @@ const en: Record<keyof typeof tr, string> = {
   mouseFailed: "Could not apply:",
   mouseUnverified: "Settings for this brand are written from its published protocol and have not been tried on this model. If the mouse does not know the command, the change is refused.",
   mouseVolatile: "This mouse does not store these settings itself; while Battery Hub runs it re-applies them when the mouse reconnects.",
+  mouseOnboard: "Return to the mouse's own profile",
   online: "Online",
   detected: "Detected · no battery data",
   identifiedByHardware: "Model matched by hardware ID",

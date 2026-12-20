@@ -12,7 +12,7 @@
 //! on the mouse, which is why the caller remembers and re-applies them.
 
 use super::logitech::{drain, read_matching_as, write_msg, LONG_ID, LONG_LEN};
-use super::mouse::{compress, AnalogButton, AnalogChange, MouseChange, MouseConfig};
+use super::mouse::{compress, AnalogButton, AnalogChange, MouseChange, MouseConfig, NO_ONBOARD_MODE};
 use super::hid::HidDevice;
 
 const FEAT_FEATURE_SET: u16 = 0x0001;
@@ -29,7 +29,10 @@ const FEAT_ANALOG_BUTTONS: u16 = 0x1B0C;
 /// user's to tune.
 const ANALOG_USER_BUTTONS: u8 = 2;
 
+const ONBOARD_MODE_ONBOARD: u8 = 1;
 const ONBOARD_MODE_HOST: u8 = 2;
+
+const TABLE_CHANGED: &str = "the mouse's feature table changed; try again";
 
 /// Software id for these calls, distinct from the battery reader's, so no
 /// reply meant for another caller (or another program) is taken for ours.
@@ -141,6 +144,13 @@ fn call(dev: &HidDevice, index: u8, feature: u8, function: u8, params: &[u8]) ->
     }
     let body = read_matching_as(dev, LONG_ID, index, feature, msg[3], 700)?;
     body.get(3..).map(<[u8]>::to_vec)
+}
+
+/// Whether the mouse still keeps feature `id` at index `at`. Indices are
+/// remembered and differ per device, so each is asked for again right before
+/// it is written to; a wrong one would set something unrelated.
+pub fn confirm(dev: &HidDevice, index: u8, id: u16, at: u8) -> bool {
+    call(dev, index, 0x00, 0, &id.to_be_bytes()).and_then(|reply| reply.first().copied()) == Some(at)
 }
 
 fn be16(bytes: &[u8], at: usize) -> Option<u16> {
@@ -403,7 +413,38 @@ fn ensure_host_mode(dev: &HidDevice, index: u8, features: &Features) -> Result<(
         .ok_or_else(|| "the mouse refused host mode".into())
 }
 
+/// Hand the mouse back to its onboard profile, undoing `ensure_host_mode`.
+pub fn release(dev: &HidDevice, index: u8, features: &Features) -> Result<(), String> {
+    let f = features.onboard.ok_or(NO_ONBOARD_MODE)?;
+    if !confirm(dev, index, FEAT_ONBOARD_PROFILES, f) {
+        return Err(TABLE_CHANGED.into());
+    }
+    call(dev, index, f, 1, &[ONBOARD_MODE_ONBOARD])
+        .map(|_| ())
+        .ok_or_else(|| "the mouse refused onboard mode".into())
+}
+
+/// Every feature `change` will set something through, as (ID, index).
+fn touched(features: &Features, change: &MouseChange) -> impl Iterator<Item = (u16, u8)> {
+    let analog = features.analog.filter(|_| change.button.is_some()).map(|a| (FEAT_ANALOG_BUTTONS, a.feature));
+    let onboard = features.onboard.filter(|_| change.touches_sensor()).map(|f| (FEAT_ONBOARD_PROFILES, f));
+    let dpi = features.dpi.filter(|_| change.dpi.is_some()).map(|feature| match feature {
+        DpiFeature::Adjustable(f) => (FEAT_ADJUSTABLE_DPI, f),
+        DpiFeature::Extended(f) => (FEAT_EXTENDED_DPI, f),
+    });
+    let rate = features.rate.filter(|_| change.polling_hz.is_some()).map(|feature| match feature {
+        RateFeature::Milliseconds(f) => (FEAT_REPORT_RATE, f),
+        RateFeature::Extended(f) => (FEAT_EXTENDED_REPORT_RATE, f),
+    });
+    [analog, onboard, dpi, rate].into_iter().flatten()
+}
+
+/// Nothing is written unless every feature the change touches is where it was
+/// learned; after an error the caller must learn the features again.
 pub fn write(dev: &HidDevice, index: u8, features: &Features, change: &MouseChange) -> Result<(), String> {
+    if !touched(features, change).all(|(id, at)| confirm(dev, index, id, at)) {
+        return Err(TABLE_CHANGED.into());
+    }
     if let Some(button) = &change.button {
         let analog = features.analog.ok_or("this mouse has no analog buttons")?;
         let current = analog_raw(dev, index, &analog, button.index).ok_or("the mouse did not answer")?;
@@ -488,6 +529,83 @@ mod tests {
     fn connection_follows_the_device_slot() {
         assert_eq!(connection(0xFF), 0, "cable");
         assert_eq!(connection(1), 1, "receiver slot");
+    }
+
+    /// A mouse whose root answers from `table` and that accepts every other call.
+    fn mouse(table: &'static [(u16, u8)]) -> (HidDevice, crate::devices::hid::Sent) {
+        HidDevice::fake(move |frame| {
+            let mut reply = frame.to_vec();
+            if frame[2] == 0 && frame[3] >> 4 == 0 {
+                let id = u16::from_be_bytes([frame[4], frame[5]]);
+                reply[4] = table.iter().find(|(known, _)| *known == id).map_or(0, |(_, at)| *at);
+            }
+            Some(reply)
+        })
+    }
+
+    #[test]
+    fn a_moved_feature_is_never_written() {
+        // The table the features were learned from put DPI at 9; now 9 is something else.
+        let (dev, sent) = mouse(&[(FEAT_ADJUSTABLE_DPI, 10)]);
+        let features = Features { dpi: Some(DpiFeature::Adjustable(9)), ..Default::default() };
+        let change = MouseChange { dpi: Some(800), ..Default::default() };
+        assert!(write(&dev, 1, &features, &change).is_err());
+        assert!(sent.lock().unwrap().iter().all(|f| f[2] == 0x00), "only root lookups were sent");
+    }
+
+    #[test]
+    fn a_confirmed_feature_is_written() {
+        let (dev, sent) = mouse(&[(FEAT_ADJUSTABLE_DPI, 9)]);
+        let features = Features { dpi: Some(DpiFeature::Adjustable(9)), ..Default::default() };
+        assert!(write(&dev, 1, &features, &MouseChange { dpi: Some(800), ..Default::default() }).is_ok());
+        assert!(sent.lock().unwrap().iter().any(|f| f[2] == 9 && f[4..7] == [0, 0x03, 0x20]));
+    }
+
+    #[test]
+    fn one_moved_feature_stops_the_whole_change() {
+        let analog = Analog { feature: 5, buttons: 2, max_actuation: 10, max_rapid_trigger: 5, max_haptics: 5 };
+        let features = Features {
+            dpi: Some(DpiFeature::Extended(9)),
+            rate: Some(RateFeature::Extended(8)),
+            onboard: Some(7),
+            analog: Some(analog),
+            ..Default::default()
+        };
+        let change = MouseChange {
+            dpi: Some(800),
+            polling_hz: Some(1000),
+            button: Some(AnalogChange { index: 0, actuation: Some(3), ..Default::default() }),
+            ..Default::default()
+        };
+        // Each table is right about all but one of the four.
+        let tables: [&'static [(u16, u8)]; 4] = [
+            &[(FEAT_EXTENDED_REPORT_RATE, 8), (FEAT_ONBOARD_PROFILES, 7), (FEAT_ANALOG_BUTTONS, 5)],
+            &[(FEAT_EXTENDED_DPI, 9), (FEAT_ONBOARD_PROFILES, 7), (FEAT_ANALOG_BUTTONS, 5)],
+            &[(FEAT_EXTENDED_DPI, 9), (FEAT_EXTENDED_REPORT_RATE, 8), (FEAT_ANALOG_BUTTONS, 5)],
+            &[(FEAT_EXTENDED_DPI, 9), (FEAT_EXTENDED_REPORT_RATE, 8), (FEAT_ONBOARD_PROFILES, 7)],
+        ];
+        for table in tables {
+            let (dev, sent) = mouse(table);
+            assert_eq!(write(&dev, 1, &features, &change), Err(TABLE_CHANGED.into()));
+            assert!(sent.lock().unwrap().iter().all(|f| f[2] == 0x00), "{table:?}");
+        }
+    }
+
+    #[test]
+    fn releasing_puts_the_onboard_profile_back() {
+        let (dev, sent) = mouse(&[(FEAT_ONBOARD_PROFILES, 7)]);
+        let features = Features { onboard: Some(7), ..Default::default() };
+        release(&dev, 1, &features).unwrap();
+        assert!(sent.lock().unwrap().iter().any(|f| f[2] == 7 && f[3] >> 4 == 1 && f[4] == 1), "mode 1 is onboard");
+    }
+
+    #[test]
+    fn release_is_refused_without_a_confirmed_onboard_feature() {
+        let (dev, sent) = mouse(&[(FEAT_ONBOARD_PROFILES, 8)]);
+        let moved = Features { onboard: Some(7), ..Default::default() };
+        assert_eq!(release(&dev, 1, &moved), Err(TABLE_CHANGED.into()));
+        assert_eq!(release(&dev, 1, &Features::default()), Err(NO_ONBOARD_MODE.into()));
+        assert!(sent.lock().unwrap().iter().all(|f| f[2] == 0x00), "only root lookups were sent");
     }
 
     #[test]

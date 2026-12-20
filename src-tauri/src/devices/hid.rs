@@ -10,6 +10,7 @@
 use super::lease::{self, Lease};
 use hidapi::{BusType, DeviceInfo, HidApi, HidResult};
 use std::collections::VecDeque;
+use std::ffi::{CStr, CString};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -54,6 +55,7 @@ pub fn trace() -> Vec<TraceEntry> {
 pub struct HidDevice {
     inner: Io,
     tag: String,
+    path: CString,
     /// Declared after `inner` so the handle is closed before the next
     /// conversation starts. Only `open` takes one.
     _lease: Option<Lease>,
@@ -102,11 +104,11 @@ fn fill(buf: &mut [u8], from: &[u8]) -> usize {
 
 impl From<hidapi::HidDevice> for HidDevice {
     fn from(inner: hidapi::HidDevice) -> Self {
-        let tag = inner
+        let (tag, path) = inner
             .get_device_info()
-            .map(|i| format!("{:04x}:{:04x} {:04x}", i.vendor_id(), i.product_id(), i.usage_page()))
-            .unwrap_or_else(|_| "?".into());
-        Self { inner: Io::Real(inner), tag, _lease: None }
+            .map(|i| (format!("{:04x}:{:04x} {:04x}", i.vendor_id(), i.product_id(), i.usage_page()), i.path().to_owned()))
+            .unwrap_or_else(|_| ("?".into(), CString::default()));
+        Self { inner: Io::Real(inner), tag, path, _lease: None }
     }
 }
 
@@ -131,7 +133,13 @@ impl HidDevice {
             input: Mutex::default(),
             feature: Mutex::default(),
         };
-        (HidDevice { inner: Io::Fake(fake), tag: "fake".into(), _lease: None }, sent)
+        (HidDevice { inner: Io::Fake(fake), tag: "fake".into(), path: c"fake".into(), _lease: None }, sent)
+    }
+
+    /// Where this interface was opened. Two devices of one model differ here
+    /// and nowhere else.
+    pub fn path(&self) -> &CStr {
+        &self.path
     }
 
     fn record<T>(&self, op: &'static str, data: &[u8], result: &HidResult<T>) {
@@ -392,11 +400,11 @@ pub const BUSY: &str = "the device is busy with another request";
 /// The device is leased until the returned handle is dropped. The lease comes
 /// before the context, so never call this inside `with_api`, nor while the same
 /// thread still holds a handle to another interface of the device.
-pub fn open(path: &std::ffi::CStr) -> Result<HidDevice, String> {
+pub fn open(path: &CStr) -> Result<HidDevice, String> {
     open_within(path, lease::WAIT)
 }
 
-fn open_within(path: &std::ffi::CStr, wait: Duration) -> Result<HidDevice, String> {
+fn open_within(path: &CStr, wait: Duration) -> Result<HidDevice, String> {
     let lease = lease::acquire(lease::key(&path.to_string_lossy()), wait).ok_or(BUSY)?;
     let mut guard = hid_context()
         .lock()
@@ -406,7 +414,7 @@ fn open_within(path: &std::ffi::CStr, wait: Duration) -> Result<HidDevice, Strin
     }
     let api = guard.as_ref().ok_or("HID init failed")?;
     let dev = api.open_path(path).map_err(|e| e.to_string())?;
-    Ok(HidDevice { _lease: Some(lease), ..HidDevice::from(dev) })
+    Ok(HidDevice { path: path.to_owned(), _lease: Some(lease), ..HidDevice::from(dev) })
 }
 
 fn refresh_device_list(api: &mut HidApi) -> HidResult<()> {

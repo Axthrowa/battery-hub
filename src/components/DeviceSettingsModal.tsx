@@ -81,13 +81,13 @@ function MouseSection({ config }: { config: MouseConfig }) {
   const tune = (index: number, field: "actuation" | "rapidTrigger" | "haptics", value: number) =>
     setButtons((current) => current.map((button, i) => (i === index ? { ...button, [field]: value } : button)));
 
-  const apply = async () => {
+  const apply = async (changes: MouseChange[]) => {
     setBusy(true);
     setMessage(null);
     try {
-      let updated = sensorDirty ? await setMouseSetting(config.target, change) : null;
-      for (const button of buttonChanges) {
-        updated = await setMouseSetting(config.target, { button });
+      let updated: MouseConfig | null = null;
+      for (const one of changes) {
+        updated = await setMouseSetting(config.target, one);
       }
       if (!updated) return;
       setStage(updated.stage ?? null);
@@ -209,7 +209,14 @@ function MouseSection({ config }: { config: MouseConfig }) {
       ) : null}
 
       {!config.verified ? <p className="mouse-note is-warning">{t("mouseUnverified")}</p> : null}
-      {config.volatile ? <p className="mouse-note">{t("mouseVolatile")}</p> : null}
+      {config.volatile ? (
+        <>
+          <p className="mouse-note">{t("mouseVolatile")}</p>
+          <button type="button" className="mouse-apply" disabled={busy} onClick={() => void apply([{ onboard: true }])}>
+            {t("mouseOnboard")}
+          </button>
+        </>
+      ) : null}
       {message ? (
         <p className={`mouse-note ${message.ok ? "is-ok" : "is-error"}`} role="status">
           {message.text}
@@ -220,7 +227,7 @@ function MouseSection({ config }: { config: MouseConfig }) {
         type="button"
         className="mouse-apply"
         disabled={!dirty || busy}
-        onClick={() => void apply()}
+        onClick={() => void apply([...(sensorDirty ? [change] : []), ...buttonChanges.map((button) => ({ button }))])}
       >
         {busy ? t("mouseApplying") : t("mouseApply")}
       </button>

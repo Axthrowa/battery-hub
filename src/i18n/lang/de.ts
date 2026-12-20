@@ -443,6 +443,7 @@ const de: Record<keyof typeof tr, string> = {
   mouseFailed: "Konnte nicht übernommen werden:",
   mouseUnverified: "Die Einstellungen für diese Marke werden nach ihrem veröffentlichten Protokoll geschrieben und wurden an diesem Modell nicht getestet. Kennt die Maus den Befehl nicht, wird die Änderung abgelehnt.",
   mouseVolatile: "Diese Maus speichert die Einstellungen nicht selbst; solange Battery Hub läuft, werden sie beim Wiederverbinden erneut übernommen.",
+  mouseOnboard: "Zum Profil der Maus zurückkehren",
   online: "Online",
   detected: "Erkannt · keine Akkudaten",
   identifiedByHardware: "Modell über Hardware-ID erkannt",

@@ -61,11 +61,17 @@ pub struct MouseChange {
     pub stage: Option<u8>,
     pub polling_hz: Option<u16>,
     pub button: Option<AnalogChange>,
+    /// Hand the mouse back to the profile in its own memory; stands alone.
+    #[serde(default)]
+    pub onboard: bool,
 }
+
+/// The answer to `onboard` for a mouse that keeps no profile to return to.
+pub const NO_ONBOARD_MODE: &str = "this mouse has no onboard mode";
 
 impl MouseChange {
     pub fn is_empty(&self) -> bool {
-        self.dpi.is_none() && self.stage.is_none() && self.polling_hz.is_none() && self.button.is_none()
+        *self == Self::default()
     }
 
     /// Whether this touches DPI or report rate (as opposed to buttons only).
@@ -113,6 +119,9 @@ pub fn compress(values: &[u16]) -> Vec<[u16; 3]> {
 pub fn validate(config: &MouseConfig, change: &MouseChange) -> Result<(), String> {
     if change.is_empty() {
         return Err("nothing to change".into());
+    }
+    if change.onboard && *change != (MouseChange { onboard: true, ..Default::default() }) {
+        return Err("returning to the onboard profile cannot be combined with another change".into());
     }
     if let Some(dpi) = change.dpi {
         if !dpi_allowed(&config.dpi_ranges, dpi) {
@@ -208,6 +217,16 @@ mod tests {
         assert!(validate(&c, &button(0, Some(11), None)).is_err());
         assert!(validate(&c, &button(0, Some(0), None)).is_err(), "actuation starts at 1");
         assert!(validate(&c, &button(1, Some(5), None)).is_err(), "no second button here");
+    }
+
+    #[test]
+    fn returning_to_the_onboard_profile_stands_alone() {
+        let c = config();
+        let onboard = MouseChange { onboard: true, ..Default::default() };
+        assert!(!onboard.is_empty());
+        assert!(validate(&c, &onboard).is_ok());
+        assert!(validate(&c, &MouseChange { dpi: Some(1600), ..onboard.clone() }).is_err());
+        assert!(validate(&c, &MouseChange { button: Some(AnalogChange::default()), ..onboard }).is_err());
     }
 
     #[test]

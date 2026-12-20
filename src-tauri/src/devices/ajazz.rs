@@ -461,7 +461,7 @@ mod tests {
         // straight after (the re-link case), then everything back.
         let changed = apply(
             pid,
-            &MouseChange { polling_hz: Some(other_rate), stage: Some(other_stage), dpi: Some(new_dpi), button: None },
+            &MouseChange { polling_hz: Some(other_rate), stage: Some(other_stage), dpi: Some(new_dpi), ..Default::default() },
         );
         println!("changed: {changed:?}");
         let value_back = apply(pid, &MouseChange { stage: Some(other_stage), dpi: Some(stage_dpi), ..Default::default() });

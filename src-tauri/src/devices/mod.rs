@@ -92,6 +92,7 @@ pub fn apply_mouse_change(target: &str, change: &MouseChange) -> Result<MouseCon
     let parts: Vec<&str> = target.split(':').collect();
     let hex = |s: &str| u16::from_str_radix(s, 16).map_err(|_| format!("bad target {target}"));
     match parts.as_slice() {
+        ["ajazz" | "razer", _] if change.onboard => Err(mouse::NO_ONBOARD_MODE.into()),
         ["ajazz", pid] => ajazz::apply(hex(pid)?, change),
         ["logitech", pid, index] => {
             let index: u8 = index.parse().map_err(|_| format!("bad target {target}"))?;
@@ -158,6 +159,14 @@ pub(crate) fn fuzz_inputs(seeds: &[&[u8]]) -> Vec<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn other_brands_have_no_onboard_mode_to_return_to() {
+        let onboard = MouseChange { onboard: true, ..Default::default() };
+        for target in ["ajazz:5007", "razer:0084"] {
+            assert_eq!(apply_mouse_change(target, &onboard), Err("this mouse has no onboard mode".into()), "{target}");
+        }
+    }
 
     /// What the vendor readers report on this machine, read-only.
     /// `cargo test readers_live -- --ignored --nocapture`
