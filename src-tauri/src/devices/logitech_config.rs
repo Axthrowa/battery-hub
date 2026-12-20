@@ -32,7 +32,8 @@ const ANALOG_USER_BUTTONS: u8 = 2;
 const ONBOARD_MODE_ONBOARD: u8 = 1;
 const ONBOARD_MODE_HOST: u8 = 2;
 
-const TABLE_CHANGED: &str = "the mouse's feature table changed; try again";
+pub const TABLE_CHANGED: &str = "the mouse's feature table changed; try again";
+const NO_ANSWER: &str = "the mouse did not answer";
 
 /// Software id for these calls, distinct from the battery reader's, so no
 /// reply meant for another caller (or another program) is taken for ours.
@@ -126,6 +127,22 @@ impl Features {
     pub fn is_empty(&self) -> bool {
         self.dpi.is_none() && self.rate.is_none() && self.analog.is_none()
     }
+
+    /// Where each setting lives, as (feature ID, index).
+    fn places(&self) -> [Option<(u16, u8)>; 4] {
+        [
+            self.dpi.map(|feature| match feature {
+                DpiFeature::Adjustable(f) => (FEAT_ADJUSTABLE_DPI, f),
+                DpiFeature::Extended(f) => (FEAT_EXTENDED_DPI, f),
+            }),
+            self.rate.map(|feature| match feature {
+                RateFeature::Milliseconds(f) => (FEAT_REPORT_RATE, f),
+                RateFeature::Extended(f) => (FEAT_EXTENDED_REPORT_RATE, f),
+            }),
+            self.onboard.map(|f| (FEAT_ONBOARD_PROFILES, f)),
+            self.analog.map(|analog| (FEAT_ANALOG_BUTTONS, analog.feature)),
+        ]
+    }
 }
 
 /// One HID++ 2.0 call; returns the parameter bytes of the reply.
@@ -146,11 +163,26 @@ fn call(dev: &HidDevice, index: u8, feature: u8, function: u8, params: &[u8]) ->
     body.get(3..).map(<[u8]>::to_vec)
 }
 
-/// Whether the mouse still keeps feature `id` at index `at`. Indices are
-/// remembered and differ per device, so each is asked for again right before
-/// it is written to; a wrong one would set something unrelated.
-pub fn confirm(dev: &HidDevice, index: u8, id: u16, at: u8) -> bool {
-    call(dev, index, 0x00, 0, &id.to_be_bytes()).and_then(|reply| reply.first().copied()) == Some(at)
+/// Root feature (index 0), function 0: which index carries `id`, 0 for none.
+/// `None` is no answer, which says nothing about the mouse's features.
+fn locate(dev: &HidDevice, index: u8, id: u16) -> Option<u8> {
+    call(dev, index, 0x00, 0, &id.to_be_bytes())?.first().copied()
+}
+
+/// Whether the mouse still keeps every feature where it was learned. Indices
+/// differ per device, so remembered ones are asked for again before they are
+/// used: on another mouse each is an unrelated feature, where even the number
+/// of a read can be a setter. `TABLE_CHANGED` is the mouse saying otherwise;
+/// silence is `NO_ANSWER`.
+pub fn confirm(dev: &HidDevice, index: u8, features: &Features) -> Result<(), &'static str> {
+    for (id, at) in features.places().into_iter().flatten() {
+        match locate(dev, index, id) {
+            Some(found) if found == at => {}
+            Some(_) => return Err(TABLE_CHANGED),
+            None => return Err(NO_ANSWER),
+        }
+    }
+    Ok(())
 }
 
 fn be16(bytes: &[u8], at: usize) -> Option<u16> {
@@ -244,15 +276,10 @@ fn rate_choices(dev: &HidDevice, index: u8, feature: RateFeature) -> Vec<u16> {
 /// Look up where the settings live. An empty result means the device has no
 /// adjustable sensor (a keyboard, a headset) and is not asked again.
 pub fn features(dev: &HidDevice, index: u8) -> Features {
-    // Root feature (index 0), function 0: which index carries `id`. A late
-    // reply to an earlier lookup looks exactly like an answer, so every index
-    // is confirmed against the mouse's own list (FeatureSet 0x0001, function
-    // 1: the ID at an index) before anything is ever written to it.
-    let lookup = |id: u16| {
-        call(dev, index, 0x00, 0, &id.to_be_bytes())
-            .and_then(|reply| reply.first().copied())
-            .filter(|found| *found != 0)
-    };
+    // A late reply to an earlier lookup looks exactly like an answer, so every
+    // index is confirmed against the mouse's own list (FeatureSet 0x0001,
+    // function 1: the ID at an index) before anything is ever written to it.
+    let lookup = |id: u16| locate(dev, index, id).filter(|found| *found != 0);
     let feature_set = lookup(FEAT_FEATURE_SET).filter(|&set| {
         call(dev, index, set, 1, &[set]).and_then(|reply| be16(&reply, 0)) == Some(FEAT_FEATURE_SET)
     });
@@ -416,35 +443,15 @@ fn ensure_host_mode(dev: &HidDevice, index: u8, features: &Features) -> Result<(
 /// Hand the mouse back to its onboard profile, undoing `ensure_host_mode`.
 pub fn release(dev: &HidDevice, index: u8, features: &Features) -> Result<(), String> {
     let f = features.onboard.ok_or(NO_ONBOARD_MODE)?;
-    if !confirm(dev, index, FEAT_ONBOARD_PROFILES, f) {
-        return Err(TABLE_CHANGED.into());
-    }
+    confirm(dev, index, features)?;
     call(dev, index, f, 1, &[ONBOARD_MODE_ONBOARD])
         .map(|_| ())
         .ok_or_else(|| "the mouse refused onboard mode".into())
 }
 
-/// Every feature `change` will set something through, as (ID, index).
-fn touched(features: &Features, change: &MouseChange) -> impl Iterator<Item = (u16, u8)> {
-    let analog = features.analog.filter(|_| change.button.is_some()).map(|a| (FEAT_ANALOG_BUTTONS, a.feature));
-    let onboard = features.onboard.filter(|_| change.touches_sensor()).map(|f| (FEAT_ONBOARD_PROFILES, f));
-    let dpi = features.dpi.filter(|_| change.dpi.is_some()).map(|feature| match feature {
-        DpiFeature::Adjustable(f) => (FEAT_ADJUSTABLE_DPI, f),
-        DpiFeature::Extended(f) => (FEAT_EXTENDED_DPI, f),
-    });
-    let rate = features.rate.filter(|_| change.polling_hz.is_some()).map(|feature| match feature {
-        RateFeature::Milliseconds(f) => (FEAT_REPORT_RATE, f),
-        RateFeature::Extended(f) => (FEAT_EXTENDED_REPORT_RATE, f),
-    });
-    [analog, onboard, dpi, rate].into_iter().flatten()
-}
-
-/// Nothing is written unless every feature the change touches is where it was
-/// learned; after an error the caller must learn the features again.
+/// Nothing is written unless every feature is where it was learned.
 pub fn write(dev: &HidDevice, index: u8, features: &Features, change: &MouseChange) -> Result<(), String> {
-    if !touched(features, change).all(|(id, at)| confirm(dev, index, id, at)) {
-        return Err(TABLE_CHANGED.into());
-    }
+    confirm(dev, index, features)?;
     if let Some(button) = &change.button {
         let analog = features.analog.ok_or("this mouse has no analog buttons")?;
         let current = analog_raw(dev, index, &analog, button.index).ok_or("the mouse did not answer")?;
@@ -589,6 +596,16 @@ mod tests {
             assert_eq!(write(&dev, 1, &features, &change), Err(TABLE_CHANGED.into()));
             assert!(sent.lock().unwrap().iter().all(|f| f[2] == 0x00), "{table:?}");
         }
+    }
+
+    #[test]
+    fn a_silent_mouse_is_not_said_to_have_changed() {
+        let features = Features { dpi: Some(DpiFeature::Adjustable(9)), onboard: Some(7), ..Default::default() };
+        let (dev, sent) = HidDevice::fake(|_| None);
+        let change = MouseChange { dpi: Some(800), ..Default::default() };
+        assert_eq!(write(&dev, 1, &features, &change), Err("the mouse did not answer".into()));
+        assert_eq!(release(&dev, 1, &features), Err("the mouse did not answer".into()));
+        assert_eq!(sent.lock().unwrap().len(), 2, "one unanswered lookup each is enough");
     }
 
     #[test]
