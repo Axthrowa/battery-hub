@@ -7,7 +7,9 @@ use hidapi::DeviceInfo;
 use super::hid::HidDevice;
 use super::target::Target;
 use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::ffi::CString;
+use std::sync::{LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -159,8 +161,9 @@ fn try_open(dev: &HidDevice, product_id: u16, product: &str) -> Option<DeviceRea
         product
     };
 
-    // Asked once, so that both rounds wait equally long.
-    let silent = quiet::silent(&quiet::key(READER, RAZER_VID, product_id));
+    // Asked once, so that both rounds wait equally long. A spared headset is
+    // asked too seldom for a brief question to save anything.
+    let silent = !is_spared(product_id) && quiet::silent(&quiet::key(READER, RAZER_VID, product_id));
     // The wake frame goes out over the air, so only to a headset that needs it.
     let percent = headset_level(dev, dongle, silent).or_else(|| {
         let mut wake = [0u8; REPORT_LEN];
@@ -193,6 +196,37 @@ fn ask_headset(poll: &mut quiet::Poll, dev: &HidDevice, product_id: u16, product
     poll.note(RAZER_VID, product_id, reading.is_some());
     reading
 }
+
+/// How often a headset other than the BlackShark V2 HyperSpeed is asked. Some
+/// drop their radio link, and restart, when asked every few seconds; that was
+/// measured on a BlackShark V3 (openrazer/openrazer pull request 2794). None of
+/// them has been tried here, so all of them are spared.
+const HEADSET_GAP: Duration = Duration::from_secs(5 * 60);
+
+fn is_spared(product_id: u16) -> bool {
+    !matches!(product_id, RAZER_PID_DONGLE | RAZER_PID_WIRED)
+}
+
+/// When each spared headset was last asked, and what it said. Neither a refresh
+/// nor replugging clears this: the headset would be asked just as often.
+#[derive(Default)]
+struct Spared(HashMap<u16, (Instant, Option<DeviceReading>)>);
+
+impl Spared {
+    /// Its last answer while the headset is to be left alone, `None` when it may be asked.
+    fn resting(&self, product_id: u16, now: Instant) -> Option<Option<DeviceReading>> {
+        let (asked, reading) = self.0.get(&product_id)?;
+        (now.saturating_duration_since(*asked) < HEADSET_GAP).then(|| reading.clone())
+    }
+
+    fn note(&mut self, product_id: u16, now: Instant, reading: Option<&DeviceReading>) {
+        if is_spared(product_id) {
+            self.0.insert(product_id, (now, reading.cloned()));
+        }
+    }
+}
+
+static SPARED: LazyLock<Mutex<Spared>> = LazyLock::new(Mutex::default);
 
 fn build_razer_frame(tid: u8, cmd_class: u8, cmd_id: u8, data_len: u8) -> [u8; 91] {
     let mut buf = [0u8; 91];
@@ -434,19 +468,32 @@ pub fn read_all() -> Vec<DeviceReading> {
 
     let mut out = Vec::new();
     let mut poll = quiet::Poll::new(READER);
+    // Decided once per poll: a headset has several collections.
+    let mut resting = Vec::new();
+    for (_, pid, _, _, headset, _) in &devices {
+        if *headset && !resting.contains(pid) {
+            let spared = SPARED.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(last) = spared.resting(*pid, Instant::now()) {
+                resting.push(*pid);
+                out.extend(last);
+            }
+        }
+    }
     // Opened and read outside the shared HID lock; see `hid::infos`.
     {
         for (path, pid, product, transport, headset, tid) in &devices {
             // 1. Razer's headset protocol, for the BlackShark ids and any other headset by name.
             if *headset {
                 // Its other collections do not answer, and would have it woken for that.
-                if poll.answered(RAZER_VID, *pid) {
+                if resting.contains(pid) || poll.answered(RAZER_VID, *pid) {
                     continue;
                 }
                 let Some(dev) = poll.open(RAZER_VID, *pid, || hid::open(path)) else {
                     continue;
                 };
-                if let Some(ok) = ask_headset(&mut poll, &dev, *pid, product) {
+                let answer = ask_headset(&mut poll, &dev, *pid, product);
+                SPARED.lock().unwrap_or_else(|e| e.into_inner()).note(*pid, Instant::now(), answer.as_ref());
+                if let Some(ok) = answer {
                     if !out.iter().any(|d: &DeviceReading| d.product == ok.product) {
                         out.push(ok);
                     }
@@ -539,6 +586,31 @@ mod tests {
         assert_eq!(report[10], CMD_BATTERY);
         assert_eq!(report[CRC_INDEX], xor_checksum(&report));
         assert_eq!(report[CRC_INDEX], 0xC7);
+    }
+
+    #[test]
+    fn an_untried_headset_is_left_alone_for_five_minutes() {
+        let v3 = 0x057A;
+        let start = Instant::now();
+        let mut spared = Spared::default();
+        assert!(spared.resting(v3, start).is_none(), "never asked");
+        let level = DeviceReading::ok(Brand::razer(), "Razer BlackShark V3", "2.4 GHz", 70, false);
+        spared.note(v3, start, Some(&level));
+        let last = spared.resting(v3, start + Duration::from_secs(299)).expect("resting");
+        assert_eq!(last.and_then(|r| r.percent), Some(70), "its card keeps the last level");
+        assert!(spared.resting(v3, start + HEADSET_GAP).is_none(), "due again");
+
+        spared.note(v3, start, None);
+        assert!(matches!(spared.resting(v3, start), Some(None)), "a silent one rests too");
+    }
+
+    #[test]
+    fn the_tested_headset_is_asked_on_every_poll() {
+        let mut spared = Spared::default();
+        for product_id in [RAZER_PID_DONGLE, RAZER_PID_WIRED] {
+            spared.note(product_id, Instant::now(), None);
+            assert!(spared.resting(product_id, Instant::now()).is_none());
+        }
     }
 
     #[test]
