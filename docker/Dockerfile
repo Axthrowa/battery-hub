@@ -33,8 +33,8 @@ COPY src-tauri ./src-tauri
 # The device catalogue and the product-image index are compiled into the
 # binary with include_str!.
 COPY public/device-catalog.json public/product-images.json ./public/
-# A test reads the signed battery-query rules the release ships.
-COPY catalog/device-queries.json ./catalog/
+# So are the device locations and battery-query rules the release signs.
+COPY catalog/device-locations.json catalog/device-queries.json ./catalog/
 # The cases src-tauri/src/hud.rs tests against the dashboard's own rules.
 COPY src/lib/hudRules.json ./src/lib/
 COPY --from=frontend /app/dist ./dist

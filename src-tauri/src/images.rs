@@ -7,11 +7,14 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 
 const MAX_BYTES: usize = 1_500_000;
+/// All of one picture's reading, close to the request timeout.
+const IMAGE_TOTAL: std::time::Duration = std::time::Duration::from_secs(12);
 
 pub fn searchable_query(brand: &str, model: &str) -> Option<String> {
     let model = model.trim();
     let brand = brand.trim();
-    if model.chars().count() < 3 {
+    // A device without a name of its own is called by its address.
+    if model.chars().count() < 3 || [brand, model].iter().any(|text| crate::public_id::holds_address(text)) {
         return None;
     }
     let lower = model.to_ascii_lowercase();
@@ -213,32 +216,52 @@ fn summary_thumbnail(client: &reqwest::blocking::Client, title: &str) -> Vec<Str
     .collect()
 }
 
-fn download_image(client: &reqwest::blocking::Client, url: &str) -> Option<String> {
-    use std::io::Read;
-    let mut response = client.get(url).send().ok()?;
-    if !response.status().is_success() {
-        return None;
+/// Reads `source` up to `max` bytes within `total`. The count is of the bytes
+/// read, not of what the server says: `declared` (Content-Length) only refuses
+/// early, and a missing or wrong one does not lift the cap. The request
+/// timeout restarts on every read, so `total` is checked between reads; one
+/// read can still last a whole timeout.
+pub(crate) fn read_capped(mut source: impl std::io::Read, declared: Option<u64>, max: usize, total: std::time::Duration) -> Result<Vec<u8>, String> {
+    if declared.is_some_and(|len| len > max as u64) {
+        return Err("file too large".into());
     }
-    if response.content_length().is_some_and(|len| len > MAX_BYTES as u64) {
-        return None;
-    }
+    let started = std::time::Instant::now();
     let mut bytes = Vec::new();
     let mut chunk = [0_u8; 8192];
     loop {
-        let read = response.read(&mut chunk).ok()?;
+        let read = match source.read(&mut chunk) {
+            Ok(read) => read,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.to_string()),
+        };
         if read == 0 {
-            break;
+            return Ok(bytes);
         }
-        if bytes.len() + read > MAX_BYTES {
-            return None;
+        if bytes.len() + read > max {
+            return Err("file too large".into());
         }
-        bytes.extend_from_slice(&chunk[..read]);
+        bytes.extend_from_slice(chunk.get(..read).unwrap_or_default());
+        if started.elapsed() > total {
+            return Err("took too long".into());
+        }
     }
-    data_uri(&bytes)
+}
+
+fn download_image(client: &reqwest::blocking::Client, url: &str) -> Option<String> {
+    let response = client.get(url).send().ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let declared = response.content_length();
+    data_uri(&read_capped(response, declared, MAX_BYTES, IMAGE_TOTAL).ok()?)
 }
 
 fn client() -> Option<reqwest::blocking::Client> {
     crate::net::allowed().ok()?;
+    client_builder().build().ok()
+}
+
+fn client_builder() -> reqwest::blocking::ClientBuilder {
     reqwest::blocking::Client::builder()
         .user_agent(concat!(
             "BatteryHub/",
@@ -246,8 +269,53 @@ fn client() -> Option<reqwest::blocking::Client> {
             " (desktop battery monitor; device image lookup)"
         ))
         .timeout(std::time::Duration::from_secs(12))
-        .build()
-        .ok()
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if redirect_ok(attempt.previous(), attempt.url()) {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
+}
+
+/// The hosts of one maker, from what `razer_image`, `logitech_image` and the
+/// catalogs accept: a hop between any two of them stays on the maker's site.
+/// Never a shared image host (shopify, cloudinary, ctfassets): that would
+/// open other people's sub-domains.
+const MAKER_SITES: &[&[&str]] = &[
+    &["logitechg.com", "logitech.com"],
+    &["razer.com", "razerzone.com"],
+    &["corsair.com"],
+    &["steelseries.com"],
+    &["turtlebeach.com"],
+    &["soundcore.com"],
+];
+
+/// The URL's host without `www.`, or `None` for an address, a bare name or a
+/// bare public suffix (`com`): nothing to compare a hop against.
+fn site_of(url: &reqwest::Url) -> Option<String> {
+    let host = url.domain()?.trim_end_matches('.');
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    host.contains('.').then(|| host.to_string())
+}
+
+/// Whether a redirect may be followed: at most 5 hops, https, the same port,
+/// and the same site as the first URL (not the previous hop, so a chain cannot
+/// walk away one step at a time). Under a listed maker's hosts any other host
+/// of that maker is the same site; elsewhere it is the first host without
+/// `www.`, or a sub-domain of it.
+fn redirect_ok(previous: &[reqwest::Url], next: &reqwest::Url) -> bool {
+    let Some(first) = previous.first() else {
+        return false;
+    };
+    if previous.len() > 5 || next.scheme() != "https" || first.port_or_known_default() != next.port_or_known_default() || next.domain().is_none() {
+        return false;
+    }
+    let under = |roots: &[&str]| host_allowed(next.as_str(), roots);
+    if let Some(maker) = MAKER_SITES.iter().find(|roots| host_allowed(first.as_str(), roots)) {
+        return under(maker);
+    }
+    site_of(first).is_some_and(|site| under(&[&site]))
 }
 
 fn first_image(client: &reqwest::blocking::Client, urls: Vec<String>) -> Option<String> {
@@ -623,7 +691,12 @@ fn og_image(html: &str) -> Option<String> {
     for marker in ["property=\"og:image\" content=\"", "property=\"og:image:secure_url\" content=\"", "property=\"og:image:url\" content=\""] {
         if let Some(found) = between(html, marker, '"') {
             let found = found.replace("&amp;", "&");
-            return Some(if found.starts_with("//") { format!("https:{found}") } else { found });
+            let https = match found.strip_prefix("http://") {
+                Some(rest) => format!("https://{rest}"),
+                None if found.starts_with("//") => format!("https:{found}"),
+                None => found,
+            };
+            return Some(https);
         }
     }
     None
@@ -716,13 +789,14 @@ pub fn lookup(brand: &str, model: &str) -> Option<String> {
     }
 }
 
+fn logo_query(brand: &str) -> Option<String> {
+    let brand = brand.trim();
+    (brand.chars().count() >= 2 && !crate::public_id::holds_address(brand)).then(|| format!("{brand} logo"))
+}
+
 /// A mark for a brand that is not in the bundled logo set.
 pub fn lookup_logo(brand: &str) -> Option<String> {
-    let brand = brand.trim();
-    if brand.chars().count() < 2 {
-        return None;
-    }
-    let query = format!("{brand} logo");
+    let query = logo_query(brand)?;
     let client = client()?;
     let mut urls = commons_candidates(&client, &query);
     urls.extend(wikipedia_candidates(&client, &query));
@@ -734,6 +808,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_name_with_an_address_is_not_looked_up() {
+        assert_eq!(searchable_query("Device", "Bluetooth 00:11:22:33:44:55"), None);
+        assert_eq!(searchable_query("Device", "Pad001122334455"), None);
+        assert!(searchable_query("Logitech", "PRO X2").is_some());
+        // An unknown maker's brand is spelled from what Windows calls it.
+        let brand = crate::devices::Brand::classify("Pad001122334455", "").label();
+        assert!(crate::public_id::tests::squeezed(&brand).contains("001122334455"), "{brand}");
+        assert_eq!(logo_query(&brand), None);
+        assert_eq!(searchable_query(&brand, "Travel Pad"), None);
+        assert_eq!(logo_query(" Ajazz ").as_deref(), Some("Ajazz logo"));
+    }
+
+    #[test]
     fn generic_names_are_not_searched() {
         assert_eq!(
             searchable_query("Ajazz", "AJ159 Apex").as_deref(),
@@ -742,6 +829,139 @@ mod tests {
         assert!(searchable_query("", "USB Receiver").is_none());
         assert!(searchable_query("Generic", "mouse").is_none());
         assert!(searchable_query("Ajazz", "A").is_none());
+    }
+
+    #[test]
+    fn the_image_client_does_not_follow_to_another_site() {
+        let url = |text: &str| reqwest::Url::parse(text).unwrap();
+        let chain = |hops: usize, first: &str| -> Vec<reqwest::Url> { (0..hops).map(|_| url(first)).collect() };
+        let ok = |first: &str, next: &str| redirect_ok(&chain(1, first), &url(next));
+
+        assert!(ok("https://www.logitechg.com/a", "https://resource.logitechg.com/b.png"));
+        assert!(ok("https://logitechg.com/a", "https://www.logitechg.com/b"));
+        assert!(ok("https://en.wikipedia.org/a", "https://en.wikipedia.org/b"));
+        assert!(ok("https://logitechg.com/a", "https://www.logitech.com/b"), "a listed pair");
+        assert!(ok("https://www.razer.com/a", "https://assets3.razerzone.com/b.png"), "a listed pair");
+
+        assert!(!ok("https://www.logitechg.com/a", "https://upload.wikimedia.org/b.png"), "another site");
+        assert!(!ok("https://www.logitechg.com/a", "http://www.logitechg.com/b"), "http");
+        assert!(!ok("https://www.logitechg.com/a", "https://logitechg.com.example.net/b"), "look-alike");
+        assert!(!ok("https://www.logitechg.com/a", "https://notlogitechg.com/b"), "suffix without a dot");
+        assert!(!ok("https://www.logitechg.com/a", "https://www.logitechg.com:8443/b"), "another port");
+        for next in ["https://127.0.0.1/b", "https://[::1]/b", "https://10.0.0.5/b", "https://localhost/b", "https://192.168.1.1/b"] {
+            assert!(!ok("https://www.logitechg.com/a", next), "{next}");
+        }
+        // The first URL, not the previous hop, is the site.
+        let walked = [url("https://www.logitechg.com/a"), url("https://logitech.com/b")];
+        assert!(!redirect_ok(&walked, &url("https://logitech.com.evil.test/c")));
+        assert!(redirect_ok(&chain(5, "https://www.logitechg.com/a"), &url("https://www.logitechg.com/b")));
+        assert!(!redirect_ok(&chain(6, "https://www.logitechg.com/a"), &url("https://www.logitechg.com/b")), "a sixth hop");
+        // A first URL with nothing to compare against follows nothing.
+        for first in ["https://127.0.0.1/a", "https://com/a", "https://nas/a", "https://www.com/a"] {
+            assert!(!ok(first, first), "{first}");
+        }
+    }
+
+    #[test]
+    fn host_allowed_reads_the_parsed_host() {
+        let razer = &["razerzone.com"];
+        assert!(host_allowed("https://ASSETS3.RazerZone.com/a.png", razer), "case");
+        assert!(host_allowed("https://assets3.razerzone.com:8443/a.png", razer), "the port is not the host");
+        assert!(!host_allowed("https://assets3.razerzone.com./a.png", razer), "a trailing dot is not matched");
+        assert!(!host_allowed("https://razerzone.com.example.net/a.png", razer));
+        assert!(!host_allowed("https://1.2.3.4/a.png", razer));
+        assert!(host_allowed("https://1.2.3.4/a.png", &["1.2.3.4"]), "an address matches only itself");
+        assert!(host_allowed("https://shop.com/a.png", &["com"]), "a bare public suffix opens a whole domain: never pass one");
+    }
+
+    const LONG: std::time::Duration = std::time::Duration::from_secs(60);
+
+    /// One byte per read, each after a pause: a server that never quite stalls.
+    struct Trickle;
+    impl std::io::Read for Trickle {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            buf[0] = 1;
+            Ok(1)
+        }
+    }
+
+    /// Fails once with `Interrupted`, then reads from `data`.
+    struct Interrupted<'a>(bool, &'a [u8]);
+    impl std::io::Read for Interrupted<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if !std::mem::replace(&mut self.0, true) {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            std::io::Read::read(&mut self.1, buf)
+        }
+    }
+
+    #[test]
+    fn a_read_has_a_total_time_limit_and_survives_an_interrupt() {
+        let started = std::time::Instant::now();
+        let err = read_capped(Trickle, None, MAX_BYTES, std::time::Duration::from_millis(200)).unwrap_err();
+        assert_eq!(err, "took too long");
+        assert!(started.elapsed() < std::time::Duration::from_secs(3));
+        assert_eq!(read_capped(Interrupted(false, b"abc"), None, 10, LONG).unwrap(), b"abc");
+    }
+
+    #[test]
+    fn a_hop_stays_under_the_roots_the_code_really_uses() {
+        let url = |text: &str| reqwest::Url::parse(text).unwrap();
+        let ok = |first: &str, next: &str| redirect_ok(&[url(first)], &url(next));
+        assert!(ok("https://resource.logitechg.com/a.png", "https://resource.logitech.com/a.png"));
+        assert!(ok("https://resource.logitechg.com/a.png", "https://www.logitechg.com/a.png"));
+        assert!(ok("https://assets3.razerzone.com/a.png", "https://assets2.razerzone.com/a.png"));
+        assert!(ok("https://assets3.razerzone.com/a.png", "https://www.razer.com/a.png"));
+        assert!(!ok("https://resource.logitechg.com/a.png", "https://assets3.razerzone.com/a.png"));
+        assert!(!ok("https://resource.logitechg.com/a.png", "https://logitechg.com.example.net/a.png"));
+        // A shared image host is no root: it does not open other people's sub-domains.
+        for first in ["https://cdn.shopify.com/a.png", "https://res.cloudinary.com/a.png", "https://images.ctfassets.net/a.png"] {
+            let other = first.replacen("://", "://other.", 1).replace("other.cdn.", "other.").replace("other.res.", "other.").replace("other.images.", "other.");
+            assert!(!ok(first, &other), "{first} -> {other}");
+        }
+        assert!(!ok("https://cdn.shopify.com/a.png", "https://shopify.com/a.png"));
+    }
+
+    #[test]
+    fn the_image_client_does_not_follow_a_redirect_it_refuses() {
+        use std::io::{Read, Write};
+        let target = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        target.set_nonblocking(true).unwrap();
+        let first = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let first_url = format!("http://{}/", first.local_addr().unwrap());
+        let location = format!("http://{}/", target.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = first.accept().unwrap();
+            let mut request = [0_u8; 1024];
+            let _ = stream.read(&mut request);
+            let _ = stream.write_all(format!("HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes());
+        });
+        let client = client_builder().no_proxy().build().unwrap();
+        let response = client.get(&first_url).send().unwrap();
+        server.join().unwrap();
+        assert_eq!(response.status().as_u16(), 302, "the answer is the redirect itself");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(target.accept().is_err(), "nothing connected to the second listener");
+    }
+
+    #[test]
+    fn a_picture_address_on_http_is_read_as_https() {
+        let page = |url: &str| format!(r#"<meta property="og:image" content="{url}"/>"#);
+        assert_eq!(og_image(&page("http://a.ctfassets.net/x.png")).as_deref(), Some("https://a.ctfassets.net/x.png"));
+        assert_eq!(og_image(&page("//a.ctfassets.net/x.png")).as_deref(), Some("https://a.ctfassets.net/x.png"));
+        assert_eq!(og_image(&page("https://a.ctfassets.net/x.png")).as_deref(), Some("https://a.ctfassets.net/x.png"));
+    }
+
+    #[test]
+    fn a_read_stops_at_the_cap_whatever_the_server_says() {
+        let body = vec![7_u8; 20_000];
+        assert_eq!(read_capped(&body[..], None, 20_000, LONG).unwrap().len(), 20_000);
+        assert!(read_capped(&body[..], None, 19_999, LONG).is_err(), "no Content-Length");
+        assert!(read_capped(&body[..], Some(10), 19_999, LONG).is_err(), "a Content-Length that understates");
+        assert!(read_capped(&b""[..], Some(20_001), 20_000, LONG).is_err(), "refused before reading");
+        assert!(read_capped(&body[..], Some(20_000), 20_000, LONG).is_ok());
     }
 
     #[test]

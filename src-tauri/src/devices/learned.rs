@@ -186,10 +186,30 @@ fn remote() -> &'static Mutex<Vec<LearnedDevice>> {
     REMOTE.get_or_init(|| Mutex::new(Vec::new()))
 }
 
+/// What a catalog may describe: a valid location on a vendor page (from
+/// `0xFF00`). The rules file may name an interface instead of a page; a
+/// catalog entry has no such way in, because a standard page carries the
+/// keyboards and mice of every maker.
+/// Returns the entries kept and how many were dropped.
+pub(crate) fn catalog_entries(mut devices: Vec<LearnedDevice>) -> (Vec<LearnedDevice>, usize) {
+    let before = devices.len();
+    devices.retain(|device| device.validate().is_ok() && device.usage_page >= 0xFF00);
+    let dropped = before - devices.len();
+    (devices, dropped)
+}
+
 /// Locations from the signed catalog (`remote_catalog`); each is checked as
-/// if the user had taught it, and the bad ones are dropped.
-pub(crate) fn set_remote(mut devices: Vec<LearnedDevice>) {
-    devices.retain(|device| device.validate().is_ok());
+/// if the user had taught it, and the bad ones are dropped. What the user
+/// teaches by hand or imports is not held to the vendor-page rule.
+pub(crate) fn set_remote(devices: Vec<LearnedDevice>) {
+    set_remote_logged(devices, crate::devices::diagnostics::emit_line);
+}
+
+fn set_remote_logged(devices: Vec<LearnedDevice>, log: impl Fn(&str)) {
+    let (devices, dropped) = catalog_entries(devices);
+    if dropped > 0 {
+        log(&format!("[catalog] {dropped} entries dropped: not a valid location on a vendor page"));
+    }
     if let Ok(mut list) = remote().lock() {
         *list = devices;
     }
@@ -409,6 +429,40 @@ mod tests {
             last_change_ms: None,
             polls: 0,
         }
+    }
+
+    #[test]
+    fn a_remote_entry_on_a_standard_page_is_dropped() {
+        let on_page = |page: u16| {
+            let mut device = sample();
+            device.usage_page = page;
+            device.id = LearnedDevice::key(0x1234, 0x5678, page, 1, 2);
+            device
+        };
+        let mut invalid = on_page(0xff00);
+        invalid.byte_offset = 99;
+        let (kept, dropped) = catalog_entries(vec![on_page(0x0001), on_page(0x000c), on_page(0xfeff), on_page(0xff00), on_page(0xff02), invalid]);
+        let pages: Vec<u16> = kept.iter().map(|device| device.usage_page).collect();
+        assert_eq!((pages, dropped), (vec![0xff00, 0xff02], 4));
+        // What the user teaches is held to `validate` only.
+        assert!(on_page(0x0001).validate().is_ok());
+    }
+
+    #[test]
+    fn set_remote_keeps_vendor_pages_only_and_says_how_many_it_dropped() {
+        let on_page = |page: u16| {
+            let mut device = sample();
+            device.usage_page = page;
+            device.id = LearnedDevice::key(0x1234, 0x5678, page, 1, 2);
+            device
+        };
+        let lines = std::cell::RefCell::new(Vec::new());
+        set_remote_logged(vec![on_page(0x0001), on_page(0x0006), on_page(0xff02)], |line| lines.borrow_mut().push(line.to_string()));
+        let kept: Vec<u16> = remote().lock().unwrap().iter().map(|device| device.usage_page).collect();
+        set_remote_logged(Vec::new(), |_| {});
+        assert_eq!(kept, [0xff02]);
+        assert_eq!(lines.borrow().len(), 1, "one line, not one per entry");
+        assert!(lines.borrow()[0].contains('2'));
     }
 
     #[test]

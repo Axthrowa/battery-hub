@@ -196,6 +196,15 @@ async fn pause(duration: Duration) {
     let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(duration)).await;
 }
 
+/// The error for the log and the window. The download redirects to a file
+/// host's signed address, so a request error loses its address first.
+fn reason(err: tauri_plugin_updater::Error) -> String {
+    match err {
+        tauri_plugin_updater::Error::Reqwest(err) => crate::net::redacted(err),
+        err => err.to_string(),
+    }
+}
+
 async fn fetch(app: &AppHandle) -> Result<Option<Update>, String> {
     let mut last = String::new();
     for attempt in 0..CHECK_TRIES {
@@ -205,7 +214,7 @@ async fn fetch(app: &AppHandle) -> Result<Option<Update>, String> {
         match updater(app)?.check().await {
             Ok(found) => return Ok(found),
             Err(err) => {
-                last = err.to_string();
+                last = reason(err);
                 crate::devices::diagnostics::emit_line(&format!("[update] check try {} failed: {last}", attempt + 1));
             }
         }
@@ -300,7 +309,7 @@ async fn download(app: &AppHandle, state: &UpdateState, update: &Update) -> Resu
         match result {
             Ok(bytes) => return Ok(bytes),
             Err(err) => {
-                last = err.to_string();
+                last = reason(err);
                 crate::devices::diagnostics::emit_line(&format!("[update] download try {} failed: {last}", attempt + 1));
                 // A bad signature will not get better on a second try.
                 if last.to_ascii_lowercase().contains("signature") {

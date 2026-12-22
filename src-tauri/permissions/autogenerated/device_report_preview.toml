@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-device-report-preview"
+description = "Enables the device_report_preview command without any pre-configured scope."
+commands.allow = ["device_report_preview"]
+
+[[permission]]
+identifier = "deny-device-report-preview"
+description = "Denies the device_report_preview command without any pre-configured scope."
+commands.deny = ["device_report_preview"]

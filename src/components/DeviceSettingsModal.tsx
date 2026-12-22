@@ -304,7 +304,7 @@ function FirmwareSection({ device, name }: { device: DeviceReading; name: string
   const { t } = useTranslation();
   const [info, setInfo] = useState<FirmwareInfo | null>(null);
   const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   const load = (check: boolean) =>
@@ -336,15 +336,20 @@ function FirmwareSection({ device, name }: { device: DeviceReading; name: string
   };
 
   const start = async () => {
-    setConfirming(false);
+    setStarting(true);
     setBusy(true);
     setMessage(null);
     try {
+      // Battery Hub asks first, in a Windows dialog; this waits for the answer.
       await startFirmwareUpdate(device.productId, name);
       await load(false);
     } catch (err) {
-      setMessage(String(err));
+      if (err !== "cancelled") {
+        await load(false);
+        setMessage(String(err));
+      }
     } finally {
+      setStarting(false);
       setBusy(false);
     }
   };
@@ -373,21 +378,14 @@ function FirmwareSection({ device, name }: { device: DeviceReading; name: string
           {blocker && ghub.available ? <p className="mouse-note">{blocker}</p> : null}
           <div className="flex flex-wrap gap-2">
             <button type="button" className="mouse-apply" disabled={busy || updating} onClick={() => void check()}>
-              {busy && !confirming ? t("firmwareChecking") : t("firmwareCheck")}
+              {busy && !starting ? t("firmwareChecking") : t("firmwareCheck")}
             </button>
             {ghub.available && !updating ? (
-              confirming ? (
-                <button type="button" className="mouse-apply" disabled={busy} onClick={() => void start()}>
-                  {t("firmwareConfirm")}
-                </button>
-              ) : (
-                <button type="button" className="mouse-apply" disabled={busy || !!blocker} onClick={() => setConfirming(true)}>
-                  {t("firmwareUpdate")}
-                </button>
-              )
+              <button type="button" className="mouse-apply" disabled={busy || !!blocker} onClick={() => void start()}>
+                {t("firmwareUpdate")}
+              </button>
             ) : null}
           </div>
-          {confirming ? <p className="mouse-note">{t("firmwareConfirmHint")}</p> : null}
         </>
       ) : info?.vendorApp ? (
         <div className="flex flex-wrap items-center gap-2">

@@ -6,9 +6,12 @@
 //! descriptor (what reports the device accepts and sends), plus what Battery
 //! Hub itself made of the devices. Nothing is sent to any device. Serial
 //! numbers, device paths and Windows device IDs (which can carry a Bluetooth
-//! address) are left out, as are pictures.
+//! address) are left out, as are pictures; addresses anywhere else are masked.
+//! The name of a paired Bluetooth device is often a person's ("Ada's
+//! AirPods"), and so is the one typed for a taught device, so those names are
+//! only in it when the user asks for them.
 
-use super::{hid, DeviceSnapshot};
+use super::{hid, DeviceReading, DeviceSnapshot};
 use serde_json::{json, Value};
 
 /// Descriptors longer than this are cut; real ones are a few hundred bytes.
@@ -61,8 +64,14 @@ fn hid_inventory() -> Vec<Value> {
     .unwrap_or_default()
 }
 
+/// Whether the device's name is the one it is paired under.
+fn is_bluetooth(device: &DeviceReading) -> bool {
+    [&device.transport, &device.device_id].iter().any(|text| text.to_ascii_lowercase().contains("bluetooth"))
+}
+
 /// What Battery Hub reported for each device, minus anything identifying.
-fn seen(snapshot: Option<&DeviceSnapshot>) -> Vec<Value> {
+/// `taught` are the names the user gave to taught devices.
+fn seen(snapshot: Option<&DeviceSnapshot>, names: bool, taught: &[String]) -> Vec<Value> {
     let Some(snapshot) = snapshot else {
         return Vec::new();
     };
@@ -75,35 +84,61 @@ fn seen(snapshot: Option<&DeviceSnapshot>) -> Vec<Value> {
                 for key in ["deviceId", "image", "catalogImage", "catalogLogo"] {
                     map.remove(key);
                 }
+                let key = device.history_key.as_deref().map(crate::public_id::public_key_of);
+                // The other kinds of key are spelled from the device's name.
+                let typed = device.taught
+                    || taught.iter().any(|name| [&device.product, &device.model].iter().any(|text| text.eq_ignore_ascii_case(name)));
+                let nameless = !names && (typed || is_bluetooth(device));
+                if nameless {
+                    map.remove("product");
+                    map.remove("model");
+                    // The brand of an unknown maker is the first word of the name.
+                    if !device.brand.is_known() {
+                        for key in ["brand", "brandLabel", "manufacturer"] {
+                            map.remove(key);
+                        }
+                    }
+                }
+                map.insert("historyKey".into(), json!(key.filter(|key| !nameless || key.starts_with("id:"))));
             }
             Some(value)
         })
         .collect()
 }
 
-/// Bluetooth addresses sit in hardware IDs as 12 hex digits
-/// (`BTHLE\Dev_a1b2c3d4e5f6`) and must not leave the PC. A UUID's last
-/// group is also 12 digits but follows a dash, and is kept: it names the
-/// service, not the device.
-fn mask_addresses(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut run = String::new();
-    let mut after_dash = false;
-    let flush = |run: &mut String, after_dash: bool, out: &mut String| {
-        out.push_str(if run.len() == 12 && !after_dash { "…" } else { run });
-        run.clear();
-    };
-    for c in text.chars() {
-        if c.is_ascii_hexdigit() {
-            run.push(c);
-            continue;
+/// Take out of a finished report what must not be in it: every address, and
+/// without `names` the names Bluetooth devices are paired under.
+fn leave_out(report: &mut Value, names: bool) {
+    if !names {
+        if let Some(map) = report.as_object_mut() {
+            map.remove("bluetooth");
         }
-        flush(&mut run, after_dash, &mut out);
-        after_dash = c == '-';
-        out.push(c);
+        remove_name(report, "hid", "product", |entry| entry.get("bus").is_some_and(|bus| bus == "Bluetooth"));
+        // Windows names a headset's output after the headset, and an output
+        // does not say whether it is a Bluetooth one.
+        remove_name(report, "audioOutputs", "name", |_| true);
     }
-    flush(&mut run, after_dash, &mut out);
-    out
+    mask_all(report);
+}
+
+fn remove_name(report: &mut Value, list: &str, key: &str, when: impl Fn(&Value) -> bool) {
+    for entry in report.get_mut(list).and_then(Value::as_array_mut).into_iter().flatten().filter(|entry| when(entry)) {
+        if let Some(map) = entry.as_object_mut() {
+            map.remove(key);
+        }
+    }
+}
+
+/// `public_id::mask_addresses` on every text in the report: a device without a name of
+/// its own is listed by Windows as "Bluetooth" and its address.
+fn mask_all(value: &mut Value) {
+    match value {
+        Value::String(text) => *text = crate::public_id::mask_addresses(text),
+        Value::Array(list) => list.iter_mut().for_each(mask_all),
+        // The key is a public one already, and its hash is longer than an address.
+        Value::Object(map) => map.iter_mut().filter(|(key, _)| *key != "historyKey").for_each(|(_, value)| mask_all(value)),
+        _ => {}
+    }
 }
 
 /// Every Bluetooth device Windows lists, with the battery it reports there.
@@ -117,7 +152,7 @@ fn bluetooth() -> Vec<Value> {
                 json!({
                     "name": d.name,
                     "enumerator": d.enumerator,
-                    "hardwareId": mask_addresses(&d.hardware_id),
+                    "hardwareId": d.hardware_id,
                     "battery": d.battery,
                 })
             })
@@ -184,31 +219,36 @@ pub(super) fn process_names() -> Vec<String> {
     Vec::new()
 }
 
-pub fn build(snapshot: Option<&DeviceSnapshot>, app_version: &str) -> Value {
-    json!({
+/// The report. `names`: with the names of paired Bluetooth devices.
+pub fn build(snapshot: Option<&DeviceSnapshot>, app_version: &str, names: bool) -> Value {
+    let taught: Vec<String> = super::learned::all().into_iter().map(|device| device.name).collect();
+    let mut report = json!({
         "kind": "battery-hub-device-report",
         "format": 1,
         "appVersion": app_version,
         "os": std::env::consts::OS,
         "experimentalDevices": super::experimental(),
-        "seen": seen(snapshot),
+        "seen": seen(snapshot, names, &taught),
         "hid": hid_inventory(),
         "bluetooth": bluetooth(),
         "audioOutputs": audio_outputs(),
         "vendorApps": vendor_apps(),
         "hidTrace": hid::trace(),
-    })
+    });
+    leave_out(&mut report, names);
+    report
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::devices::Brand;
 
     /// `cargo test report_live -- --ignored --nocapture` — read-only.
     #[test]
     #[ignore]
     fn report_live() {
-        let report = build(None, "test");
+        let report = build(None, "test", true);
         let hid = report["hid"].as_array().unwrap();
         let with_descriptor = hid.iter().filter(|e| e["reportDescriptor"].is_string()).count();
         println!("{} HID collections, {with_descriptor} with a report descriptor", hid.len());
@@ -221,7 +261,7 @@ mod tests {
 
         // The same battery reads a poll makes, so the trace has frames in it.
         let _ = (super::super::logitech::read_all(), super::super::ajazz::read_all());
-        let report = build(None, "test");
+        let report = build(None, "test", true);
         println!("bluetooth: {}", report["bluetooth"]);
         println!("audio: {}  vendor apps: {}", report["audioOutputs"], report["vendorApps"]);
         let trace = report["hidTrace"].as_array().unwrap();
@@ -232,11 +272,80 @@ mod tests {
         println!("{} bytes", serde_json::to_string(&report).unwrap().len());
     }
 
+    /// A report as `build` puts it together, without asking the hardware.
+    fn report(names: bool) -> Value {
+        let paired = |id: &str, transport: &str, key: Option<&str>| DeviceReading {
+            history_key: key.map(String::from),
+            ..DeviceReading::ok(Brand::generic(), "Pad Pro", transport, 80, false).identified_as(id, "", "Pad Pro")
+        };
+        let usb = DeviceReading {
+            history_key: Some("model:logitech:prox2".into()),
+            ..DeviceReading::ok(Brand::logitech(), "PRO X2", "2.4 GHz", 70, false)
+        };
+        let devices = vec![
+            paired("bluetooth:001122334455", "Bluetooth", Some("id:bluetooth:001122334455:Device")),
+            paired("BluetoothLE#BluetoothLE00:11:22:33:44:55-aa:bb:cc:dd:ee:ff", "Bluetooth LE", Some("model:device:padpro")),
+            paired("bluetooth:001122334455", "USB", None),
+            DeviceReading { product: "Bluetooth 00:11:22:33:44:55".into(), ..usb.clone() },
+            usb.clone(),
+            // An unknown maker: the brand is the first word of the name.
+            DeviceReading::ok(Brand::classify("", "Ada's Buds"), "Ada's Buds", "Bluetooth", 60, false)
+                .identified_as("bluetooth:0a0b0c0d0e0f", "Ada", "Ada's Buds"),
+            DeviceReading::taught(Brand::classify("", "Ada's Desk"), "Ada's Desk", "2.4 GHz", 50, true),
+            // The typed name on a reading another source won.
+            DeviceReading { model: "ada's keys".into(), history_key: Some("model:logitech:adaskeys".into()), ..usb },
+        ];
+        let primary = (&devices[0]).into();
+        let snapshot = DeviceSnapshot { devices, online: vec![], updated_at_ms: 5, primary };
+        let mut report = json!({
+            "seen": seen(Some(&snapshot), names, &["Ada's Keys".into()]),
+            "hid": [
+                { "bus": "Bluetooth", "product": "Pad Pro", "usagePage": "0001" },
+                { "bus": "Usb", "product": "PRO X2 Receiver" },
+            ],
+            "bluetooth": [{ "name": "Pad Pro", "hardwareId": "BTHLE\\Dev_001122334455" }],
+            "audioOutputs": [{ "name": "Headphones (Pad Pro Stereo)", "default": true }],
+        });
+        leave_out(&mut report, names);
+        report
+    }
+
     #[test]
-    fn addresses_are_masked_but_service_uuids_kept() {
-        assert_eq!(mask_addresses("BTHLE\\Dev_a1b2c3d4e5f6"), "BTHLE\\Dev_…");
-        let uuid = "BTHENUM\\{0000110b-0000-1000-8000-00805f9b34fb}_VID&0001005d";
-        assert_eq!(mask_addresses(uuid), uuid);
+    fn the_report_carries_no_address() {
+        for names in [false, true] {
+            let text = report(names).to_string();
+            assert!(!crate::public_id::tests::has_address(&text), "{text}");
+            let digits = crate::public_id::tests::squeezed(&text);
+            assert!(!digits.contains("001122334455") && !digits.contains("aabbccddeeff"), "{text}");
+        }
+    }
+
+    #[test]
+    fn paired_names_are_left_out_unless_asked_for() {
+        let without = report(false);
+        let text = without.to_string();
+        assert!(!text.contains("Pad Pro") && !text.contains("padpro"), "{text}");
+        assert!(without.get("bluetooth").is_none());
+        assert_eq!(without["audioOutputs"], json!([{ "default": true }]));
+        assert_eq!(without["hid"][0]["usagePage"], "0001", "the rest of the entry stays");
+        assert!(text.contains("PRO X2 Receiver") && text.contains("model:logitech:prox2"), "a USB name is the maker's");
+        assert_eq!(without["seen"][0]["percent"], 80);
+        assert!(!text.to_lowercase().contains("ada"), "{text}");
+        assert_eq!(without["seen"][7]["brandLabel"], "Logitech", "a brand from the list stays");
+
+        let with = report(true);
+        assert_eq!(with["bluetooth"][0]["name"], "Pad Pro");
+        assert_eq!(with["seen"][0]["model"], "Pad Pro");
+        assert_eq!(with["seen"][5]["brandLabel"], "Ada");
+        assert_eq!(with["audioOutputs"][0]["name"], "Headphones (Pad Pro Stereo)");
+    }
+
+    #[test]
+    fn the_history_key_goes_out_as_the_public_id() {
+        for names in [false, true] {
+            let key = report(names)["seen"][0]["historyKey"].clone();
+            assert_eq!(key, crate::public_id::public_key_of("id:bluetooth:001122334455:Device"));
+        }
     }
 
     #[test]

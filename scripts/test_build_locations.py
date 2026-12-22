@@ -10,7 +10,7 @@ import unittest
 import build_locations as bl
 
 
-def shared(sender, byte=3, max_value=100, pid="fa09", name="Aula F99"):
+def shared(sender, byte=3, max_value=100, pid="fa09", name="Aula F99", page="ff02"):
     return {
         "kind": "battery-hub-learned-device",
         "format": 1,
@@ -20,7 +20,7 @@ def shared(sender, byte=3, max_value=100, pid="fa09", name="Aula F99"):
             "name": name,
             "vendorId": "3554",
             "productId": pid,
-            "usagePage": "ff02",
+            "usagePage": page,
             "usage": None,
             "interface": 2,
             "reportId": 19,
@@ -42,6 +42,35 @@ class Proposals(unittest.TestCase):
         self.assertEqual((entry["vendorId"], entry["productId"], entry["usagePage"]), (0x3554, 0xFA09, 0xFF02))
         self.assertEqual((entry["reportId"], entry["byteOffset"], entry["maxValue"]), (19, 3, 100))
         self.assertIsNone(entry["usage"])
+
+    def test_only_vendor_pages_are_proposed(self):
+        entries, review = bl.propose([shared(tag(i), page="0001") for i in range(3)], [], 3)
+        self.assertEqual(entries, [])
+        self.assertEqual(review, [])
+        self.assertEqual(len(bl.propose([shared(tag(i), page="ff02") for i in range(3)], [], 3)[0]), 1)
+
+    def test_a_standard_page_record_does_not_count_as_a_sender(self):
+        records = [shared(tag(i)) for i in range(3)] + [shared(tag(i), page="0001") for i in range(3, 5)]
+        entries, review = bl.propose(records, [], 3)
+        self.assertEqual(len(entries), 1, "3 of 3 senders on vendor pages agree")
+        self.assertFalse(any("disputed" in line for line in review))
+
+    def test_a_name_the_app_would_refuse_is_not_proposed(self):
+        for name in ["Aula\nF99", "Aula\x00F99", "Aula\x85F99", "Aula\ud83d", "   ", "x" * 121, "\U0001f3a7" * 121]:
+            record = shared(tag(0), name=name)
+            self.assertIsNotNone(bl.invalid(record), repr(name))
+        for name in ["Aula F99 \u00e9", "x" * 120, "\U0001f3a7" * 120, " " + "x" * 120 + " "]:
+            self.assertIsNone(bl.invalid(shared(tag(0), name=name)), repr(name))
+
+    def test_nothing_is_proposed_that_the_app_would_drop(self):
+        for change in ({"byteOffset": 16}, {"maxValue": 101}, {"interface": 65}):
+            record = shared(tag(0))
+            record["device"].update(change)
+            self.assertIsNotNone(bl.invalid(record), change)
+        for change in ({"byteOffset": 15}, {"maxValue": 100}, {"interface": 64}, {"interface": -1}):
+            record = shared(tag(0))
+            record["device"].update(change)
+            self.assertIsNone(bl.invalid(record), change)
 
     def test_one_sender_three_times_is_one_record(self):
         entries, review = bl.propose([shared(tag(1)) for _ in range(3)], [], 3)

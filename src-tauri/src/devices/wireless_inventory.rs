@@ -661,6 +661,8 @@ fn stable_id_hash(value: &str) -> u64 {
     hash
 }
 
+/// Leaves this PC as it is (`public_id`), so it may only hold hashes of the
+/// container, the serial number or the path, never one of those itself.
 fn usb_device_id(
     vendor_id: u16,
     product_id: u16,
@@ -805,6 +807,19 @@ mod tests {
             usb_device_id(0x3151, 0x5007, Some(7), "mi_00"),
             usb_device_id(0x3151, 0x5007, Some(8), "mi_00")
         );
+    }
+
+    #[test]
+    fn a_receiver_goes_out_under_its_own_id_and_holds_only_hashes() {
+        let instance = "serial:001122334455";
+        let by_container = usb_device_id(0x046d, 0xc54d, Some(0x0011_2233_4455_66aa), instance);
+        let by_instance = usb_device_id(0x046d, 0xc54d, None, instance);
+        assert_eq!(by_container, "receiver:046d:c54d:container:00112233445566aa");
+        assert_eq!(by_instance, format!("receiver:046d:c54d:{}", stable_id_hash(instance)));
+        for id in [by_container, by_instance] {
+            let key = format!("id:{id}:Mouse");
+            assert_eq!(crate::public_id::public_key_of(&key), key);
+        }
     }
 
     #[test]

@@ -5,7 +5,7 @@
 
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -53,6 +53,20 @@ fn log_path() -> Option<PathBuf> {
     let dir = base.join("Battery Hub");
     let _ = std::fs::create_dir_all(&dir);
     Some(dir.join("diagnostics.log"))
+}
+
+/// The log and the older one beside it are deleted.
+fn remove_logs(log: &Path) {
+    let _ = std::fs::remove_file(log);
+    let _ = std::fs::remove_file(log.with_extension("log.1"));
+}
+
+/// The log starts anew with this install's ids (`public_id::stored`). A file
+/// that cannot be deleted stays.
+pub(crate) fn start_anew() {
+    if let Some(log) = log_path() {
+        remove_logs(&log);
+    }
 }
 
 fn debug_console_enabled() -> bool {
@@ -214,6 +228,22 @@ mod tests {
             r"\?\HID#VID_1532&PID_0527&MI_03&Col04#…"
         );
         assert_eq!(super::masked_path("no-hash"), "…");
+    }
+
+    #[test]
+    fn the_log_starts_anew_and_leaves_its_neighbours() {
+        let folder = std::env::temp_dir().join(format!("battery-hub-log-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for name in ["diagnostics.log", "diagnostics.log.1", "devices.json"] {
+            std::fs::write(folder.join(name), "x").unwrap();
+        }
+        super::remove_logs(&folder.join("diagnostics.log"));
+        let left: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        // Nothing there any more, and a folder that is not there: no panic.
+        super::remove_logs(&folder.join("diagnostics.log"));
+        std::fs::remove_dir_all(&folder).unwrap();
+        super::remove_logs(&folder.join("diagnostics.log"));
+        assert_eq!(left, ["devices.json"]);
     }
 }
 

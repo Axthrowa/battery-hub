@@ -1,5 +1,5 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { intlLocale, LOCALES } from "../../i18n/locales";
 import { POLL_OPTIONS } from "../../i18n/resources";
@@ -7,15 +7,21 @@ import { useSettings } from "../../context/SettingsContext";
 import {
   createDeviceReport,
   deviceReportCanSend,
+  deviceReportPreview,
   exportBackup,
   exportCsv,
+  holdStoreWrites,
   importBackup,
+  previewBackup,
   pushSecretStatus,
   setApiConfig,
   setGlobalShortcut,
   setPushSecret,
   sendDeviceReport,
 } from "../../lib/bridge";
+import { createRestore } from "../../lib/backupRestore";
+import type { RestoreState } from "../../lib/backupRestore";
+import { changesAnything, summaryLines } from "../../lib/backupSummary";
 import { DEFAULT_SHORTCUT, acceleratorFrom } from "../../lib/shortcut";
 import { useUpdates } from "../../hooks/useUpdates";
 
@@ -41,7 +47,7 @@ const NETWORK_USES = [
   { id: "update", hosts: "api.github.com, github.com, release-assets.githubusercontent.com" },
   { id: "catalog", hosts: "github.com, release-assets.githubusercontent.com" },
   { id: "pictures", hosts: "" },
-  { id: "push", hosts: "ntfy.sh / api.pushover.net" },
+  { id: "push", hosts: "" },
   { id: "webhook", hosts: "" },
   { id: "mqtt", hosts: "" },
   { id: "report", hosts: "" },
@@ -50,34 +56,97 @@ const NETWORK_USES = [
 /** Settings → General → Backup (src-tauri/src/backup.rs). */
 function BackupSection() {
   const { t } = useTranslation();
+  const { settings, flush } = useSettings();
   const file = useRef<HTMLInputElement>(null);
-  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const importButton = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [saved, setSaved] = useState<{ ok: boolean; text: string } | null>(null);
+  // The file's text and what importing it changes, until the user answers.
+  const [state, setState] = useState<RestoreState>({ pending: null, busy: false, error: null });
+  const latestFlush = useRef(flush);
+  latestFlush.current = flush;
+  const restore = useMemo(
+    () =>
+      createRestore(
+        {
+          flush: () => latestFlush.current(),
+          preview: previewBackup,
+          run: importBackup,
+          hold: holdStoreWrites,
+          // Every window reads its settings on load; start this one afresh.
+          reload: () => window.location.reload(),
+        },
+        setState,
+      ),
+    [],
+  );
+  const { pending, busy } = state;
+  const discard = () => {
+    if (restore.cancel()) importButton.current?.focus();
+  };
+
+  useEffect(() => {
+    if (pending) panel.current?.focus();
+  }, [pending]);
+  // What the panel compared against is gone once a setting changes.
+  useEffect(() => {
+    restore.settingsChanged();
+  }, [settings, restore]);
+  // While the import runs nothing else in the dialog can be used, and Escape
+  // must not close it: the error, if there is one, is shown here.
+  const importing = busy && pending !== null;
+  useEffect(() => {
+    if (!importing) return;
+    // The whole window, so nothing behind the dialog can be reached either.
+    const page = document.getElementById("root");
+    page?.setAttribute("inert", "");
+    // An inert page is hidden from screen readers, this line is not.
+    const announce = document.createElement("div");
+    announce.setAttribute("role", "status");
+    announce.className = "sr-only";
+    announce.textContent = t("backupRunning");
+    document.body.append(announce);
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") event.preventDefault();
+    };
+    document.addEventListener("keydown", escape, true);
+    return () => {
+      page?.removeAttribute("inert");
+      announce.remove();
+      document.removeEventListener("keydown", escape, true);
+      // A failed import leaves the panel gone and the keyboard nowhere.
+      importButton.current?.focus();
+    };
+  }, [importing, t]);
+
   const save = async () => {
+    restore.clearError();
     try {
-      setResult({ ok: true, text: t("backupSaved", { path: await exportBackup() }) });
+      setSaved({ ok: true, text: t("backupSaved", { path: await exportBackup() }) });
     } catch (error) {
-      setResult({ ok: false, text: String(error) });
+      setSaved({ ok: false, text: String(error) });
     }
   };
-  const restore = async (chosen: File | null) => {
+  const restoreFrom = async (chosen: File | null) => {
     if (!chosen) return;
-    try {
-      await importBackup(await chosen.text());
-      // Every window reads its settings on load; start this one afresh.
-      window.location.reload();
-    } catch (error) {
-      setResult({ ok: false, text: String(error) });
-    } finally {
-      if (file.current) file.current.value = "";
-    }
+    setSaved(null);
+    await restore.choose(() => chosen.text());
+    if (file.current) file.current.value = "";
   };
+  const changes = pending ? changesAnything(pending.summary) : false;
   return (
     <Section title={t("backupTitle")} hint={t("backupHint")}>
       <div className="flex flex-wrap gap-2 text-xs">
         <button type="button" className="rounded-lg border border-white/10 px-2.5 py-1 transition hover:border-white/25" onClick={() => void save()}>
           {t("backupExport")}
         </button>
-        <button type="button" className="rounded-lg border border-white/10 px-2.5 py-1 transition hover:border-white/25" onClick={() => file.current?.click()}>
+        <button
+          ref={importButton}
+          type="button"
+          disabled={busy}
+          className="rounded-lg border border-white/10 px-2.5 py-1 transition hover:border-white/25 disabled:opacity-50"
+          onClick={() => file.current?.click()}
+        >
           {t("backupImport")}
         </button>
         <input
@@ -85,12 +154,61 @@ function BackupSection() {
           type="file"
           accept="application/json,.json"
           className="hidden"
-          onChange={(event) => void restore(event.target.files?.[0] ?? null)}
+          onChange={(event) => void restoreFrom(event.target.files?.[0] ?? null)}
         />
       </div>
-      {result ? (
-        <p className={`mt-1 break-all text-xs ${result.ok ? "text-emerald-400" : "text-red-400"}`} role="status">
-          {result.text}
+      {pending ? (
+        <div
+          ref={panel}
+          tabIndex={-1}
+          role="group"
+          aria-labelledby="backup-summary-title"
+          className="mt-2.5 rounded-lg border border-white/10 bg-black/20 p-2.5 outline-none"
+          onKeyDown={(event) => {
+            // Escape discards the preview and never reaches the settings dialog.
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            discard();
+          }}
+        >
+          <p id="backup-summary-title" className="text-xs font-medium text-neutral-200">
+            {t("backupSummaryTitle")}
+          </p>
+          <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-neutral-300 [overflow-wrap:anywhere]">
+            {summaryLines(pending.summary, t).map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={discard}
+              className="rounded-lg border border-current/30 px-2.5 py-1 text-xs text-neutral-400 transition hover:border-current/60 disabled:opacity-50"
+            >
+              {changes ? t("backupCancel") : t("close")}
+            </button>
+            {changes ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void restore.confirm()}
+                className="rounded-lg border border-current/30 px-2.5 py-1 text-xs text-emerald-300 transition hover:border-current/60 disabled:opacity-50"
+              >
+                {t("backupConfirm")}
+              </button>
+            ) : null}
+          </div>
+          {busy ? (
+            <p className="mt-2 text-xs text-neutral-400" role="status">
+              {t("backupRunning")}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {state.error || saved ? (
+        <p className={`mt-1 break-all text-xs ${!state.error && saved?.ok ? "text-emerald-400" : "text-red-400"}`} role="status">
+          {state.error ?? saved?.text}
         </p>
       ) : null}
     </Section>
@@ -144,7 +262,7 @@ function NetworkSection() {
                 {settings.offline ? t("networkBlocked") : t(`network_${use.id}_when`)}
               </span>
             </div>
-            <p className="break-all font-mono text-[11px] text-neutral-500">{use.hosts || t(`network_${use.id}_hosts`)}</p>
+            <p className="break-words font-mono text-[11px] text-neutral-500">{use.hosts || t(`network_${use.id}_hosts`)}</p>
           </li>
         ))}
       </ul>
@@ -456,20 +574,39 @@ export function GeneralTab() {
   const [reportBusy, setReportBusy] = useState(false);
   const [reportResult, setReportResult] = useState<{ ok: boolean; text: string } | null>(null);
 
-  // A build with the developer's webhook sends the report (after asking);
-  // one without only saves it.
+  // A build that knows the relay sends the report; one without only saves
+  // it. Either way it is shown first.
   const [reportCanSend, setReportCanSend] = useState(false);
   const [reportConfirm, setReportConfirm] = useState(false);
+  const [reportNames, setReportNames] = useState(false);
+  const [reportPreview, setReportPreview] = useState("");
   useEffect(() => {
     void deviceReportCanSend().then(setReportCanSend).catch(() => setReportCanSend(false));
   }, []);
+  // Busy while it is put together, so the text on show is always the report
+  // the app kept last.
+  const showReport = async (names: boolean) => {
+    setReportNames(names);
+    setReportPreview("");
+    setReportResult(null);
+    setReportConfirm(true);
+    setReportBusy(true);
+    try {
+      setReportPreview(await deviceReportPreview(names));
+    } catch (error) {
+      setReportConfirm(false);
+      setReportResult({ ok: false, text: String(error) });
+    } finally {
+      setReportBusy(false);
+    }
+  };
   const makeReport = async () => {
     setReportConfirm(false);
     setReportBusy(true);
     setReportResult(null);
     try {
       if (reportCanSend) {
-        const outcome = await sendDeviceReport();
+        const outcome = await sendDeviceReport(reportNames);
         setReportResult(
           outcome.sent
             ? { ok: true, text: t("deviceReportSent", { path: outcome.path }) }
@@ -478,7 +615,7 @@ export function GeneralTab() {
               : { ok: true, text: t("deviceReportSaved", { path: outcome.path }) },
         );
       } else {
-        const path = await createDeviceReport();
+        const path = await createDeviceReport(reportNames, true);
         setReportResult({ ok: true, text: t("deviceReportSaved", { path }) });
       }
     } catch (error) {
@@ -609,14 +746,32 @@ export function GeneralTab() {
           <p className="mt-1 text-xs text-neutral-500">{t("deviceReportHint")}</p>
           {reportConfirm ? (
             <div className="mt-2.5 rounded-lg border border-white/10 bg-black/20 p-2.5">
-              <p className="text-xs text-neutral-300">{t("deviceReportConfirm")}</p>
+              {reportCanSend ? <p className="text-xs text-neutral-300">{t("deviceReportConfirm")}</p> : null}
+              <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs text-neutral-300">
+                <input
+                  type="checkbox"
+                  checked={reportNames}
+                  disabled={reportBusy}
+                  onChange={(event) => void showReport(event.target.checked)}
+                />
+                {t("deviceReportNames")}
+              </label>
+              <pre
+                className="mt-2 max-h-40 overflow-auto rounded-md bg-black/40 p-2 font-mono text-[10px] text-neutral-300"
+                tabIndex={0}
+                aria-label={t("deviceReport")}
+                aria-busy={reportBusy}
+              >
+                {reportPreview || t("deviceReportBusy")}
+              </pre>
               <div className="mt-2 flex gap-2">
                 <button
                   type="button"
+                  disabled={reportBusy}
                   onClick={() => void makeReport()}
-                  className="rounded-lg border border-current/30 px-2.5 py-1 text-xs text-emerald-300 transition hover:border-current/60"
+                  className="rounded-lg border border-current/30 px-2.5 py-1 text-xs text-emerald-300 transition hover:border-current/60 disabled:opacity-50"
                 >
-                  {t("deviceReportConfirmYes")}
+                  {reportCanSend ? t("deviceReportConfirmYes") : t("deviceReportCreate")}
                 </button>
                 <button
                   type="button"
@@ -631,7 +786,7 @@ export function GeneralTab() {
             <button
               type="button"
               disabled={reportBusy}
-              onClick={() => (reportCanSend ? setReportConfirm(true) : void makeReport())}
+              onClick={() => void showReport(false)}
               className="mt-2.5 rounded-lg border border-current/30 px-2.5 py-1 text-xs text-neutral-300 transition hover:border-current/60 disabled:opacity-50"
             >
               {reportBusy ? t("deviceReportBusy") : reportCanSend ? t("deviceReportSend") : t("deviceReportCreate")}

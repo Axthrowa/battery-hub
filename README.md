@@ -123,8 +123,10 @@ soundcore, SteelSeries, Corsair and Turtle Beach, plus the Shopify stores of
 HyperX, Audeze, Keychron, Pulsar, Lamzu, VXE, Glorious, Attack Shark,
 Endgame Gear and Ajazz. A picture is kept only when every word that tells the
 model apart appears in the product's name, and only when it comes from that
-brand's own host. Every fetched picture, whether it arrives as JPEG, PNG or
-WebP, is converted to PNG and kept in a local database at
+brand's own site or the image host its shop uses. A brand without a bundled
+mark gets its logo from Wikimedia Commons or Wikipedia. Every fetched picture,
+whether it arrives as JPEG, PNG or WebP, is converted to PNG and kept in a
+local database at
 `%LOCALAPPDATA%\Battery Hub\images` (`products/`, `logos/`, `index.json`); a
 search that found nothing is retried after a week. Product photos remain the
 property of their brands.
@@ -234,7 +236,8 @@ until the device's own measured use supports it.
   **Settings → General**. Two files land on the desktop: every reading, and
   each device's current charge and measured cycles. They are standard CSV
   (comma-separated, dot decimals, UTF-8). In a Turkish-locale Excel, import
-  them through Data → From Text/CSV.
+  them through Data → From Text/CSV. The `key` column holds the same id as
+  the local API.
 - **Alert sounds.** Your own WAV, or one of the Windows sounds this machine
   has, for each of "charge complete" and "low battery".
 
@@ -248,29 +251,40 @@ charger off; Battery Hub cannot stop a charge by itself.
 
 - The body is `{app, event: "eighty" | "full" | "low" | "connected" |
   "disconnected", device, id, percent, atMs}`. A device counts as
-  disconnected after it is missing from two polls in a row.
+  disconnected after it is missing from two polls in a row. `id` is the one
+  of the [local API](#local-api-and-command-line).
 - With an optional signing secret (also in Credential Manager), every request
   carries `X-BatteryHub-Signature: sha256=<hex>`, the HMAC-SHA256 of the raw
   body, so the receiver can check the request came from this PC.
-- Only http(s) addresses are called, with no credentials in the address, no
-  redirects and a 10 s timeout.
+- Only `https://` addresses are called, or `http://` ones on this network,
+  with no credentials in the address, no redirects and a 10 s timeout. An
+  `http://` address is called directly, not through the PC's proxy.
+- "This network" is this PC and the network it is on: a private IP (such as
+  `192.168.x.x` or `10.x.x.x`, or `fc00::/7`), a loopback IP (`127.x.x.x`,
+  `::1`), a link-local IP (`169.254.x.x`, `fe80::/10`), a bare name, or a
+  `.local`, `.lan`, `.home.arpa` or `.internal` name. Every other address
+  counts as the internet, also `100.64.x.x` and `*.ts.net` (Tailscale),
+  `.home`, `.localdomain` and `fritz.box`: use `https://` or the private IP.
 - The address works like a password (whoever has it can switch the plug), so
   it is kept in **Windows Credential Manager**, not in the settings file. Settings
-  shows only whether one is saved. A plain `http://` address outside your home
-  network gets a warning.
+  shows only whether one is saved. A plain `http://` address outside this
+  network cannot be saved. When a call fails, **Test** and the diagnostics log
+  name the host, not the whole address.
 
 ## Home Assistant over MQTT
 
 **Settings → Alerts → Home Assistant (MQTT)** publishes to an MQTT broker,
 so Home Assistant on another machine finds every device by itself through MQTT
 discovery: a battery sensor (`%`) and a charging sensor per device, named after
-the device and keyed by the local API's persistent `id`.
+the device and keyed by the local API's persistent `id` (lower case, with `_`
+for anything but letters and digits).
 
 - Off while the broker address is empty. The password is kept in Windows
   Credential Manager.
-- Without TLS only a broker on this network is called (a private IP, a bare
-  name, or a `.local`, `.lan`, `.home.arpa` name), with a warning; anything
-  else needs TLS (port 8883 by default).
+- Without TLS only a broker on this network is called (the same rule as for
+  the [smart plug](#smart-plug)), and Settings warns that the password then
+  crosses the network in the clear. Anything else needs TLS (port 8883 by
+  default).
 - Topics: `homeassistant/sensor/battery_hub_<id>/battery/config`,
   `homeassistant/binary_sensor/battery_hub_<id>/charging/config` and the state
   `battery-hub/<id>/state` = `{"percent": 42, "charging": false}`, all
@@ -364,8 +378,9 @@ shows only the sections that device has actually answered for:
 - **Firmware.** The version the vendor protocol reports: Logitech HID++
   `0x0003`, for example `MPM 42.00.B0011`. It also appears on the card and in
   the local API. A device whose protocol does not report a version shows
-  none. When Logitech G HUB has an update ready, it can be started here; G HUB
-  does the installing.
+  none. When Logitech G HUB has an update ready, it can be started here: a
+  Windows dialog names the device, the installed and the new version, and
+  nothing starts before you press OK there. G HUB does the installing.
 - **Audio output** (headsets). When the headset comes on, Windows' default
   output switches to it. Once it has been gone for two polls, the output
   goes back to the previous one, unless you changed the output yourself in
@@ -408,8 +423,9 @@ JSON that will be sent is shown first: the confirmed location
 (`VID:PID:usage page:report ID:byte offset`, interface, usage, maximum) and
 the name you gave the device. No serial number, device path or reading is
 included, and nothing is sent until you press **Send**. The relay adds a
-sender tag (a keyed hash of the sending address, which cannot be turned back
-into it) so that one person sharing the same device again counts once.
+sender tag: a keyed hash of the sending network (`/24` for IPv4, `/64` for
+IPv6), not of the address. It cannot be turned back into either. Everyone in
+one network counts once, and so does one person sharing the same device again.
 
 ## Local API and command line
 
@@ -468,7 +484,13 @@ therefore needs a token.
 - `schema` changes only when a field changes meaning or goes away. New
   fields can appear without a new `schema`.
 - `id` stays the same for a device across polls, restarts and moves between
-  its cable and its dongle.
+  its cable and its dongle. Where only a Bluetooth address or a Windows
+  endpoint id tells a device apart, `id` is a hash of it and the kind of
+  device: `id:h0123456789abcdef:Mouse`. A device that Windows names after its
+  Bluetooth address gets such an id too, and `name` has `…` in place of the
+  address. The hash uses a random salt kept in Windows Credential Manager, so
+  it differs on every PC. All other ids go out as they are, also those of USB
+  receivers (`id:receiver:…`) and of the PC's own battery.
 - `kind` is one of `mouse`, `keyboard`, `headset`, `speaker`, `gamepad` or
   `device`.
 - `percent` is `null` when the device is connected but its level cannot be
@@ -486,9 +508,11 @@ therefore needs a token.
 
 **Command line.** `battery-hub.exe --json` reads every device once, prints the
 same JSON and exits, without starting the tray. It does not load the history,
-so `estimatedMinutesLeft` is `null` and `lowThreshold` is the default for the
-kind of device. It runs apart from the tray, so it does not know that G HUB is
-installing firmware: do not run it during an update.
+so `estimatedMinutesLeft` is `null`, `lowThreshold` is the default for the
+kind of device, and `id` is the `id:…` form for every device Windows gives an
+id, also where the API names the model (`model:…`). It runs apart from the
+tray, so it does not know that G HUB is installing firmware: do not run it
+during an update.
 
 ```powershell
 battery-hub.exe --json > state.json
@@ -594,27 +618,52 @@ whether the message got through and, if not, why.
 
 **Settings → General → What leaves this PC** lists every connection Battery
 Hub can make: the update check (GitHub), the signed device-location catalog
-(GitHub, once a day), product pictures (the maker's site,
-only for a device without a bundled picture), phone alerts and the smart-plug
-webhook (only if you set them up), and device reports (only when you press
-Send). **Offline mode** stops all of them at once; nothing is sent over the
-network until you switch it off. The local API is not affected, because it
-only listens on this PC.
+(GitHub, once a day, in a build with a [catalog key](#device-location-catalog)),
+product pictures and brand logos (only for a device or brand without a bundled
+picture: the maker's site and the image and search services of its shop, such as
+Shopify, and for a missing logo Wikimedia Commons and Wikipedia), phone alerts
+(ntfy.sh or your own ntfy server, or Pushover), the smart-plug webhook and the
+Home Assistant broker (all three only if you set them up), and device reports
+(only when you press Send). **Offline mode** stops
+all of them at once; nothing is sent over the network until you switch it off.
+The local API is not affected, because it only listens on this PC.
 
 An ntfy topic on the public server is readable by anyone who knows its name.
-Pick a long random one, or point **Server** at your own ntfy.
+Pick a long random one, or point **Server** at your own ntfy
+(`https://`, or `http://` on this network; nothing is sent to any other
+address).
+
+## Backup
+
+**Settings → General → Backup** saves the settings, logos, card pictures,
+backgrounds and taught devices in one JSON file on the desktop. Passwords,
+keys, tokens, the ntfy topic and the smart-plug addresses are not in it; they
+stay in Windows Credential Manager.
+
+**Restore from backup…** first shows what would change and restores only when
+you agree. The file is laid over what is here: a setting or picture it does not
+have stays, and taught devices are added. These stay as they are on this PC:
+
+- the ntfy server and the phone channel, the MQTT broker, port, TLS and user,
+  the smart-plug events, the local API's switch and port, and offline mode;
+- read-only mode, experimental device support, start with Windows, the
+  shortcut and the daily update check;
+- whether game profiles and automatic detection are on. The game list itself
+  is restored.
 
 ## Device-location catalog
 
 Battery bytes other people taught (**Cihaz Ekle**, then **Share**) reach
 everyone without a new release: once they are checked by hand they go into
-`catalog/device-locations.json`, which each release signs with the updater
-key. The app downloads it once a day and uses it only if the signature checks
-and its version is not older than the one it already has, so an old signed
-file cannot be replayed. The file holds data only (ids, report, offset,
-maximum, a name); anything else in it is refused. An entry is used only while
-that hardware is plugged in, and never for a device you taught yourself or one
-a dedicated reader covers.
+`catalog/device-locations.json`. This works once the catalog key is set up, a
+key used for nothing but the device files (RELEASE.md, "Catalog key"); a build
+without it downloads nothing here. Each release then signs the file with that
+key, and the app downloads it once a day and uses it only if the signature
+checks. A file older than the one shipped with the app or the last one it read
+is refused. The file holds data only (ids, report, offset, maximum, a name);
+anything else in it is refused. An entry is used only while that hardware is
+plugged in, and never for a device you taught yourself or one a dedicated
+reader covers.
 
 ## Updates
 
@@ -638,12 +687,17 @@ download page instead.
 ## Device reports
 
 **Settings → General → Device report** saves a JSON report of what Battery Hub
-saw: device names, USB ids and HID layouts, with no serial numbers, device
-paths or Bluetooth addresses. It also lists Bluetooth devices (addresses
-masked), audio outputs, makers' companion apps that are running, and the last
-400 HID frames Battery Hub exchanged with your devices, so a device that does
-not answer shows what it was asked and what came back. In builds that know the report relay, the button
-can also send the report to the developer once you confirm. The relay is a
+saw: device names, USB ids, HID layouts, and battery levels and use (per game
+too), with no serial numbers, device paths or Bluetooth addresses. It also
+lists makers' companion apps that are running, and the last 400 HID frames
+Battery Hub exchanged with your devices, so a device that does not answer shows
+what it was asked and what came back. The names of paired Bluetooth devices,
+of devices you taught and of audio outputs, which often hold a person's name,
+are left out unless you tick **Include paired Bluetooth device names**. That is
+off each time, and Settings shows the whole report before it is saved or sent.
+The assistant's report button saves the report without those names straight to
+the desktop and sends nothing. In builds that know the report relay, the button
+in Settings can also send the report to the developer once you confirm. The relay is a
 small Cloudflare Worker (`scripts/report-relay/`) that keeps the Discord
 webhook to itself, checks each report's shape and size, and rate-limits
 senders. The executable holds only the relay's address.

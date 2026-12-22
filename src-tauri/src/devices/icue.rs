@@ -4,8 +4,9 @@
 //! The SDK is a DLL that talks to a running iCUE; `CDPI_BatteryLevel` gives
 //! a wireless device's level (0–100). Its licence does not clearly allow
 //! shipping the DLL, so Battery Hub does not: it loads `iCUESDK.x64_2019.dll`
-//! only when the user has put it next to `battery-hub.exe`, and only with
-//! experimental devices on, since no Corsair hardware has been tried here.
+//! only when the user has put it next to `battery-hub.exe`, only when it
+//! carries Corsair's signature, and only with experimental devices on, since
+//! no Corsair hardware has been tried here.
 //! Layouts and values follow the SDK's own `iCUESDK.h`.
 
 use super::{Brand, DeviceKind, DeviceReading, RANK_DESCRIPTOR};
@@ -43,8 +44,11 @@ mod sdk {
     use std::sync::atomic::{AtomicI32, Ordering};
     use std::sync::OnceLock;
 
-    use windows::core::{s, HSTRING};
-    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows::core::s;
+    use windows::Win32::System::LibraryLoader::GetProcAddress;
+
+    use crate::devices::diagnostics::emit_line;
+    use crate::trust;
 
     pub const DLL: &str = "iCUESDK.x64_2019.dll";
     const STRING_SIZE_M: usize = 128;
@@ -123,10 +127,16 @@ mod sdk {
             if !path.is_file() {
                 return None;
             }
+            let signed = trust::signed_by(&path, "Corsair")
+                .inspect_err(|reason| emit_line(&format!("[icue] library not signed by Corsair: {reason}")))
+                .ok()?;
+            let module = signed
+                .load()
+                .inspect_err(|reason| emit_line(&format!("[icue] library did not load: {reason}")))
+                .ok()?;
             // SAFETY: the DLL is the user's copy of Corsair's SDK beside our own
             // exe; each export is cast to the signature `iCUESDK.h` declares.
             unsafe {
-                let module = LoadLibraryW(&HSTRING::from(path.as_os_str())).ok()?;
                 let connect: Connect = std::mem::transmute(GetProcAddress(module, s!("CorsairConnect"))?);
                 let sdk = Sdk {
                     get_devices: std::mem::transmute::<unsafe extern "system" fn() -> isize, GetDevices>(GetProcAddress(module, s!("CorsairGetDevices"))?),

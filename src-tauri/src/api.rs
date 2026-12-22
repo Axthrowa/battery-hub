@@ -29,6 +29,7 @@ use serde::Serialize;
 
 use crate::devices::{DeviceKind, DeviceReading, DeviceSnapshot};
 use crate::notify::default_low_threshold;
+use crate::public_id::{mask_addresses, public_key_of};
 use crate::{devices, LockExt};
 
 pub(crate) const DEFAULT_PORT: u16 = 47821;
@@ -44,7 +45,8 @@ const PING_EVERY: Duration = Duration::from_secs(30);
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PublicDevice {
-    /// Stable for the device across polls, restarts and cable/dongle moves.
+    /// Stable for the device across polls, restarts and cable/dongle moves
+    /// (see `public_id`).
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) brand: String,
@@ -175,12 +177,9 @@ pub(crate) fn public_device(device: &DeviceReading) -> PublicDevice {
     let threshold = device.low_threshold.unwrap_or_else(|| default_low_threshold(device.kind));
     let percent = device.percent.filter(|_| device.ok);
     PublicDevice {
-        id: device
-            .history_key
-            .clone()
-            .unwrap_or_else(|| crate::history::device_state_key(device)),
-        name: device.display_name(),
-        brand: device.brand_label.clone(),
+        id: public_key_of(&device.history_key.clone().unwrap_or_else(|| crate::history::device_state_key(device))),
+        name: mask_addresses(&device.display_name()),
+        brand: mask_addresses(&device.brand_label),
         kind: device.kind,
         connected: device.ok || device.present,
         percent,
@@ -771,6 +770,32 @@ mod tests {
         // Too little at a rate is not a lesson yet.
         device.drain_by_rate.insert(8000, (1, 60_000));
         assert_eq!(minutes_at(&device, Some(8000)), Some(RateEstimate { minutes: 200, guessed: true }));
+    }
+
+    #[test]
+    fn the_id_carries_no_address_and_is_the_same_with_or_without_the_history_pass() {
+        let mut pad = DeviceReading::ok(devices::Brand::new("X"), "Pad", "Bluetooth", 40, false)
+            .identified_as("bluetooth:001122334455", "", "");
+        // `--json` has no history pass; the tray stores the same key.
+        let cli = public_device(&pad);
+        pad.history_key = Some(crate::history::device_state_key(&pad));
+        assert_eq!(public_device(&pad).id, cli.id);
+        assert!(cli.id.starts_with("id:h") && cli.id.ends_with(":Device"), "{}", cli.id);
+        assert!(!crate::public_id::tests::has_address(&serde_json::to_string(&cli).unwrap()));
+    }
+
+    #[test]
+    fn a_device_named_after_its_address_goes_out_without_it() {
+        let mut unnamed = DeviceReading::ok(devices::Brand::generic(), "Bluetooth 00:11:22:33:44:55", "Bluetooth LE", 40, false);
+        unnamed.history_key = Some(crate::history::charge_history_key(&unnamed, std::slice::from_ref(&unnamed)));
+        // An unknown maker's brand is spelled from what Windows calls it.
+        let brand = devices::Brand::classify("Pad001122334455", "");
+        assert!(brand.label().contains("001122334455"));
+        let branded = DeviceReading::ok(brand, "Travel Pad", "2.4 GHz", 40, false);
+        for device in [unnamed, branded] {
+            let text = serde_json::to_string(&public_device(&device)).unwrap();
+            assert!(!crate::public_id::tests::squeezed(&text).contains("001122334455"), "{text}");
+        }
     }
 
     #[test]

@@ -179,7 +179,7 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
             devices::autolearn::observe(&snapshot, now_ms());
         }
         shared.api.publish(&snapshot);
-        crate::mqtt::publish(&shared, crate::api::public_state(&snapshot));
+        crate::mqtt::publish(&app, &shared, crate::api::public_state(&snapshot));
         let present = still_here(&mut logitech_here, &snapshot, paused);
         crate::audio::apply(&shared, &present);
 

@@ -38,6 +38,7 @@ if ($answer -match '^[EeYy]') {
     Write-Host "                   $store" -ForegroundColor Yellow
 }
 
-Remove-Item $target -Force   # only succeeds once it is empty
-Remove-Item $data -Force     # likewise
+# Directory.Delete refuses a folder that still holds something; Remove-Item
+# would ask, and a yes would take everything in it.
+foreach ($dir in $target, $data) { try { [IO.Directory]::Delete($dir) } catch { } }
 Write-Host 'Kaldirildi.' -ForegroundColor Green

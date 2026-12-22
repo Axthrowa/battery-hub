@@ -166,84 +166,93 @@ impl Brand {
         }
     }
 
+    /// Words in a device's strings that name its brand.
+    const NAME_RULES: &[(&str, &str)] = &[
+        ("razer", "razer"),
+        ("logitech", "logitech"),
+        ("logi ", "logitech"),
+        ("ajazz", "ajazz"),
+        ("soundcore", "soundcore"),
+        ("anker", "soundcore"),
+        ("steelseries", "steelseries"),
+        ("corsair", "corsair"),
+        ("hyperx", "hyperx"),
+        ("kingston", "hyperx"),
+        ("dualsense", "playstation"),
+        ("dualshock", "playstation"),
+        ("playstation", "playstation"),
+        ("sony", "sony"),
+        ("xbox", "xbox"),
+        ("microsoft", "microsoft"),
+        ("surface ", "microsoft"),
+        ("nintendo", "nintendo"),
+        ("joy-con", "nintendo"),
+        ("8bitdo", "8bitdo"),
+        ("gamesir", "gamesir"),
+        ("flydigi", "flydigi"),
+        ("apple", "apple"),
+        ("magic keyboard", "apple"),
+        ("magic mouse", "apple"),
+        ("magic trackpad", "apple"),
+        ("airpods", "apple"),
+        ("samsung", "samsung"),
+        ("jbl", "jbl"),
+        ("harman", "jbl"),
+        ("bose", "bose"),
+        ("xiaomi", "xiaomi"),
+        ("redmi", "xiaomi"),
+        ("huawei", "huawei"),
+        ("keychron", "keychron"),
+        ("aula", "aula"),
+        ("redragon", "redragon"),
+        ("rapoo", "rapoo"),
+        ("akko", "akko"),
+        ("glorious", "glorious"),
+        ("pulsar", "pulsar"),
+        ("varmilo", "varmilo"),
+        ("by tech", "bytech"),
+        ("bytech", "bytech"),
+        ("attack shark", "attackshark"),
+        ("attackshark", "attackshark"),
+        ("dragonfly", "vgn"),
+        ("vgn", "vgn"),
+        ("vxe", "vxe"),
+        ("lamzu", "lamzu"),
+        ("darmoshark", "darmoshark"),
+        ("machenike", "machenike"),
+        ("fantech", "fantech"),
+        ("nuphy", "nuphy"),
+        ("epomaker", "epomaker"),
+        ("royal kludge", "royalkludge"),
+        ("rk keyboard", "royalkludge"),
+        ("monsgeek", "monsgeek"),
+        ("wooting", "wooting"),
+        ("ducky", "ducky"),
+        ("endgame gear", "endgamegear"),
+        ("finalmouse", "finalmouse"),
+        ("roccat", "roccat"),
+        ("turtle beach", "turtlebeach"),
+        ("sennheiser", "sennheiser"),
+        ("beats", "beats"),
+        ("asus", "asus"),
+        ("rog ", "asus"),
+        ("lenovo", "lenovo"),
+        ("dell", "dell"),
+        ("hewlett", "hp"),
+        (" hp ", "hp"),
+    ];
+
+    /// Whether this is a brand from the lists here, rather than a word taken
+    /// from the device's own strings.
+    pub fn is_known(&self) -> bool {
+        let named = Self::NAME_RULES.iter().map(|(_, id)| *id);
+        named.chain(Self::VENDOR_IDS.iter().map(|(_, id)| *id)).any(|id| id == self.0)
+    }
+
     /// Infer brand from manufacturer / product strings (any vendor).
     pub fn classify(manufacturer: &str, product: &str) -> Self {
         let hay = format!(" {manufacturer} {product} ").to_ascii_lowercase();
-        const RULES: &[(&str, &str)] = &[
-            ("razer", "razer"),
-            ("logitech", "logitech"),
-            ("logi ", "logitech"),
-            ("ajazz", "ajazz"),
-            ("soundcore", "soundcore"),
-            ("anker", "soundcore"),
-            ("steelseries", "steelseries"),
-            ("corsair", "corsair"),
-            ("hyperx", "hyperx"),
-            ("kingston", "hyperx"),
-            ("dualsense", "playstation"),
-            ("dualshock", "playstation"),
-            ("playstation", "playstation"),
-            ("sony", "sony"),
-            ("xbox", "xbox"),
-            ("microsoft", "microsoft"),
-            ("surface ", "microsoft"),
-            ("nintendo", "nintendo"),
-            ("joy-con", "nintendo"),
-            ("8bitdo", "8bitdo"),
-            ("gamesir", "gamesir"),
-            ("flydigi", "flydigi"),
-            ("apple", "apple"),
-            ("magic keyboard", "apple"),
-            ("magic mouse", "apple"),
-            ("magic trackpad", "apple"),
-            ("airpods", "apple"),
-            ("samsung", "samsung"),
-            ("jbl", "jbl"),
-            ("harman", "jbl"),
-            ("bose", "bose"),
-            ("xiaomi", "xiaomi"),
-            ("redmi", "xiaomi"),
-            ("huawei", "huawei"),
-            ("keychron", "keychron"),
-            ("aula", "aula"),
-            ("redragon", "redragon"),
-            ("rapoo", "rapoo"),
-            ("akko", "akko"),
-            ("glorious", "glorious"),
-            ("pulsar", "pulsar"),
-            ("varmilo", "varmilo"),
-            ("by tech", "bytech"),
-            ("bytech", "bytech"),
-            ("attack shark", "attackshark"),
-            ("attackshark", "attackshark"),
-            ("dragonfly", "vgn"),
-            ("vgn", "vgn"),
-            ("vxe", "vxe"),
-            ("lamzu", "lamzu"),
-            ("darmoshark", "darmoshark"),
-            ("machenike", "machenike"),
-            ("fantech", "fantech"),
-            ("nuphy", "nuphy"),
-            ("epomaker", "epomaker"),
-            ("royal kludge", "royalkludge"),
-            ("rk keyboard", "royalkludge"),
-            ("monsgeek", "monsgeek"),
-            ("wooting", "wooting"),
-            ("ducky", "ducky"),
-            ("endgame gear", "endgamegear"),
-            ("finalmouse", "finalmouse"),
-            ("roccat", "roccat"),
-            ("turtle beach", "turtlebeach"),
-            ("sennheiser", "sennheiser"),
-            ("beats", "beats"),
-            ("asus", "asus"),
-            ("rog ", "asus"),
-            ("lenovo", "lenovo"),
-            ("dell", "dell"),
-            ("hewlett", "hp"),
-            (" hp ", "hp"),
-        ];
-        for (needle, id) in RULES {
+        for (needle, id) in Self::NAME_RULES {
             if hay.contains(needle) {
                 return Self::new(*id);
             }
@@ -407,6 +416,14 @@ fn title_case(slug: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::Brand;
+
+    #[test]
+    fn a_word_from_the_name_is_not_a_known_brand() {
+        assert!(!Brand::classify("", "Ada's Buds").is_known());
+        assert!(!Brand::generic().is_known());
+        assert!(Brand::classify("", "Logi Pop Keys").is_known());
+        assert!(Brand::from_vendor_id(0x291A).unwrap().is_known());
+    }
 
     #[test]
     fn known_vendors_win_over_token_guessing() {

@@ -3,21 +3,54 @@
 //! (`scripts/report-relay`) when this build knows one.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 
 use crate::{devices, now_ms, LockExt, Shared};
 
-/// Write a device report to the desktop and show it in Explorer. It holds
-/// what is needed to add support for a device and nothing that identifies the
-/// person: IDs, HID layouts and what Battery Hub saw, without serial numbers
-/// or device paths.
-#[tauri::command(async)]
-pub(crate) fn create_device_report(app: AppHandle, state: State<'_, Arc<Shared>>) -> Result<String, String> {
+/// The report the window is showing, and whether it holds paired names.
+static PREVIEW: Mutex<Option<(bool, Value)>> = Mutex::new(None);
+
+/// The report on show, for the one save or send it was shown for.
+fn take_preview(shown: &Mutex<Option<(bool, Value)>>, names: bool) -> Result<Value, String> {
+    let taken = shown.locked().take();
+    taken
+        .filter(|(with_names, _)| *with_names == names)
+        .map(|(_, report)| report)
+        .ok_or_else(|| "Open the report again: this one is no longer the one shown.".to_string())
+}
+
+fn build_report(state: &Shared, names: bool) -> Value {
     let snapshot = state.last_snapshot.locked().clone();
-    let report = devices::report::build(snapshot.as_ref(), env!("CARGO_PKG_VERSION"));
+    devices::report::build(snapshot.as_ref(), env!("CARGO_PKG_VERSION"), names)
+}
+
+/// The report as text for the window to show. It is kept, because the frames
+/// and levels in a second one would differ: `create_device_report` and
+/// `send_device_report` with `previewed` use exactly this one.
+#[tauri::command(async)]
+pub(crate) fn device_report_preview(state: State<'_, Arc<Shared>>, names: bool) -> Result<String, String> {
+    let report = build_report(&state, names);
+    let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+    *PREVIEW.locked() = Some((names, report));
+    Ok(text)
+}
+
+/// Write a device report to the desktop and show it in Explorer. It holds
+/// what is needed to add support for a device: IDs, HID layouts and what
+/// Battery Hub saw, without serial numbers, device paths or Bluetooth
+/// addresses, and with the names of paired devices only when `names` is set.
+#[tauri::command(async)]
+pub(crate) fn create_device_report(
+    app: AppHandle,
+    state: State<'_, Arc<Shared>>,
+    names: bool,
+    previewed: bool,
+) -> Result<String, String> {
+    let report = if previewed { take_preview(&PREVIEW, names)? } else { build_report(&state, names) };
     let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
     let dir = app
         .path()
@@ -28,7 +61,7 @@ pub(crate) fn create_device_report(app: AppHandle, state: State<'_, Arc<Shared>>
     std::fs::write(&path, text).map_err(|e| e.to_string())?;
     #[cfg(windows)]
     {
-        let _ = std::process::Command::new("explorer")
+        let _ = crate::trust::explorer()
             .arg(format!("/select,{}", path.display()))
             .spawn();
     }
@@ -82,13 +115,13 @@ fn post_to_relay(relay: &str, body: Vec<u8>) -> Result<(), String> {
         .timeout(Duration::from_secs(20))
         .user_agent(format!("BatteryHub/{version}"))
         .build()
-        .map_err(|e| e.to_string())?
+        .map_err(crate::net::redacted)?
         .post(relay)
         .header("content-type", "application/json")
         .header("x-battery-hub-version", version)
         .body(body)
         .send()
-        .map_err(|e| e.to_string())?;
+        .map_err(crate::net::redacted)?;
     if response.status().is_success() {
         Ok(())
     } else {
@@ -104,7 +137,7 @@ pub(crate) fn learned_share(device: &devices::learned::LearnedDevice, app_versio
         "format": 1,
         "appVersion": app_version,
         "device": {
-            "name": device.name,
+            "name": crate::public_id::mask_addresses(&device.name),
             "vendorId": format!("{:04x}", device.vendor_id),
             "productId": format!("{:04x}", device.product_id),
             "usagePage": format!("{:04x}", device.usage_page),
@@ -162,12 +195,11 @@ fn relay_error(status: u16) -> String {
 }
 
 /// Save the device report to the desktop and send it to the developer through
-/// the report relay. The report holds device names, USB ids and HID layouts —
-/// no serial numbers, device paths or personal data.
+/// the report relay: always the report the window showed, never another one.
+/// See `create_device_report` for what it holds.
 #[tauri::command]
-pub(crate) async fn send_device_report(app: AppHandle, state: State<'_, Arc<Shared>>) -> Result<ReportOutcome, String> {
-    let snapshot = state.last_snapshot.locked().clone();
-    let report = devices::report::build(snapshot.as_ref(), env!("CARGO_PKG_VERSION"));
+pub(crate) async fn send_device_report(app: AppHandle, names: bool) -> Result<ReportOutcome, String> {
+    let report = take_preview(&PREVIEW, names)?;
     let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
     let dir = app
         .path()
@@ -249,7 +281,19 @@ mod tests {
         assert_eq!(shared["device"]["reportId"], 19);
         assert_eq!(shared["device"]["byteOffset"], 3);
         let text = shared.to_string();
+        let unnamed = devices::learned::LearnedDevice { name: "Bluetooth 00:11:22:33:44:55".into(), ..device };
+        let text = format!("{text}{}", learned_share(&unnamed, "0.3.38"));
+        assert!(!crate::public_id::tests::squeezed(&text).contains("001122334455"), "{text}");
         assert!(!text.contains("lastPayload") && !text.contains("\"id\""), "nothing but the location: {text}");
+    }
+
+    #[test]
+    fn only_the_report_on_show_is_sent_and_only_once() {
+        let shown = Mutex::new(Some((false, serde_json::json!({ "a": 1 }))));
+        assert_eq!(take_preview(&shown, false).unwrap()["a"], 1);
+        assert!(take_preview(&shown, false).is_err(), "used up");
+        *shown.locked() = Some((false, serde_json::json!({})));
+        assert!(take_preview(&shown, true).is_err(), "shown without the names");
     }
 
     #[test]

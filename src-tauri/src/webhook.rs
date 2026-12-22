@@ -9,8 +9,9 @@
 //! signing secret is set, carries `X-BatteryHub-Signature: sha256=<hex>`, the
 //! HMAC-SHA256 of the exact body, so the receiver can tell it came from here.
 //!
-//! Only the user's own URL is called, only over http(s), and on its own
-//! thread with a short timeout, so a dead endpoint never holds up the poll.
+//! Only the user's own URL is called, only over https (plain http on this
+//! network), and on its own thread with a short timeout, so a dead endpoint
+//! never holds up the poll.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
@@ -61,17 +62,30 @@ pub(crate) struct Payload {
     pub(crate) at_ms: u64,
 }
 
-/// An http(s) address with a host and no spaces; anything else is not called.
+/// What to enter, when nothing or something else was.
+pub(crate) const ENTER: &str = "Enter one to five addresses, one per line: https://, or http:// on this network.";
+
+/// Why an address is not called, for the log and the Test buttons.
+pub(crate) const REFUSED: &str = "Not sent: use https://, or http:// on this network, without a user name or password.";
+
+/// An https address, or an http one on this network, with a host, no spaces
+/// and no `user:pass@`; anything else is not called.
 pub(crate) fn valid_url(url: &str) -> bool {
     let url = url.trim();
     if url.len() > MAX_URL || url.chars().any(char::is_whitespace) {
         return false;
     }
-    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"));
-    rest.is_some_and(|rest| {
-        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-        !host.is_empty() && !host.contains('@')
-    })
+    // Parsed as reqwest will parse it, so the host checked is the host called.
+    let Ok(url) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    url.username().is_empty()
+        && url.password().is_none()
+        && match url.scheme() {
+            "https" => true,
+            "http" => url.host_str().is_some_and(crate::net::private_host),
+            _ => false,
+        }
 }
 
 /// Whether the user asked for this event. `events` is the list Settings
@@ -84,15 +98,21 @@ pub(crate) fn wanted(trigger: &str, events: &[String], event: ChargeEvent) -> bo
     }
 }
 
-/// The stored addresses, one per line; invalid lines are skipped.
+/// The stored addresses, one per line; `deliver` refuses an invalid one.
 pub(crate) fn targets(stored: &str) -> Vec<String> {
     stored
         .lines()
         .map(str::trim)
-        .filter(|url| valid_url(url))
+        .filter(|line| !line.is_empty())
         .take(MAX_TARGETS)
         .map(str::to_string)
         .collect()
+}
+
+/// Whether a stored address is one `deliver` refuses (saved before the rule, or
+/// by hand), so Settings can say it is not called.
+pub(crate) fn any_refused(stored: &str) -> bool {
+    targets(stored).iter().any(|url| !valid_url(url))
 }
 
 /// What Credential Manager accepts: 1–5 lines, each a valid address.
@@ -160,14 +180,18 @@ pub(crate) fn track_presence(shared: &Shared, online: &[DeviceReading]) {
         .collect();
     let gone = note_presence(&mut presence().lock().unwrap_or_else(|e| e.into_inner()), &here);
     for (key, name) in gone {
-        send(shared, ChargeEvent::Disconnected, Payload {
-            app: "battery-hub",
-            event: ChargeEvent::Disconnected.name(),
-            device: name,
-            id: Some(key),
-            percent: None,
-            at_ms: crate::now_ms(),
-        });
+        send(shared, ChargeEvent::Disconnected, gone_payload(&key, name, crate::now_ms()));
+    }
+}
+
+fn gone_payload(key: &str, name: String, at_ms: u64) -> Payload {
+    Payload {
+        app: "battery-hub",
+        event: ChargeEvent::Disconnected.name(),
+        device: crate::public_id::mask_addresses(&name),
+        id: Some(crate::public_id::public_key_of(key)),
+        percent: None,
+        at_ms,
     }
 }
 
@@ -175,8 +199,8 @@ pub(crate) fn payload(event: ChargeEvent, device: &DeviceReading, at_ms: u64) ->
     Payload {
         app: "battery-hub",
         event: event.name(),
-        device: device.display_name(),
-        id: device.history_key.clone(),
+        device: crate::public_id::mask_addresses(&device.display_name()),
+        id: device.history_key.as_deref().map(crate::public_id::public_key_of),
         percent: device.percent,
         at_ms,
     }
@@ -204,19 +228,20 @@ fn note_finish(sent: &mut HashSet<String>, key: &str, completed: bool, rearm: bo
 
 fn post(url: &str, body: &Payload) -> Result<(), String> {
     crate::net::allowed()?;
-    let bytes = serde_json::to_vec(body).map_err(|e| e.to_string())?;
     let secret = crate::push::read_secret(crate::push::Secret::WebhookSigning);
-    let client = reqwest::blocking::Client::builder()
-        .timeout(TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent(format!("BatteryHub/{}", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|e| e.to_string())?;
+    deliver(&crate::net::client_for(url, TIMEOUT)?, url, body, secret.as_deref())
+}
+
+fn deliver(client: &reqwest::blocking::Client, url: &str, body: &Payload, secret: Option<&str>) -> Result<(), String> {
+    if !valid_url(url) {
+        return Err(REFUSED.into());
+    }
+    let bytes = serde_json::to_vec(body).map_err(|e| e.to_string())?;
     let mut request = client.post(url).header(reqwest::header::CONTENT_TYPE, "application/json");
     if let Some(secret) = secret {
-        request = request.header("X-BatteryHub-Signature", signature(&secret, &bytes));
+        request = request.header("X-BatteryHub-Signature", signature(secret, &bytes));
     }
-    let response = request.body(bytes).send().map_err(|e| e.to_string())?;
+    let response = request.body(bytes).send().map_err(crate::net::redacted)?;
     if response.status().is_success() {
         Ok(())
     } else {
@@ -246,7 +271,10 @@ fn send(shared: &Shared, event: ChargeEvent, body: Payload) {
         for url in urls {
             match post(&url, &body) {
                 Ok(()) => crate::devices::diagnostics::emit_line(&format!("[webhook] {} sent for {}", body.event, body.device)),
-                Err(err) => crate::devices::diagnostics::emit_line(&format!("[webhook] {} failed: {err}", body.event)),
+                Err(err) => {
+                    let host = crate::net::host_of(&url);
+                    crate::devices::diagnostics::emit_line(&format!("[webhook] {} to {host} failed: {err}", body.event));
+                }
             }
         }
     });
@@ -262,7 +290,7 @@ pub(crate) fn test_webhook(url: Option<String>) -> Result<(), String> {
         .unwrap_or_default();
     let urls = targets(&stored);
     if urls.is_empty() {
-        return Err("Enter an http:// or https:// address.".into());
+        return Err(ENTER.into());
     }
     let body = Payload {
         app: "battery-hub",
@@ -272,8 +300,13 @@ pub(crate) fn test_webhook(url: Option<String>) -> Result<(), String> {
         percent: Some(80),
         at_ms: crate::now_ms(),
     };
-    // Every address, so a typo in the third line shows too.
-    let failed: Vec<String> = urls.iter().filter_map(|url| post(url, &body).err().map(|err| format!("{url}: {err}"))).collect();
+    // Every address, so a typo in the third line shows too. By number and
+    // host: a stored address is never shown again.
+    let failed: Vec<String> = urls
+        .iter()
+        .enumerate()
+        .filter_map(|(i, url)| post(url, &body).err().map(|err| format!("{}. {}: {err}", i + 1, crate::net::host_of(url))))
+        .collect();
     if failed.is_empty() {
         Ok(())
     } else {
@@ -286,14 +319,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_plain_http_addresses_are_called() {
+    fn an_address_needs_http_or_https_a_host_and_no_credentials() {
         assert!(valid_url("http://homeassistant.local:8123/api/webhook/battery"));
         assert!(valid_url("https://example.com/hook?x=1"));
         assert!(!valid_url("ftp://example.com/x"));
         assert!(!valid_url("http:// example.com"));
         assert!(!valid_url("http://"));
-        assert!(!valid_url("http://user:pass@example.com/x"), "no credentials in the address");
+        assert!(!valid_url("https://user:pass@example.com/x"), "no credentials in the address");
         assert!(!valid_url(&format!("https://example.com/{}", "a".repeat(600))));
+    }
+
+    #[test]
+    fn plain_http_only_on_this_network() {
+        for url in ["http://192.168.1.20/hook", "https://example.com/hook", "http://[fd00::5]:8123/hook", "HTTP://NAS.LAN:80/x"] {
+            assert!(valid_url(url), "{url}");
+        }
+        for url in [
+            "http://example.com/hook", "http://EXAMPLE.com.:80/hook", "http://192.168.1.5@example.com/x", "http://example.com\\@192.168.1.5/x",
+            "https://[fe80::1%5]/x", "http://134744072/x", "http://0x8.8.8.8/x", "http://010.010.010.010/x", "http://[2001:db8::1]:80/x",
+        ] {
+            assert!(!valid_url(url), "{url}");
+        }
+    }
+
+    /// What `deliver` says about an address on a port nothing listens on.
+    fn failure(user: &str) -> String {
+        let url = format!("http://{user}127.0.0.1:{}/secret-token-xyz", crate::net::tests::closed_port());
+        let device = DeviceReading::ok(crate::devices::Brand::new("Logitech"), "PRO X2", "2.4 GHz", 80, true);
+        let client = reqwest::blocking::Client::builder().no_proxy().build().unwrap();
+        deliver(&client, &url, &payload(ChargeEvent::Eighty, &device, 5), None).unwrap_err()
+    }
+
+    #[test]
+    fn a_failed_send_never_logs_the_address() {
+        let err = failure("");
+        assert!(err != REFUSED && !err.contains("secret-token-xyz"), "{err}");
+    }
+
+    #[test]
+    fn a_stored_address_that_is_not_called_says_why() {
+        assert_eq!(failure("user:pass@"), REFUSED);
     }
 
     #[test]
@@ -310,11 +375,19 @@ mod tests {
     #[test]
     fn up_to_five_addresses_one_per_line() {
         let stored = "https://a.example/x\n\n  http://192.168.1.2/hook  \nnot a url";
-        assert_eq!(targets(stored), ["https://a.example/x", "http://192.168.1.2/hook"]);
+        assert_eq!(targets(stored), ["https://a.example/x", "http://192.168.1.2/hook", "not a url"], "deliver says why it does not call a bad line");
         assert!(!valid_targets(stored), "a bad line is refused when saving");
         assert!(valid_targets("https://a.example/x\nhttps://b.example/y"));
         assert!(!valid_targets(&"https://a.example/x\n".repeat(6)));
         assert!(!valid_targets(""));
+    }
+
+    #[test]
+    fn a_stored_address_that_is_not_called_is_known() {
+        assert!(any_refused("http://example.com/hook"));
+        assert!(any_refused("https://a.example/x\nhttps://user:pass@b.example/y"));
+        assert!(!any_refused("https://a.example/x\n\nhttp://nas.lan/hook"));
+        assert!(!any_refused(""));
     }
 
     #[test]
@@ -351,5 +424,20 @@ mod tests {
         let device = DeviceReading::ok(crate::devices::Brand::new("Logitech"), "PRO X2", "2.4 GHz", 80, true);
         let body = payload(ChargeEvent::Eighty, &device, 5);
         assert_eq!((body.event, body.percent, body.at_ms), ("eighty", Some(80), 5));
+    }
+
+    #[test]
+    fn the_body_carries_the_public_id() {
+        let mut device = DeviceReading::ok(crate::devices::Brand::new("X"), "Pad", "Bluetooth", 80, true);
+        device.history_key = Some("id:bluetooth:001122334455:Mouse".into());
+        let body = payload(ChargeEvent::Eighty, &device, 5);
+        assert_eq!(body.id, Some(crate::api::public_device(&device).id), "the API's id");
+        assert!(!crate::public_id::tests::has_address(&serde_json::to_string(&body).unwrap()));
+        let gone = gone_payload("id:bluetooth:001122334455:Mouse", "Pad".into(), 5);
+        assert_eq!(gone.id, body.id);
+        device.product = "Bluetooth 00:11:22:33:44:55".into();
+        for body in [payload(ChargeEvent::Eighty, &device, 5), gone_payload("k", device.display_name(), 5)] {
+            assert!(!crate::public_id::tests::squeezed(&body.device).contains("001122334455"), "{}", body.device);
+        }
     }
 }

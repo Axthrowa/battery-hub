@@ -26,6 +26,7 @@ charges, `!` when it is low) or the lowest of all. Pressing it refreshes.
    into a `.streamDeckPlugin` file with Elgato's `streamdeck pack` and open
    that.
 3. Drag **Battery Hub → Battery level** onto a key, paste the token, and pick
-   a device.
+   a device. If a key keeps showing "—" while the device is connected, pick the
+   device again.
 
 The plugin uses no packages and needs no build step.
