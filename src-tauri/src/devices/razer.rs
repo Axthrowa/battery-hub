@@ -203,26 +203,78 @@ fn ask_headset(poll: &mut quiet::Poll, dev: &HidDevice, product_id: u16, product
 /// them has been tried here, so all of them are spared.
 const HEADSET_GAP: Duration = Duration::from_secs(5 * 60);
 
+/// Oldest level still shown, so that none outlives a sleep or an unplugged
+/// receiver: two whole cycles at a poll interval of up to the gap.
+const HEADSET_KEPT: Duration = Duration::from_secs(4 * HEADSET_GAP.as_secs());
+
 fn is_spared(product_id: u16) -> bool {
     !matches!(product_id, RAZER_PID_DONGLE | RAZER_PID_WIRED)
 }
 
-/// When each spared headset was last asked, and what it said. Neither a refresh
-/// nor replugging clears this: the headset would be asked just as often.
+/// When each spared headset was last asked, and the level it last gave. One lost
+/// answer would otherwise leave a headset in use without a level for a whole
+/// gap, long enough to be reported disconnected and to have the sound moved off
+/// it, so the level is kept until a second question in a row goes unanswered.
+/// The cost: a headset that was switched off is shown until then, about ten
+/// minutes. Neither a refresh nor replugging clears this: the headset would be
+/// asked just as often.
 #[derive(Default)]
-struct Spared(HashMap<u16, (Instant, Option<DeviceReading>)>);
+struct Spared(HashMap<u16, Rest>);
+
+struct Rest {
+    /// When the last question ended.
+    asked: Instant,
+    /// Start of the poll that asked it.
+    polled: Instant,
+    /// The last level, and when it was heard.
+    last: Option<(Instant, DeviceReading)>,
+    /// The last question got no answer.
+    missed: bool,
+}
 
 impl Spared {
-    /// Its last answer while the headset is to be left alone, `None` when it may be asked.
+    /// Its kept level while the headset is to be left alone, `None` when it may be asked.
     fn resting(&self, product_id: u16, now: Instant) -> Option<Option<DeviceReading>> {
-        let (asked, reading) = self.0.get(&product_id)?;
-        (now.saturating_duration_since(*asked) < HEADSET_GAP).then(|| reading.clone())
+        let rest = self.0.get(&product_id)?;
+        (now.saturating_duration_since(rest.asked) < HEADSET_GAP).then(|| self.kept(product_id, now))
     }
 
-    fn note(&mut self, product_id: u16, now: Instant, reading: Option<&DeviceReading>) {
-        if is_spared(product_id) {
-            self.0.insert(product_id, (now, reading.cloned()));
+    fn kept(&self, product_id: u16, now: Instant) -> Option<DeviceReading> {
+        let (heard, reading) = self.0.get(&product_id)?.last.as_ref()?;
+        (now.saturating_duration_since(*heard) < HEADSET_KEPT).then(|| reading.clone())
+    }
+
+    /// What one collection said, until `asked`, in the poll that started at
+    /// `polled`. The silent collections of one poll are one unanswered question.
+    fn note(&mut self, product_id: u16, polled: Instant, asked: Instant, reading: Option<&DeviceReading>) {
+        if !is_spared(product_id) {
+            return;
         }
+        let rest = self.0.entry(product_id).or_insert(Rest { asked, polled, last: None, missed: false });
+        if let Some(reading) = reading {
+            rest.last = Some((asked, reading.clone()));
+            rest.missed = false;
+        } else if rest.polled != polled {
+            if rest.missed {
+                rest.last = None;
+            }
+            rest.missed = true;
+        }
+        rest.asked = asked;
+        rest.polled = polled;
+    }
+}
+
+/// Adds the kept level of a headset. One card per name: of two, the one
+/// measured later stays.
+fn show_kept(out: &mut Vec<DeviceReading>, kept: Option<DeviceReading>) {
+    let Some(kept) = kept else {
+        return;
+    };
+    match out.iter_mut().find(|d| d.product == kept.product) {
+        Some(card) if card.updated_at_ms < kept.updated_at_ms => *card = kept,
+        Some(_) => {}
+        None => out.push(kept),
     }
 }
 
@@ -470,12 +522,12 @@ pub fn read_all() -> Vec<DeviceReading> {
     let mut poll = quiet::Poll::new(READER);
     // Decided once per poll: a headset has several collections.
     let mut resting = Vec::new();
+    let polled = Instant::now();
     for (_, pid, _, _, headset, _) in &devices {
         if *headset && !resting.contains(pid) {
             let spared = SPARED.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(last) = spared.resting(*pid, Instant::now()) {
+            if spared.resting(*pid, polled).is_some() {
                 resting.push(*pid);
-                out.extend(last);
             }
         }
     }
@@ -492,7 +544,7 @@ pub fn read_all() -> Vec<DeviceReading> {
                     continue;
                 };
                 let answer = ask_headset(&mut poll, &dev, *pid, product);
-                SPARED.lock().unwrap_or_else(|e| e.into_inner()).note(*pid, Instant::now(), answer.as_ref());
+                SPARED.lock().unwrap_or_else(|e| e.into_inner()).note(*pid, polled, Instant::now(), answer.as_ref());
                 if let Some(ok) = answer {
                     if !out.iter().any(|d: &DeviceReading| d.product == ok.product) {
                         out.push(ok);
@@ -534,6 +586,15 @@ pub fn read_all() -> Vec<DeviceReading> {
                     out.push(reading);
                 }
             }
+        }
+    }
+
+    // A headset not heard in this poll, resting or not, shows its kept level. Only
+    // now, so that every answer of the poll is in.
+    for (_, pid, _, _, headset, _) in &devices {
+        if *headset && !poll.answered(RAZER_VID, *pid) {
+            let kept = SPARED.lock().unwrap_or_else(|e| e.into_inner()).kept(*pid, polled);
+            show_kept(&mut out, kept);
         }
     }
 
@@ -595,20 +656,151 @@ mod tests {
         let mut spared = Spared::default();
         assert!(spared.resting(v3, start).is_none(), "never asked");
         let level = DeviceReading::ok(Brand::razer(), "Razer BlackShark V3", "2.4 GHz", 70, false);
-        spared.note(v3, start, Some(&level));
+        spared.note(v3, start, start, Some(&level));
         let last = spared.resting(v3, start + Duration::from_secs(299)).expect("resting");
         assert_eq!(last.and_then(|r| r.percent), Some(70), "its card keeps the last level");
         assert!(spared.resting(v3, start + HEADSET_GAP).is_none(), "due again");
 
-        spared.note(v3, start, None);
-        assert!(matches!(spared.resting(v3, start), Some(None)), "a silent one rests too");
+        let mut silent = Spared::default();
+        silent.note(v3, start, start, None);
+        assert!(matches!(silent.resting(v3, start), Some(None)), "a silent one rests too");
+    }
+
+    fn level(percent: u8, at_ms: u64) -> DeviceReading {
+        DeviceReading::ok(Brand::razer(), "Razer BlackShark V3", "2.4 GHz", percent, false).measured_at(at_ms)
+    }
+
+    fn shown(reading: Option<DeviceReading>) -> Option<(u8, u64)> {
+        reading.and_then(|r| Some((r.percent?, r.updated_at_ms)))
+    }
+
+    /// The card of the spared headset at `now`, `None` when it may be asked.
+    fn card(spared: &Spared, now: Instant) -> Option<Option<(u8, u64)>> {
+        spared.resting(0x057A, now).map(shown)
+    }
+
+    /// A spared headset that answered at `start`.
+    fn heard(start: Instant) -> Spared {
+        let mut spared = Spared::default();
+        spared.note(0x057A, start, start, Some(&level(70, 1000)));
+        spared
+    }
+
+    #[test]
+    fn at_any_interval_up_to_the_gap_one_loss_leaves_no_poll_without_a_level() {
+        for interval in [5, 60, 200, 299, 300] {
+            let start = Instant::now();
+            let mut spared = heard(start);
+            let mut questions = 0;
+            for poll in 1.. {
+                let now = start + Duration::from_secs(poll * interval);
+                let card = card(&spared, now).unwrap_or_else(|| {
+                    questions += 1;
+                    let answer = (questions > 1).then(|| level(55, 2000));
+                    spared.note(0x057A, now, now, answer.as_ref());
+                    shown(spared.kept(0x057A, now))
+                });
+                assert!(card.is_some(), "poll {poll} at {interval} s");
+                if questions == 2 {
+                    break;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn after_a_long_pause_the_first_unanswered_question_shows_nothing() {
+        let start = Instant::now();
+        let mut spared = heard(start);
+        let morning = start + Duration::from_secs(8 * 60 * 60);
+        spared.note(0x057A, morning, morning, None);
+        assert_eq!(card(&spared, morning), Some(None));
+    }
+
+    #[test]
+    fn a_headset_that_cannot_be_opened_loses_its_card_at_the_cap() {
+        let start = Instant::now();
+        let spared = heard(start);
+        let cap = Duration::from_secs(20 * 60);
+        assert_eq!(shown(spared.kept(0x057A, start + cap - Duration::from_secs(1))), Some((70, 1000)));
+        assert_eq!(shown(spared.kept(0x057A, start + cap)), None);
+    }
+
+    #[test]
+    fn two_lost_answers_in_a_row_clear_the_level() {
+        let start = Instant::now();
+        let mut spared = heard(start);
+        spared.note(0x057A, start + HEADSET_GAP, start + HEADSET_GAP, None);
+        spared.note(0x057A, start + HEADSET_GAP * 2, start + HEADSET_GAP * 2, None);
+        assert_eq!(card(&spared, start + HEADSET_GAP * 2), Some(None));
+    }
+
+    #[test]
+    fn an_answer_starts_the_count_again() {
+        let start = Instant::now();
+        let mut spared = heard(start);
+        spared.note(0x057A, start + HEADSET_GAP, start + HEADSET_GAP, None);
+        spared.note(0x057A, start + HEADSET_GAP * 2, start + HEADSET_GAP * 2, Some(&level(55, 2000)));
+        spared.note(0x057A, start + HEADSET_GAP * 3, start + HEADSET_GAP * 3, None);
+        assert_eq!(card(&spared, start + HEADSET_GAP * 3), Some(Some((55, 2000))));
+    }
+
+    #[test]
+    fn the_silent_collections_of_one_poll_are_one_lost_answer() {
+        let start = Instant::now();
+        let mut spared = heard(start);
+        spared.note(0x057A, start + HEADSET_GAP, start + HEADSET_GAP, None);
+        spared.note(0x057A, start + HEADSET_GAP, start + HEADSET_GAP, None);
+        assert_eq!(card(&spared, start + HEADSET_GAP), Some(Some((70, 1000))));
+    }
+
+    #[test]
+    fn a_kept_level_is_shown_once_and_not_beside_a_fresh_card() {
+        let mut out = Vec::new();
+        show_kept(&mut out, Some(level(70, 1000)));
+        show_kept(&mut out, Some(level(70, 1000)));
+        assert_eq!(out.len(), 1);
+        let mut out = vec![level(55, 2000)];
+        show_kept(&mut out, Some(level(70, 1000)));
+        show_kept(&mut out, None);
+        assert_eq!(out.into_iter().map(|r| shown(Some(r))).collect::<Vec<_>>(), [Some((55, 2000))]);
+    }
+
+    #[test]
+    fn of_two_kept_levels_of_one_name_the_newer_is_the_card() {
+        for order in [[(70, 1000), (55, 2000)], [(55, 2000), (70, 1000)]] {
+            let mut out = Vec::new();
+            for (percent, at_ms) in order {
+                show_kept(&mut out, Some(level(percent, at_ms)));
+            }
+            assert_eq!(out.into_iter().map(|r| shown(Some(r))).collect::<Vec<_>>(), [Some((55, 2000))]);
+        }
+    }
+
+    #[test]
+    fn the_gap_runs_from_the_end_of_the_question() {
+        let start = Instant::now();
+        let end = start + Duration::from_secs(10);
+        let mut spared = Spared::default();
+        spared.note(0x057A, start, end, None);
+        assert_eq!(card(&spared, end + HEADSET_GAP - Duration::from_secs(1)), Some(None));
+        assert_eq!(card(&spared, end + HEADSET_GAP), None);
+    }
+
+    #[test]
+    fn a_headset_never_heard_shows_nothing() {
+        let start = Instant::now();
+        let mut spared = Spared::default();
+        spared.note(0x057A, start, start, None);
+        spared.note(0x057A, start + HEADSET_GAP, start + HEADSET_GAP, None);
+        assert_eq!(card(&spared, start + HEADSET_GAP), Some(None));
     }
 
     #[test]
     fn the_tested_headset_is_asked_on_every_poll() {
         let mut spared = Spared::default();
         for product_id in [RAZER_PID_DONGLE, RAZER_PID_WIRED] {
-            spared.note(product_id, Instant::now(), None);
+            spared.note(product_id, Instant::now(), Instant::now(), None);
             assert!(spared.resting(product_id, Instant::now()).is_none());
         }
     }
