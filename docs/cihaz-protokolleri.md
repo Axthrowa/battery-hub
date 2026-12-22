@@ -61,13 +61,14 @@ Cihaz kapalıyken alıcısı takılı kalır ve sorgular boşa gider. Üst üste
 
 | Okuyucu | 3 sessiz turdan sonra |
 |---|---|
-| Razer kulaklık | Her turda sorulur ama cevap sekizde bir süreyle (en az 60 ms) beklenir |
+| Razer kulaklık (`0565`, `056E`) | Her turda sorulur ama cevap sekizde bir süreyle (en az 60 ms) beklenir |
+| Öbür Razer kulaklıkları | Cevap verse de vermese de en çok 5 dakikada bir sorulur, arada son değer gösterilir. BlackShark V3, birkaç saniyede bir sorulunca bağlantısını koparıyor (openrazer PR 2794) |
 | Ajazz, Aula | Tur başına tek deneme (normalde 4 ve 3) |
 | `known.rs` modelleri, OpenRazer, imzalı kurallar | En çok 30 saniyede bir sorulur |
 
-İlk iki satırda beş sessiz turdan biri yine tam süreyle sorulur; çünkü cihazın açılması Windows'ta bir olay üretmez ve uyanan cihaz kısa süreye yetişemeyebilir. Pencere kapalıyken tur aralığı en çok 60 saniyedir, yani geri gelen bir cihaz en geç 5 dakika kadar sonra tam süreyle sorulur.
+`0565`, `056E`, Ajazz ve Aula için beş sessiz turdan biri yine tam süreyle sorulur; çünkü cihazın açılması Windows'ta bir olay üretmez ve uyanan cihaz kısa süreye yetişemeyebilir. Pencere kapalıyken tur aralığı en çok 60 saniyedir, yani geri gelen bir cihaz en geç 5 dakika kadar sonra tam süreyle sorulur.
 
-Sayaç şu durumlarda sıfırlanır: cihaz cevap verince, pano yenilenince (Yenile düğmesi, panonun açılması ya da öne gelmesi) ve bilgisayara herhangi bir HID arayüzü takılıp çıkarılınca.
+Sayaç şu durumlarda sıfırlanır: cihaz cevap verince, pano yenilenince (Yenile düğmesi, panonun açılması ya da öne gelmesi) ve bilgisayara herhangi bir HID arayüzü takılıp çıkarılınca. Öbür Razer kulaklıklarının 5 dakikası bunların hiçbiriyle kısalmaz.
 
 Sessizlik sayılmayanlar: açılamayan cihaz (meşgul ya da duraklatılmış), alıcının "cihaz kapalı" cevabı ve yalnızca dinlenen Sony INZONE Buds. Logitech'in yuva taraması ile soundcore kendi zamanlayıcılarını kullanır.
 
