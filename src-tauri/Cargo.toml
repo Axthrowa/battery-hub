@@ -1,6 +1,6 @@
 [package]
 name = "battery-hub"
-version = "0.6.2"
+version = "0.7.0"
 description = "Battery Hub — multi-brand wireless battery monitor (Razer, Logitech, Ajazz, Soundcore)"
 authors = ["AxthrowA"]
 publish = false
