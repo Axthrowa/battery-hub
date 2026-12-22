@@ -7,7 +7,7 @@
 //!   when that device has settings.
 //! - It never takes the keyboard from a game (`WS_EX_NOACTIVATE`).
 //! - It repaints when told to (`redraw`), every 5 s while showing devices in
-//!   turn, and once a second only while a charging fill is climbing.
+//!   turn, and four times a second only while something charges.
 //!
 //! The layout follows the web HUD it replaces, in its CSS pixels ("units"),
 //! scaled by the monitor's DPI.
@@ -77,7 +77,7 @@ mod imp {
     const TIMER_CYCLE: usize = 1;
     const TIMER_CHARGE: usize = 2;
     const CYCLE_MS: u32 = 5000;
-    const CHARGE_STEP_MS: u32 = 1000;
+    const CHARGE_STEP_MS: u32 = 250;
 
     // Layout, in units (see `hud.css` before the move).
     const BORDER: f32 = 1.0;
@@ -407,14 +407,8 @@ mod imp {
                         plain.PushAxisAlignedClip(&rect(bx, by, BATTERY_W, BATTERY_H), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
                         draw_art(plain, &batteries.empty, &icon);
                         if let (Some(fill), Some(level)) = (batteries.fill(row.tone), row.level) {
-                            // Charging: the fill climbs from the level to full in three steps.
-                            let shown_level = if row.charging {
-                                painter.charging = true;
-                                let step = painter.step % 3;
-                                level + ((100 - level.min(100)) as u32 * step / 2) as u8
-                            } else {
-                                level
-                            };
+                            let shown_level =
+                                if row.charging { hud_art::charge_frame(level, painter.step).0 } else { level };
                             let reach = BATTERY_ICON as f32 * hud_art::fill_fraction(shown_level);
                             plain.PushAxisAlignedClip(
                                 &rect(icon.left, icon.top, reach, BATTERY_ICON as f32),
@@ -422,6 +416,17 @@ mod imp {
                             );
                             draw_art(plain, fill, &icon);
                             plain.PopAxisAlignedClip();
+                            // A bright edge makes the climb easy to see.
+                            if row.charging && shown_level < 100 {
+                                if let Ok(brush) = plain.CreateSolidColorBrush(&color(0xff_ff_ff, 0.9), None) {
+                                    plain.FillRectangle(&rect(icon.left + reach - 1.5, icon.top + 16.0, 1.5, 14.0), &brush);
+                                }
+                            }
+                        }
+                        if row.charging {
+                            painter.charging = true;
+                            let lit = hud_art::charge_frame(0, painter.step).1;
+                            draw_art(plain, if lit { &batteries.bolt_lit } else { &batteries.bolt_dark }, &icon);
                         }
                         plain.PopAxisAlignedClip();
 

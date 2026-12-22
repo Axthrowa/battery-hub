@@ -168,17 +168,15 @@ pub(crate) fn chosen<'a>(devices: &'a [DeviceReading], settings: &HudSettings) -
     lowest.into_iter().collect()
 }
 
-/// "84%", "~84%" inside an estimated step, "—" without a level; a bolt while charging.
+/// "84%", "~84%" inside an estimated step, "—" without a level.
 pub(crate) fn level_text(device: &DeviceReading) -> String {
-    let bolt = if device.charging && !device.full { "⚡" } else { "" };
-    let level = match device.percent {
+    match device.percent {
         None => "—".to_owned(),
         Some(percent) => {
             let estimated = device.percent_range.is_some_and(|[low, high]| low != high) && !device.full;
             format!("{}{percent}%", if estimated { "~" } else { "" })
         }
-    };
-    format!("{bolt}{level}")
+    }
 }
 
 /// Whether the device settings window has anything for it (`src/lib/capabilities.ts`).
@@ -198,7 +196,7 @@ pub(crate) struct Row {
     pub(crate) level: Option<u8>,
     pub(crate) text: String,
     pub(crate) tone: Tone,
-    /// The fill climbs while charging.
+    /// The fill climbs and the bolt in the battery blinks while charging.
     pub(crate) charging: bool,
     pub(crate) clickable: bool,
 }
@@ -312,7 +310,7 @@ fn rebuild(app: &AppHandle) {
             level: device.percent,
             text: level_text(device),
             tone: Tone::of(device.percent),
-            charging: device.charging && !device.full && device.percent.is_some(),
+            charging: device.charging && !device.full,
             clickable: has_settings(device),
         })
         .collect();
@@ -492,7 +490,7 @@ mod tests {
         assert_eq!(level_text(&mouse), "78%");
         mouse.charging = true;
         mouse.percent_range = Some([70, 80]);
-        assert_eq!(level_text(&mouse), "⚡~78%");
+        assert_eq!(level_text(&mouse), "~78%");
         mouse.model = "USB Receiver".into();
         mouse.device_id = "046d:c54d".into();
         assert_eq!(identity(&mouse), "046d:c54d");
