@@ -62,7 +62,7 @@ Cihaz kapalıyken alıcısı takılı kalır ve sorgular boşa gider. Üst üste
 | Okuyucu | 3 sessiz turdan sonra |
 |---|---|
 | Razer kulaklık (`0565`, `056E`) | Her turda sorulur ama cevap sekizde bir süreyle (en az 60 ms) beklenir |
-| Öbür Razer kulaklıkları | Cevap verse de vermese de en çok 5 dakikada bir sorulur, arada son değer gösterilir. BlackShark V3, birkaç saniyede bir sorulunca bağlantısını koparıyor (openrazer PR 2794) |
+| Öbür Razer kulaklıkları | Cevap verse de vermese de en çok 5 dakikada bir sorulur, arada son değer gösterilir. Tek bir cevap kaybolursa son değer yine gösterilir; kapatılan kulaklık ikinci cevapsız soruya kadar, yaklaşık 10 dakika görünür. Saklanan değer son cevaptan en çok 20 dakika sonra silinir. BlackShark V3, birkaç saniyede bir sorulunca bağlantısını koparıyor (openrazer PR 2794) |
 | Ajazz, Aula | Tur başına tek deneme (normalde 4 ve 3) |
 | `known.rs` modelleri, OpenRazer, imzalı kurallar | En çok 30 saniyede bir sorulur |
 
