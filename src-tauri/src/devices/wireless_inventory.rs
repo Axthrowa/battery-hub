@@ -391,6 +391,14 @@ mod win {
         classic
     }
 
+    /// Whether two scans found the same, whenever they ran.
+    fn same_inventory(before: &[DeviceReading], now: &[DeviceReading]) -> bool {
+        let told = |devices: &[DeviceReading]| -> Vec<_> {
+            devices.iter().map(|device| serde_json::to_value(DeviceReading { updated_at_ms: 0, ..device.clone() }).ok()).collect()
+        };
+        told(before) == told(now)
+    }
+
     /// Return the latest complete Windows Bluetooth inventory immediately.
     /// A stale result starts one background enumeration; concurrent refreshes
     /// reuse the same worker instead of stacking minute-long WinRT calls.
@@ -414,18 +422,20 @@ mod win {
                     // A panic must not leave in_flight set forever. Keep the
                     // previous complete result if enumeration fails.
                     let fresh = std::panic::catch_unwind(enumerate_bluetooth);
-                    let completed = fresh.is_ok();
+                    let changed;
                     {
                         let mut cache = bluetooth_cache()
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        changed = fresh.as_ref().is_ok_and(|devices| !same_inventory(&cache.devices, devices));
                         if let Ok(devices) = fresh {
                             cache.devices = devices;
                         }
                         cache.finished_at = Some(Instant::now());
                         cache.in_flight = false;
                     }
-                    if completed {
+                    // The same list again is no reason to read every device again.
+                    if changed {
                         let notifier = bluetooth_update_notifier()
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -450,9 +460,21 @@ mod win {
     #[cfg(test)]
     mod tests {
         use super::{
-            canonical_bluetooth_id, image_mime, should_start_bluetooth_scan, BLUETOOTH_CACHE_TTL,
+            canonical_bluetooth_id, image_mime, same_inventory, should_start_bluetooth_scan, BLUETOOTH_CACHE_TTL,
         };
+        use crate::devices::{Brand, DeviceReading};
         use std::time::{Duration, Instant};
+
+        #[test]
+        fn only_a_changed_inventory_asks_for_a_poll() {
+            let speaker = DeviceReading::ok(Brand::new("soundcore"), "Speaker", "Bluetooth", 60, false);
+            let later = DeviceReading { updated_at_ms: speaker.updated_at_ms + 30_000, ..speaker.clone() };
+            let one = std::slice::from_ref(&speaker);
+            assert!(same_inventory(one, &[later.clone()]));
+            assert!(!same_inventory(one, &[]));
+            assert!(!same_inventory(one, &[DeviceReading { ok: false, ..later.clone() }]));
+            assert!(!same_inventory(one, &[DeviceReading { percent: Some(59), ..later }]));
+        }
 
         #[test]
         fn bluetooth_inventory_runs_single_flight_and_respects_cache_age() {
