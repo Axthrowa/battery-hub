@@ -22,7 +22,6 @@ mod win {
     const SPDRP_FRIENDLYNAME: u32 = 0x0000_000C;
     const SPDRP_DEVICEDESC: u32 = 0x0000_0000;
     const SPDRP_MFG: u32 = 0x0000_000B;
-    const SPDRP_ENUMERATOR_NAME: u32 = 0x0000_0016;
 
     const DEVPROP_TYPE_BYTE: u32 = 0x0000_0003;
     const DEVPROP_TYPE_UINT32: u32 = 0x0000_0007;
@@ -205,6 +204,11 @@ mod win {
         }
     }
 
+    /// The first part of a device instance id names the bus that found it.
+    pub(super) fn enumerator_of(instance_id: &str) -> String {
+        instance_id.split('\\').next().unwrap_or_default().to_ascii_lowercase()
+    }
+
     pub(super) fn usb_ids(instance_id: &str) -> Option<(u16, u16)> {
         let lower = instance_id.to_ascii_lowercase();
         let vid = lower.split("vid_").nth(1)?.get(..4)?;
@@ -313,25 +317,16 @@ mod win {
                 }
                 index += 1;
 
-                let name = read_reg_string(set.0, &data, SPDRP_FRIENDLYNAME)
-                    .or_else(|| read_reg_string(set.0, &data, SPDRP_DEVICEDESC))
-                    .unwrap_or_default();
-                if skip_name(&name) {
-                    continue;
-                }
-                let enumerator = read_reg_string(set.0, &data, SPDRP_ENUMERATOR_NAME)
-                    .unwrap_or_default()
-                    .to_ascii_lowercase();
+                // Every question about a device goes to another process, and a
+                // PC has hundreds of them; its id is at hand, so that sorts
+                // out most, and only one with a level is asked for its name.
                 let instance_id = read_instance_id(set.0, &data).unwrap_or_default();
-                if system_battery(&name, &enumerator) {
-                    continue;
-                }
+                let enumerator = enumerator_of(&instance_id);
                 let bluetooth_id =
                     crate::devices::wireless_inventory::bluetooth_id_in_path(&instance_id);
                 let btish = enumerator.contains("bth")
                     || enumerator.contains("bluetooth")
                     || enumerator.contains("aep")
-                    || instance_id.to_ascii_lowercase().starts_with("bth")
                     || bluetooth_id.is_some();
                 let usbish = enumerator == "usb"
                     || enumerator == "hid"
@@ -346,6 +341,12 @@ mod win {
                 let Some(percent) = pct else {
                     continue;
                 };
+                let name = read_reg_string(set.0, &data, SPDRP_FRIENDLYNAME)
+                    .or_else(|| read_reg_string(set.0, &data, SPDRP_DEVICEDESC))
+                    .unwrap_or_default();
+                if skip_name(&name) || system_battery(&name, &enumerator) {
+                    continue;
+                }
                 let manufacturer = read_reg_string(set.0, &data, SPDRP_MFG).unwrap_or_default();
                 // On Bluetooth this is the driver's provider: Microsoft for
                 // every hands-free headset Windows drives itself.
@@ -458,5 +459,7 @@ mod tests {
             Some((0x3151, 0x5007))
         );
         assert_eq!(super::win::usb_ids("BTHENUM\\DEV_001122334455"), None);
+        assert_eq!(super::win::enumerator_of("BTHENUM\\DEV_001122334455\\7&1"), "bthenum");
+        assert_eq!(super::win::enumerator_of(""), "");
     }
 }
