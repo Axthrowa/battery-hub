@@ -402,6 +402,7 @@ const en: Record<keyof typeof tr, string> = {
   shareSent: "Sent. Thank you!",
   pinDevice: "Pin to top",
   unpinDevice: "Unpin",
+  cardMoved: "{{name}}: place {{place}} of {{count}}",
   hideDevice: "Hide",
   hiddenDevices: "Hidden devices ({{count}})",
   hiddenDevicesHint: "Hidden devices are left out of the tray icon, its tooltip and all notifications.",

@@ -400,6 +400,7 @@ const tr = {
   shareSent: "Gönderildi. Teşekkürler!",
   pinDevice: "Başa sabitle",
   unpinDevice: "Sabitlemeyi kaldır",
+  cardMoved: "{{name}}: {{count}} kart içinde {{place}}. sırada",
   hideDevice: "Gizle",
   hiddenDevices: "Gizli cihazlar ({{count}})",
   hiddenDevicesHint: "Gizli cihazlar tray simgesinde, ipucunda ve bildirimlerde yer almaz.",

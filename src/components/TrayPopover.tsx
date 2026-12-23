@@ -70,7 +70,7 @@ export function TrayPopover() {
   const { settings } = useSettings();
   const updates = useUpdates();
   const [asked, setAsked] = useState(false);
-  const shown = arrangeCards(devices, deviceIdentity, settings.pinnedDevices, settings.hiddenDevices).shown;
+  const shown = arrangeCards(devices, deviceIdentity, settings.pinnedDevices, settings.hiddenDevices, settings.deviceOrder).shown;
 
   // `npm run dev` with ?preview=1#tray: the sample devices, to lay the card out.
   useEffect(() => {

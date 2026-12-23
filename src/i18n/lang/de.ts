@@ -397,6 +397,7 @@ const de: Record<keyof typeof tr, string> = {
   shareSent: "Gesendet. Danke!",
   pinDevice: "Oben anheften",
   unpinDevice: "Lösen",
+  cardMoved: "{{name}}: Platz {{place}} von {{count}}",
   hideDevice: "Ausblenden",
   hiddenDevices: "Ausgeblendete Geräte ({{count}})",
   hiddenDevicesHint: "Ausgeblendete Geräte erscheinen nicht im Infobereichssymbol, in dessen QuickInfo und in Benachrichtigungen.",

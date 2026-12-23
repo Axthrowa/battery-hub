@@ -397,6 +397,7 @@ const ru: Record<keyof typeof tr, string> = {
   shareSent: "Отправлено. Спасибо!",
   pinDevice: "Закрепить вверху",
   unpinDevice: "Открепить",
+  cardMoved: "{{name}}: место {{place}} из {{count}}",
   hideDevice: "Скрыть",
   hiddenDevices: "Скрытые устройства ({{count}})",
   hiddenDevicesHint: "Скрытые устройства не учитываются в значке в области уведомлений, его подсказке и уведомлениях.",

@@ -117,6 +117,8 @@ export interface Settings {
   gameProfiles: GameProfiles;
   /** Cards shown first, by card identity. */
   pinnedDevices: string[];
+  /** Card identities in the order the user dragged them into. */
+  deviceOrder: string[];
   /** Cards kept out of sight, card identity to history key: the tray leaves
    *  them out of its icon and its alerts too. */
   hiddenDevices: Record<string, string>;
@@ -192,6 +194,7 @@ const DEFAULTS: Settings = {
   audioFallback: null,
   gameProfiles: DEFAULT_GAME_PROFILES,
   pinnedDevices: [],
+  deviceOrder: [],
   hiddenDevices: {},
   mutedDevices: [],
   deviceSounds: {},
@@ -452,6 +455,7 @@ function sanitize(raw: unknown): Settings {
     audioFallback: audioFallback(value.audioFallback),
     gameProfiles: sanitizeGameProfiles(value.gameProfiles),
     pinnedDevices: sanitizePinned(value.pinnedDevices),
+    deviceOrder: sanitizePinned(value.deviceOrder),
     hiddenDevices: stringMap(value.hiddenDevices),
     mutedDevices: Array.isArray(value.mutedDevices)
       ? value.mutedDevices.filter((key: unknown): key is string => typeof key === "string" && key.length > 0).slice(0, 256)

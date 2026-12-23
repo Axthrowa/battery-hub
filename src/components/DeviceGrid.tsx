@@ -1,16 +1,18 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
-import { useState, type RefObject } from "react";
+import { useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { brandHasMark } from "./BrandLogo";
 import { DeviceCard } from "./DeviceCard";
 import { useSettings } from "../context/SettingsContext";
 import { useBatteryHistory } from "../hooks/useBatteryHistory";
+import { useCardDrag } from "../hooks/useCardDrag";
 import type { BatteryReading, DeviceReading } from "../lib/bridge";
 import { rememberCharge, type ChargeMemory } from "../lib/chargeMemory";
 import { formatDuration, remainingEstimate } from "../lib/chargeStats";
 import { levelRange } from "../lib/history";
 import { forgetAutoImage, markAutoImage, type DeviceColour } from "../lib/deviceImage";
 import { hasDeviceSettings } from "../lib/capabilities";
+import { inOrder } from "../lib/deviceOrder";
 import { deviceIdentity } from "../lib/identity";
 import type { useCardImages } from "../lib/images";
 import type { useLogos } from "../lib/logos";
@@ -34,6 +36,8 @@ interface DeviceGridProps {
   /** Cards the user put away, listed under the grid to bring back. */
   hiddenCards: DeviceReading[];
   onTogglePin: (key: string) => void;
+  /** The cards in the order the user has just given them. */
+  onArrange: (keys: string[]) => void;
   onHide: (key: string, historyKey: string | null | undefined) => void;
   onShow: (key: string) => void;
   onOpenSettings: (key: string) => void;
@@ -56,6 +60,7 @@ export function DeviceGrid({
   pinned,
   hiddenCards,
   onTogglePin,
+  onArrange,
   onHide,
   onShow,
   onOpenSettings,
@@ -63,6 +68,22 @@ export function DeviceGrid({
 }: DeviceGridProps) {
   const [showHidden, setShowHidden] = useState(false);
   const { t } = useTranslation();
+  const grid = useRef<HTMLDivElement>(null);
+  /** Said by a screen reader: where the card that was moved is now. */
+  const [moved, setMoved] = useState("");
+  const nameOf = (device: DeviceReading) => device.model.trim() || device.product.trim() || device.brandLabel;
+  const { order, onPointerDown, onKeyDown } = useCardDrag({
+    gridRef: grid,
+    frameRef,
+    ids: cards.map(deviceIdentity),
+    // The pinned cards stay on top.
+    mayReplace: (id, other) => pinned.includes(id) === pinned.includes(other),
+    onArrange: (ids, id) => {
+      const card = cards.find((device) => deviceIdentity(device) === id);
+      setMoved(card ? t("cardMoved", { name: nameOf(card), place: ids.indexOf(id) + 1, count: ids.length }) : "");
+      onArrange(ids);
+    },
+  });
   const { settings } = useSettings();
   const { logoFor, clearLogo } = logos;
   const { cardImageFor, setCardImage, clearCardImage } = cardImages;
@@ -100,8 +121,17 @@ export function DeviceGrid({
         <span className="device-count" aria-label={`${cards.length} ${t("devicesTitle")}`}>{cards.length}</span>
       </div>
 
-      <div className="device-grid" data-columns={settings.deviceColumns}>
-        {cards.map((raw, index) => {
+      <p className="sr-only" role="status">{moved}</p>
+      <div
+        ref={grid}
+        className="device-grid"
+        data-columns={settings.deviceColumns}
+        data-movable={cards.length > 1 || undefined}
+        onPointerDown={onPointerDown}
+        onKeyDown={onKeyDown}
+        onDragStart={(event) => event.preventDefault()}
+      >
+        {(order ? inOrder(cards, deviceIdentity, order) : cards).map((raw, index) => {
           const device = rememberCharge(raw, chargeMemory);
           const artwork = deviceIdentity(device);
           const legacyId = device.deviceId.trim();
@@ -132,6 +162,7 @@ export function DeviceGrid({
           return (
             <DeviceCard
               key={artwork || `${device.brand}-${index}`}
+              id={artwork}
               device={device}
               index={index}
               chargingLabel={t("charging")}
@@ -207,7 +238,7 @@ export function DeviceGrid({
             <ul id="hidden-devices-list" className="hidden-devices-list" aria-describedby="hidden-devices-hint">
               {hiddenCards.map((device) => {
                 const id = deviceIdentity(device);
-                const name = device.model.trim() || device.product.trim() || device.brandLabel;
+                const name = nameOf(device);
                 return (
                   <li key={id}>
                     <span className="hidden-device-name" title={name}>{name}</span>

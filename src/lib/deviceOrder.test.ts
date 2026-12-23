@@ -1,6 +1,6 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import { describe, expect, it } from "vitest";
-import { arrangeCards, sanitizePinned, togglePinned, withHidden, withoutHidden } from "./deviceOrder";
+import { arrangeCards, inOrder, moveTo, sanitizePinned, togglePinned, withHidden, withOrder, withoutHidden } from "./deviceOrder";
 
 const id = (card: string) => card;
 
@@ -18,6 +18,27 @@ describe("arrangeCards", () => {
 
   it("does not treat inherited object keys as hidden", () => {
     expect(arrangeCards(["toString", "constructor"], id, [], {}).hidden).toEqual([]);
+  });
+});
+
+describe("the user's own order", () => {
+  it("is followed inside the pinned cards and inside the rest", () => {
+    const { shown } = arrangeCards(["a", "b", "c", "d", "e"], id, ["b", "d"], {}, ["e", "d", "a", "b"]);
+    expect(shown).toEqual(["d", "b", "e", "a", "c"]);
+  });
+
+  it("leaves new cards at the end, as they came", () => {
+    expect(inOrder(["new", "b", "newer", "a"], id, ["a", "gone", "b"])).toEqual(["a", "b", "new", "newer"]);
+  });
+
+  it("puts a card where the other one is, both ways", () => {
+    expect(moveTo(["a", "b", "c", "d"], "a", "c")).toEqual(["b", "c", "a", "d"]);
+    expect(moveTo(["a", "b", "c", "d"], "d", "b")).toEqual(["a", "d", "b", "c"]);
+  });
+
+  it("does not forget the cards that are away", () => {
+    expect(withOrder(["x", "a", "b"], ["b", "a", "", "n"])).toEqual(["b", "a", "n", "x"]);
+    expect(withOrder(Array.from({ length: 80 }, (_, i) => `d${i}`), ["n"])).toHaveLength(64);
   });
 });
 

@@ -397,6 +397,7 @@ const es: Record<keyof typeof tr, string> = {
   shareSent: "Enviado. ¡Gracias!",
   pinDevice: "Fijar arriba",
   unpinDevice: "Desfijar",
+  cardMoved: "{{name}}: posición {{place}} de {{count}}",
   hideDevice: "Ocultar",
   hiddenDevices: "Dispositivos ocultos ({{count}})",
   hiddenDevicesHint: "Los dispositivos ocultos no aparecen en el icono de la bandeja, en su información emergente ni en las notificaciones.",

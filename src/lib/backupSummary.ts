@@ -63,6 +63,7 @@ const LABELS: Record<Exclude<keyof Settings, "gameProfiles" | "backgroundImage" 
   trayIcons: "trayIconsTitle",
   trayKeepOffline: "trayIconsTitle",
   pinnedDevices: "devicesTitle",
+  deviceOrder: "devicesTitle",
   hiddenDevices: "devicesTitle",
   audioSwitch: "audioTitle",
   audioOverrides: "audioTitle",

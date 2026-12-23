@@ -71,6 +71,8 @@ pub(crate) struct HudSettings {
     pub(crate) left_out: Vec<String>,
     /// The dashboard's order: pinned cards first, hidden cards nowhere.
     pub(crate) pinned: Vec<String>,
+    /// The order the user dragged the cards into.
+    pub(crate) order: Vec<String>,
     pub(crate) hidden: Vec<String>,
 }
 
@@ -91,6 +93,7 @@ impl HudSettings {
             },
             left_out: strings("hudHidden"),
             pinned: strings("pinnedDevices"),
+            order: strings("deviceOrder"),
             hidden: settings
                 .get("hiddenDevices")
                 .and_then(Value::as_object)
@@ -155,6 +158,13 @@ pub(crate) fn chosen<'a>(devices: &'a [DeviceReading], settings: &HudSettings) -
             rest.push(device);
         }
     }
+    // Devices without a place come last, as they were (`src/lib/deviceOrder.ts`).
+    let place = |device: &&DeviceReading| {
+        let id = identity(device);
+        settings.order.iter().position(|known| *known == id).unwrap_or(usize::MAX)
+    };
+    top.sort_by_key(place);
+    rest.sort_by_key(place);
     top.append(&mut rest);
     if settings.mode != Mode::Lowest {
         return top;
@@ -453,6 +463,11 @@ mod tests {
         assert_eq!(names(chosen(&devices, &settings)), ["G PRO"]);
         settings = HudSettings { mode: Mode::Lowest, ..HudSettings::default() };
         assert_eq!(names(chosen(&devices, &settings)), ["G915"]);
+        settings = HudSettings::from_value(&serde_json::json!({
+            "pinnedDevices": ["Logitech G915"],
+            "deviceOrder": ["Logitech gone", "Logitech G PRO", "Logitech G915"],
+        }));
+        assert_eq!(names(chosen(&devices, &settings)), ["G915", "G PRO", "PRO X2"]);
         assert_eq!(HudSettings::from_value(&serde_json::json!({ "hudMode": "cycle" })).mode, Mode::Cycle);
     }
 
