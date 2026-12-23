@@ -159,10 +159,15 @@ There are two hardware limits no application can remove:
   likewise only available when Windows provides a thumbnail or a verified
   local catalogue asset exists.
 
-## Pinning and hiding cards
+## Arranging, pinning and hiding cards
 
-Each card has a pin and a hide button. Pinned cards come first, in the order
-they were in; unpinning puts a card back where it was. A hidden card moves to
+Drag a card by any empty part of it to move it; Esc puts it back. With the
+keyboard, `Alt` and an arrow key move the card that has the focus. The tray card
+and the mini HUD follow the same order, a new device comes last, and backups
+carry the order.
+
+Each card has a pin and a hide button. Pinned cards come first and are arranged
+among themselves; unpinning puts a card back where it was. A hidden card moves to
 **Hidden devices** under the grid, where **Show** brings it back. Hiding is
 meant for a device you do not care about, so it goes further than the panel:
 the tray icon, its tooltip, the tray card and every notification (low battery,
@@ -175,7 +180,8 @@ Everything can be reached with the keyboard and shows a focus ring when it is.
 Dialogs take focus when they open, keep Tab inside, close with Esc and hand
 focus back to what opened them. The settings tabs move with the arrow keys,
 Home and End; the colour menu with the arrow keys; a picture being placed with
-the arrow keys (Shift for bigger steps) and + / - to zoom. Cards are labelled
+the arrow keys (Shift for bigger steps) and + / - to zoom; a card with `Alt`
+and an arrow key, which also announces its new place. Cards are labelled
 by device name, switches announce their state, and the icon-only buttons say
 what they do.
 
