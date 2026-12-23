@@ -10,6 +10,7 @@ use tauri::{AppHandle, Emitter};
 
 use crate::charge::apply_charge_state;
 use crate::devices::hid::{vendor_paused, LOGITECH_VID};
+use crate::devices::plausibility::Round;
 use crate::devices::{DeviceReading, DeviceSnapshot};
 use crate::notify::{newly_connected, notify_connected, notify_low_battery};
 use crate::store::graceful_shutdown;
@@ -54,7 +55,10 @@ pub(crate) fn effective_poll_seconds(
 /// without it (`full_every`). A poll that somebody or something `asked` for, and
 /// one with an open window, always asks them all.
 fn only_the_charge(asked: bool, visible: bool, charging: bool, since_full: Option<Duration>, full_every: Duration) -> bool {
-    !asked && !visible && charging && since_full.is_some_and(|since| since < full_every)
+    !asked
+        && !visible
+        && charging
+        && since_full.is_some_and(|since| since + Duration::from_secs(CHARGING_POLL_SECONDS) <= full_every)
 }
 
 fn is_logitech(device: &DeviceReading) -> bool {
@@ -95,8 +99,8 @@ fn still_here(here: &mut Vec<DeviceReading>, snapshot: &DeviceSnapshot, paused: 
 /// Make the snapshot of the poll that began at `poll_started` the current one.
 /// The poll may have read a mouse before its settings were changed here, so
 /// settings applied since then take the place of what it read. The `complete`
-/// snapshot is the last of a poll that asked every device, and the next poll
-/// reads them from the mouse.
+/// snapshot is the last of a poll that asked every device; the settings it could
+/// not have seen stay, so that the next one asks the mouse as well.
 fn store_snapshot(shared: &Shared, snapshot: &mut DeviceSnapshot, poll_started: Instant, complete: bool) {
     let mut current = shared.last_snapshot.locked();
     let mut applied = shared.applied_configs.locked();
@@ -106,7 +110,7 @@ fn store_snapshot(shared: &Shared, snapshot: &mut DeviceSnapshot, poll_started: 
         }
     }
     if complete {
-        applied.clear();
+        applied.retain(|_, (_, at)| *at >= poll_started);
     }
     *current = Some(snapshot.clone());
 }
@@ -116,10 +120,16 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
     let mut last_answers = devices::LastAnswers::default();
     let mut last_full = None;
     let mut asked = true;
+    let mut was_paused = false;
     loop {
         let poll_started = Instant::now();
-        // A mouse whose setting was just changed is read again, not remembered.
-        let charging_only = shared.applied_configs.locked().is_empty()
+        // Asked again after the reading: an update may begin or end during it.
+        let paused = vendor_paused(LOGITECH_VID);
+        // A mouse whose setting was just changed is read again, not remembered,
+        // and what was said during a firmware update is not remembered either.
+        let charging_only = !paused
+            && !was_paused
+            && shared.applied_configs.locked().is_empty()
             && only_the_charge(
                 asked,
                 WINDOW_READY.load(Ordering::Acquire),
@@ -132,8 +142,6 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
         }
         shared.scanning.store(true, Ordering::Release);
         let previous = shared.last_snapshot.locked().clone();
-        // Asked again after the reading: an update may begin or end during it.
-        let paused = vendor_paused(LOGITECH_VID);
         // Publish each live reader batch immediately, retaining cards that
         // have not answered yet. The complete result below can remove them.
         let mut snapshot = devices::read_round(true, charging_only, &mut last_answers, |partial| {
@@ -145,7 +153,7 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
                 return;
             }
             let mut displayed = devices::overlay_previous(partial, previous.as_ref());
-            devices::plausibility::apply(&mut displayed, false);
+            devices::plausibility::apply(&mut displayed, Round::Interim);
             devices::keep_known_names(&mut displayed);
             name_system_battery(&shared, &mut displayed);
             store_snapshot(&shared, &mut displayed, poll_started, false);
@@ -160,12 +168,12 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
         devices::keep_known_names(&mut snapshot);
         name_system_battery(&shared, &mut snapshot);
         let paused = paused || vendor_paused(LOGITECH_VID);
+        was_paused = paused;
         if paused {
             mark_unasked(&mut snapshot, &logitech_here);
         }
         apply_charge_state(&app, &shared, &mut snapshot);
-        // A level that is only remembered is no second proof of itself.
-        devices::plausibility::apply(&mut snapshot, !charging_only);
+        devices::plausibility::apply(&mut snapshot, if charging_only { Round::Between } else { Round::Full });
         for d in &snapshot.devices {
             let line = match (d.ok, d.percent) {
                 (true, Some(p)) => format!(
@@ -198,16 +206,15 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
         // Hidden devices are still read, recorded and served by the API; they
         // only stop speaking up.
         let shown = crate::notify::shown(&shared, &snapshot);
-        notify_low_battery(&app, &shared, &crate::notify::alerting(&shared, &shown));
+        if !charging_only {
+            notify_low_battery(&app, &shared, &crate::notify::alerting(&shared, &shown));
+        }
         crate::samples::apply(&app, &shared, &snapshot, now_ms());
         if !charging_only && crate::store::stored_flag(&app, "autoLearnDevices", true) {
             devices::autolearn::observe(&snapshot, now_ms());
         }
         shared.api.publish(&snapshot);
         crate::mqtt::publish(&app, &shared, crate::api::public_state(&snapshot));
-        let present = still_here(&mut logitech_here, &snapshot, paused);
-        crate::audio::apply(&shared, &present);
-
         if listener_alive(&app) {
             let _ = app.emit(EVENT_BATTERY, &snapshot.primary);
             // Not this poll's own: a setting may have been applied since it was stored.
@@ -215,6 +222,15 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
             let _ = app.emit(EVENT_DEVICES, &latest);
         }
 
+        // What follows, like the low battery alert, takes the same answer from
+        // two polls as proof. A remembered one proves nothing.
+        if charging_only {
+            asked = wait_for_next_poll(&shared, poll_started);
+            continue;
+        }
+
+        let present = still_here(&mut logitech_here, &snapshot, paused);
+        crate::audio::apply(&shared, &present);
         let present_shown = crate::notify::shown(&shared, &present);
         let fresh = newly_connected(&mut shared.last_seen_ms.locked(), &present_shown.online, now_ms());
         for device in &fresh {
@@ -390,11 +406,12 @@ mod tests {
         assert_eq!(store(800, first, false), 1600);
         apply(400);
         assert_eq!([store(800, first, false), store(800, first, true)], [400, 400]);
-        assert!(shared.applied_configs.locked().is_empty(), "no poll is left that could have read it before");
+        assert!(!shared.applied_configs.locked().is_empty(), "this poll may have read the mouse before");
 
         // Applied between two polls; the second one sees the mouse's button.
         apply(1600);
         assert_eq!(store(3200, Instant::now(), true), 3200);
+        assert!(shared.applied_configs.locked().is_empty(), "the mouse has been read since");
     }
 
     #[test]
@@ -483,6 +500,7 @@ mod tests {
         assert!(!only_the_charge(false, true, true, soon, minute), "the window is open");
         assert!(!only_the_charge(false, false, false, soon, minute), "nothing charges");
         assert!(!only_the_charge(false, false, true, Some(minute), minute), "the others are due");
+        assert!(!only_the_charge(false, false, true, Some(Duration::from_secs(56)), minute), "the next round would be late");
         assert!(!only_the_charge(false, false, true, None, minute), "nothing is known yet");
     }
 

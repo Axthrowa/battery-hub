@@ -470,7 +470,7 @@ mod win {
             let speaker = DeviceReading::ok(Brand::new("soundcore"), "Speaker", "Bluetooth", 60, false);
             let later = DeviceReading { updated_at_ms: speaker.updated_at_ms + 30_000, ..speaker.clone() };
             let one = std::slice::from_ref(&speaker);
-            assert!(same_inventory(one, &[later.clone()]));
+            assert!(same_inventory(one, std::slice::from_ref(&later)));
             assert!(!same_inventory(one, &[]));
             assert!(!same_inventory(one, &[DeviceReading { ok: false, ..later.clone() }]));
             assert!(!same_inventory(one, &[DeviceReading { percent: Some(59), ..later }]));
