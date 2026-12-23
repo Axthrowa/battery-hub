@@ -47,6 +47,10 @@ describe("the user's own order", () => {
     expect(withOrder(["a", "x", "b", "c"], ["a", "b", "c", "n"], ["n", "a", "c"], [])).toEqual(["n", "x", "b", "a", "c"]);
   });
 
+  it("gives no place to a card that vanished while dragging", () => {
+    expect(withOrder([], ["a", "b", "c"], ["x", "c", "a", "b"], [])).toEqual(["c", "a", "b"]);
+  });
+
   it("drops the absent ones first when the list is full", () => {
     const gone = Array.from({ length: 64 }, (_, i) => `d${i}`);
     expect(withOrder(gone, ["a", "b"], ["b", "a"], [])).toEqual(["b", "a"]);

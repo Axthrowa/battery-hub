@@ -58,8 +58,10 @@ export function withOrder(
   let next = [...new Set([...order, ...all])].filter(Boolean);
   // Devices that are long gone must not take the room of those that are here.
   if (next.length > ARRANGE_LIMIT) next = next.filter((id) => all.includes(id)).slice(0, ARRANGE_LIMIT);
+  const known = new Set(next);
   for (const isPinned of [true, false]) {
-    const group = shown.filter((id) => id && pinned.includes(id) === isPinned);
+    // A card can vanish while it is dragged.
+    const group = shown.filter((id) => known.has(id) && pinned.includes(id) === isPinned);
     const places = new Set(group);
     let taken = 0;
     next = next.map((id) => (places.has(id) ? group[taken++] : id));
