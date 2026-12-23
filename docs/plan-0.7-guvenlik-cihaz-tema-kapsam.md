@@ -223,7 +223,7 @@ Başlamadan önce:
 
 **İsteğe bağlı, en son: firmware**
 
-13. **Gerçek bir G HUB güncellemesi. Cihaza firmware yazar; geri alınamaz.** Yalnızca bu güncellemeyi zaten istiyorsan yap, sırf deneme için hiç yapma. "Firmware'i güncelle" ve "Eminim, güncelle" düğmeleriyle Battery Hub, G HUB'a başlatma komutunu (`SET /dfu/start`) gönderir; G HUB da firmware'i fareye, alıcının güncellemesi varsa alıcıya da yazar. Eski sürüme dönmenin buradan bir yolu yok; yarıda kalan bir yükleme cihazı kullanılamaz bırakabilir.
+13. **Gerçek bir G HUB güncellemesi. Cihaza firmware yazar; geri alınamaz.** Yalnızca bu güncellemeyi zaten istiyorsan yap, sırf deneme için hiç yapma. "Firmware'i güncelle" düğmesinden sonra açılan Windows penceresinde "Tamam" denince Battery Hub, G HUB'a başlatma komutunu (`SET /dfu/start`) gönderir; G HUB da firmware'i fareye, alıcının güncellemesi varsa alıcıya da yazar. Eski sürüme dönmenin buradan bir yolu yok; yarıda kalan bir yükleme cihazı kullanılamaz bırakabilir.
     - Önce cihaz ayarları penceresinde yazan yüklü sürümü not et.
     - Ön koşullar: pil dolu; G HUB kablo istiyorsa kablo takılı; G HUB ile Battery Hub açık ve cihaz ayarları penceresi açık kalacak; bilgisayar uykuya geçmeyecek; güncelleme boyunca fare çalışmayabileceği için başka bir fare ya da klavye hazır.
     - Güncelleme bitene kadar kabloyu ve alıcıyı çıkarma, bilgisayarı kapatma, G HUB'ı kapatma, Battery Hub'ı yeniden başlatma, `--json` ve `--scan-devices` çalıştırma.

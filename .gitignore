@@ -30,3 +30,6 @@ dist-ssr
 src-tauri/report-webhook.url
 src-tauri/report-relay.url
 src-tauri/tauri.ci-sign.conf.json
+
+# Private signing keys (tauri signer generate); the .pub halves are tracked
+*.key

@@ -15,9 +15,9 @@ before publishing details.
 
 ## Supported versions
 
-Only the newest published release gets security fixes. Installed copies
-update themselves (Settings → General → Updates); a portable copy has to be
-replaced by hand.
+Only the newest published release gets security fixes. Installed copies offer
+the update and install it when you agree (Settings → General → Updates); a
+portable copy has to be replaced by hand.
 
 | Version | Supported |
 | --- | --- |

@@ -37,7 +37,11 @@ releases and cannot find updates; they have to be replaced by hand once.
 One-time setup:
 
 1. Generate the updater key on your own machine and choose its password:
-   `npx tauri signer generate -w %USERPROFILE%\.tauri\battery-hub.key`.
+
+   ```powershell
+   npx tauri signer generate -w "$env:USERPROFILE\.tauri\battery-hub.key"
+   ```
+
    Put the contents of the `.key.pub` file into `plugins.updater.pubkey` in
    `src-tauri/tauri.conf.json`. Back up the private key: without it, no
    installed copy will ever accept another update.
@@ -53,6 +57,30 @@ One-time setup:
    (the relay address ending in `/report`, see
    `scripts/report-relay/README.md`) and `RELEASES_TOKEN` (the token above).
    When the token expires, the release step fails until a new one is stored.
+4. Set up the catalog key (below).
+
+### Catalog key
+
+The device-location catalog and the battery-query rules have a signing key of
+their own. While `src-tauri/keys/catalog.pub` says `UNSET`, the app reads
+neither file and the release leaves out their `.catalog.sig` files with a
+warning. To switch it on:
+
+1. Generate the key on your own machine and choose its password:
+
+   ```powershell
+   npx tauri signer generate -w "$env:USERPROFILE\.tauri\battery-hub-catalog.key"
+   ```
+
+   Do not reuse the updater key; a test refuses it.
+2. Add the environment secrets `CATALOG_SIGNING_PRIVATE_KEY` (the private key
+   file's contents) and `CATALOG_SIGNING_PRIVATE_KEY_PASSWORD` to `release`.
+3. Replace the line in `src-tauri/keys/catalog.pub` with the contents of the
+   `.key.pub` file, commit, and release. A key in that file without the secret,
+   or with one that does not belong to it, fails the release.
+
+Back up the private key: installed copies accept these files from no other, so
+a new key reaches them only with an app update.
 
 ### Release token
 
@@ -323,7 +351,28 @@ run `Kur.cmd`. It installs to `%LOCALAPPDATA%\Programs\Battery Hub` (from
 0.4.0; data stays in `%LOCALAPPDATA%\Battery Hub`), creates the Start
 Menu entry and the Add/Remove Programs entry, and drops `Kaldir.cmd` next to
 the binary for uninstalling. Neither script touches `devices.json` or the
-settings store.
+settings store, except that uninstalling asks whether to delete them too.
+
+Both `.cmd` files stop with a message unless the signature is `Valid`:
+`Kur.cmd` checks `install.ps1`, `uninstall.ps1`, `battery-hub.exe` and
+`WebView2Loader.dll` (all before the running app is stopped; the exe, the dll
+and `uninstall.ps1` are checked again as the copies that get installed),
+`Kaldir.cmd` checks `uninstall.ps1`. So the package needs `install.ps1` and
+`uninstall.ps1` signed too (`scripts\sign-portable.ps1 -ExePath` takes any file), and the signing
+certificate has to be trusted on the PC where it runs: the self-signed
+`CN=Axthrowa` certificate reports `UnknownError`/`NotTrusted` anywhere it has
+not been imported, and users get the stop message. A user who built the files
+themselves runs `Kur.cmd /yerel` (or `Kaldir.cmd /yerel`), which skips the
+checks; a downloaded package is downloaded again from the release page
+instead. `Kaldir.cmd` itself cannot carry a signature (a `.cmd` has none).
+`battery-hub.exe` and `uninstall.ps1` must be signed with the same certificate
+as `install.ps1`, and `WebView2Loader.dll` by Microsoft Corporation; a valid
+signature of anyone else is refused. When the certificate is not yet known to
+the PC, PowerShell asks whether to run the script (the default is no; "run once" asks again on the next run);
+`Kur.cmd` says so before the call. A failed install leaves the previous
+installation as it was and starts the app again if it was running; if a file
+cannot be put back, the script names it and leaves the app closed. After
+`Kur.cmd /yerel`, the Add/Remove Programs entry calls `Kaldir.cmd /yerel`.
 
 SAC asks its cloud service per file, so anything freshly built is refused until
 the verdict lands — observed at three to four minutes, and worth waiting twenty
@@ -381,8 +430,11 @@ python scripts\hid-probe.py          # the Aula battery + uuid frame
 
 ## Device-location catalog
 
-`catalog/device-locations.json` is signed with the updater key and attached to
-every release as `device-locations.json` + `.sig` (release workflow, x64 job).
+Once the [catalog key](#catalog-key) is set up, `catalog/device-locations.json`
+is signed with it and attached to every release as `device-locations.json` +
+`.catalog.sig` (release workflow, x64 job); until then the app does not read
+the file. The release also carries a `.sig` by the updater key, for older app
+versions.
 To publish new entries, save the `battery-hub-learned-device-*.json` files from
 the Discord channel into one folder and run
 
@@ -392,18 +444,21 @@ python scripts/build_locations.py path/to/shared --write    # add and raise vers
 ```
 
 An entry is proposed only when at least 3 different senders shared the same
-location and 3 in 4 of the senders for that device agree; a device already in
-the catalog is never changed. Read the printed review, check the diff, and
-release. The app refuses a lower version than
-the one it already has, and any field it does not know.
+location and 3 in 4 of the senders for that device agree; a sender is a
+network, not a person (`scripts/report-relay/README.md`). The catalog holds
+vendor usage pages only (`0xFF00` and up), and a device already in it is never
+changed. Read the printed review, check the
+diff, and release. The app refuses a file older than the one shipped with it or the last
+one it read, and any field it does not know.
 
 ## Battery-query rules
 
 `catalog/device-queries.json` holds battery queries for models no reader
-covers yet, as data (`src-tauri/src/devices/rules.rs`). It is signed and
-published beside the catalog (`device-queries.json` + `.sig`), checked by the
-app once a day, and follows the same trust rules: updater key, no unknown
-fields, no lower version. Add a rule, raise `version` by one, and release:
+covers yet, as data (`src-tauri/src/devices/rules.rs`). Once the catalog key is
+set up, it is signed and published beside the catalog (`device-queries.json` +
+`.catalog.sig`), checked by the app once a day, and follows the same trust
+rules: catalog key, no unknown fields, no older file. Add a rule, raise
+`version` by one, and release:
 
 ```json
 {

@@ -74,6 +74,8 @@ function ChargingBolt({ color, title }: { color: string; title?: string }) {
 }
 
 interface DeviceCardProps {
+  /** The card's identity, by which it is moved. */
+  id: string;
   device: DeviceReading;
   index: number;
   chargingLabel: string;
@@ -137,6 +139,7 @@ interface DeviceCardProps {
 export function DeviceCard({
   device,
   index,
+  id,
   chargingLabel,
   fullLabel,
   offlineLabel,
@@ -285,6 +288,8 @@ export function DeviceCard({
     <article
       ref={frame}
       aria-labelledby={nameId}
+      aria-keyshortcuts={id ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
+      data-card={id}
       className={`device-card card-enter group${backdrop ? " has-image" : ""}${cutout ? " has-cutout" : ""}`}
       data-state={!online ? (device.present ? "detected" : "offline") : device.full ? "full" : device.charging ? "charging" : isLow(device) ? "low" : "normal"}
       style={{

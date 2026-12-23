@@ -26,6 +26,7 @@ mod mqtt;
 mod net;
 mod notify;
 mod poll;
+mod public_id;
 mod push;
 mod remote_catalog;
 mod remote_queries;
@@ -35,6 +36,8 @@ mod shortcut;
 mod store;
 mod tray;
 mod tray_battery;
+#[cfg(windows)]
+mod trust;
 mod unelevate;
 mod firmware;
 mod update_card;
@@ -347,6 +350,7 @@ pub fn run() {
             commands::set_device_read_only,
             commands::assistant_status,
             commands::assistant_retry,
+            report::device_report_preview,
             report::create_device_report,
             report::send_device_report,
             report::device_report_can_send,
@@ -355,6 +359,7 @@ pub fn run() {
             notify::snooze_alerts,
             notify::snoozed_until,
             backup::export_backup,
+            backup::preview_backup,
             backup::import_backup,
             mqtt::test_mqtt,
             samples::long_history,
@@ -419,6 +424,9 @@ pub fn run() {
             // Let close proceed so WebView2 is destroyed. Process stays via prevent_exit.
             WindowEvent::CloseRequested { .. } => {
                 WINDOW_READY.store(false, Ordering::Release);
+                if window.label() == "main" {
+                    firmware::withdraw_question();
+                }
             }
             WindowEvent::Destroyed => {
                 WINDOW_READY.store(false, Ordering::Release);
@@ -441,6 +449,10 @@ pub fn run() {
             {
                 std::process::exit(0);
             }
+
+            // Asked for before the first line of this start is logged: the log
+            // starts anew with this install's first salt.
+            let _ = public_id::first_salt();
 
             #[cfg(desktop)]
             {
@@ -483,6 +495,7 @@ pub fn run() {
             load_settings_from_store(app.handle(), &state);
             load_charge_history(app.handle(), &state);
             samples::load(app.handle(), &state, now_ms());
+            mqtt::note_old_topics(app.handle(), &state);
             hud::apply(app.handle(), store::stored_hud_config(app.handle()));
             let stored_shortcut = store::stored_setting(app.handle(), "globalShortcut");
             shortcut::apply_stored(app.handle(), &state, stored_shortcut.as_deref());

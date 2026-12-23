@@ -33,6 +33,9 @@ pub(crate) enum Secret {
     WebhookSigning,
     /// The MQTT broker's password (`mqtt`).
     MqttPassword,
+    /// What device ids are hashed with (`public_id`). The app makes it itself;
+    /// the WebView has no name for it.
+    PublicIdSalt,
 }
 
 impl Secret {
@@ -58,6 +61,7 @@ impl Secret {
             Self::WebhookUrl => "Battery Hub/webhook-url",
             Self::WebhookSigning => "Battery Hub/webhook-secret",
             Self::MqttPassword => "Battery Hub/mqtt-password",
+            Self::PublicIdSalt => "Battery Hub/public-id-salt",
         }
     }
 
@@ -74,6 +78,7 @@ impl Secret {
             Self::WebhookUrl => crate::webhook::valid_targets(value),
             Self::WebhookSigning => (16..=128).contains(&value.len()) && value.chars().all(|c| c.is_ascii_graphic()),
             Self::MqttPassword => (1..=256).contains(&value.len()) && !value.chars().any(char::is_control),
+            Self::PublicIdSalt => false,
         }
     }
 }
@@ -115,26 +120,49 @@ pub(crate) fn write_secret(secret: Secret, value: Option<&str>) -> Result<(), St
     }
 }
 
-#[cfg(windows)]
+/// The stored value, or `None` when there is none or it cannot be read.
 pub(crate) fn read_secret(secret: Secret) -> Option<String> {
+    find_secret(secret).ok().flatten().filter(|v| !v.is_empty())
+}
+
+/// "There is no such entry" is an answer; any other failure says nothing about
+/// what is stored.
+#[cfg(windows)]
+fn not_found_is_none(err: &windows::core::Error) -> Result<Option<String>, String> {
+    if err.code() == windows::Win32::Foundation::ERROR_NOT_FOUND.to_hresult() {
+        Ok(None)
+    } else {
+        Err(err.to_string())
+    }
+}
+
+/// The stored value: `Ok(None)` only when Windows says there is no such entry,
+/// "" for one that is empty or not text.
+#[cfg(windows)]
+pub(crate) fn find_secret(secret: Secret) -> Result<Option<String>, String> {
     use windows::core::PCWSTR;
     use windows::Win32::Security::Credentials::{CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC};
     let target = wide(secret.target());
     let mut found: *mut CREDENTIALW = std::ptr::null_mut();
     // SAFETY: `target` is NUL-terminated; `found` is a valid out-pointer.
-    unsafe { CredReadW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None, &mut found) }.ok()?;
-    if found.is_null() {
-        return None;
+    match unsafe { CredReadW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None, &mut found) } {
+        Ok(()) if !found.is_null() => {}
+        Ok(()) => return Err("Credential Manager gave nothing back.".into()),
+        Err(err) => return not_found_is_none(&err),
     }
     // SAFETY: CredReadW succeeded, so `found` points to a CREDENTIALW whose blob holds CredentialBlobSize bytes; it is copied, then freed once and not used again.
     let value = unsafe {
         let credential = &*found;
-        let bytes = std::slice::from_raw_parts(credential.CredentialBlob, credential.CredentialBlobSize as usize);
-        let text = String::from_utf8(bytes.to_vec()).ok();
+        let text = if credential.CredentialBlob.is_null() {
+            String::new()
+        } else {
+            let bytes = std::slice::from_raw_parts(credential.CredentialBlob, credential.CredentialBlobSize as usize);
+            String::from_utf8(bytes.to_vec()).unwrap_or_default()
+        };
         CredFree(found.cast());
         text
     };
-    value.filter(|v| !v.is_empty())
+    Ok(Some(value))
 }
 
 #[cfg(not(windows))]
@@ -143,8 +171,8 @@ pub(crate) fn write_secret(_secret: Secret, _value: Option<&str>) -> Result<(), 
 }
 
 #[cfg(not(windows))]
-pub(crate) fn read_secret(_secret: Secret) -> Option<String> {
-    None
+pub(crate) fn find_secret(_secret: Secret) -> Result<Option<String>, String> {
+    Ok(None)
 }
 
 /// Which alert a phone message is for; each can be switched on or off.
@@ -163,8 +191,8 @@ pub(crate) enum Request {
     Pushover { form: Vec<(&'static str, String)> },
 }
 
-/// Where a self-hosted ntfy lives; only http(s) addresses are accepted.
-/// The same rules as a webhook address: http(s), a host, no `user:pass@`.
+/// Where a self-hosted ntfy lives. The same rules as a webhook address:
+/// https, or http on this network, a host, no `user:pass@`.
 pub(crate) fn valid_server(server: &str) -> bool {
     crate::webhook::valid_url(server)
 }
@@ -180,12 +208,13 @@ pub(crate) fn request(
 ) -> Result<Request, String> {
     // A low battery and a reminder want attention; a full charge does not.
     let urgent = matches!(event, PushEvent::Low);
+    let (title, body) = (crate::public_id::mask_addresses(title), crate::public_id::mask_addresses(body));
     match channel {
         "ntfy" => {
             let topic = secrets(Secret::NtfyTopic).ok_or("No ntfy topic is set.")?;
             let server = if server.trim().is_empty() { DEFAULT_NTFY_SERVER } else { server.trim() };
             if !valid_server(server) {
-                return Err("The ntfy server must be an http:// or https:// address.".into());
+                return Err(format!("{}: {}", crate::net::host_of(server), crate::webhook::REFUSED));
             }
             Ok(Request::Ntfy {
                 url: server.trim_end_matches('/').to_string(),
@@ -205,8 +234,8 @@ pub(crate) fn request(
                 form: vec![
                     ("token", token),
                     ("user", user),
-                    ("title", title.to_string()),
-                    ("message", body.to_string()),
+                    ("title", title),
+                    ("message", body),
                     ("priority", if urgent { "1" } else { "0" }.to_string()),
                 ],
             })
@@ -217,18 +246,20 @@ pub(crate) fn request(
 
 fn post(request: Request) -> Result<(), String> {
     crate::net::allowed()?;
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .user_agent(format!("BatteryHub/{}", env!("CARGO_PKG_VERSION")))
-        // A 307/308 would resend the topic or the Pushover keys elsewhere.
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| e.to_string())?;
-    let response = match request {
-        Request::Ntfy { url, body } => client.post(url).json(&body).send(),
-        Request::Pushover { form } => client.post(PUSHOVER_URL).form(&form).send(),
-    }
-    .map_err(|e| e.to_string())?;
+    let url = match &request {
+        Request::Ntfy { url, .. } => url,
+        Request::Pushover { .. } => PUSHOVER_URL,
+    };
+    let client = crate::net::client_for(url, Duration::from_secs(15))?;
+    deliver(&client, request)
+}
+
+fn deliver(client: &reqwest::blocking::Client, request: Request) -> Result<(), String> {
+    let (host, request) = match request {
+        Request::Ntfy { url, body } => (crate::net::host_of(&url), client.post(url).json(&body)),
+        Request::Pushover { form } => (crate::net::host_of(PUSHOVER_URL), client.post(PUSHOVER_URL).form(&form)),
+    };
+    let response = request.send().map_err(|e| format!("{host}: {}", crate::net::redacted(e)))?;
     if response.status().is_success() {
         Ok(())
     } else {
@@ -270,6 +301,8 @@ pub(crate) struct SecretStatus {
     pushover_user: bool,
     api_token: bool,
     webhook_url: bool,
+    /// A stored smart-plug address is not called (`webhook::valid_url`).
+    webhook_refused: bool,
     webhook_secret: bool,
     mqtt_password: bool,
 }
@@ -277,12 +310,14 @@ pub(crate) struct SecretStatus {
 /// Which secrets are stored, without their values.
 #[tauri::command]
 pub(crate) fn push_secret_status() -> SecretStatus {
+    let webhook = read_secret(Secret::WebhookUrl);
     SecretStatus {
         ntfy_topic: read_secret(Secret::NtfyTopic).is_some(),
         pushover_token: read_secret(Secret::PushoverToken).is_some(),
         pushover_user: read_secret(Secret::PushoverUser).is_some(),
         api_token: read_secret(Secret::ApiToken).is_some(),
-        webhook_url: read_secret(Secret::WebhookUrl).is_some(),
+        webhook_url: webhook.is_some(),
+        webhook_refused: webhook.is_some_and(|stored| crate::webhook::any_refused(&stored)),
         webhook_secret: read_secret(Secret::WebhookSigning).is_some(),
         mqtt_password: read_secret(Secret::MqttPassword).is_some(),
     }
@@ -300,7 +335,7 @@ pub(crate) fn set_push_secret(name: String, value: String) -> Result<(), String>
         return Err(match secret {
             Secret::NtfyTopic => "A topic is 1–64 letters, digits, '-' or '_'.".into(),
             Secret::ApiToken => "A token is 16–64 letters, digits, '-' or '_'.".into(),
-            Secret::WebhookUrl => "Enter one to five http:// or https:// addresses, one per line.".into(),
+            Secret::WebhookUrl => crate::webhook::ENTER.into(),
             Secret::WebhookSigning => "A signing secret is 16–128 characters, no spaces.".into(),
             Secret::MqttPassword => "A password is 1–256 characters.".into(),
             _ => "Pushover keys are 30 letters and digits.".into(),
@@ -335,6 +370,23 @@ mod tests {
         assert!(!super::valid_server("https://"));
     }
 
+    #[test]
+    fn a_plain_ntfy_server_only_on_this_network() {
+        assert!(valid_server("http://ntfy.lan"));
+        assert!(!valid_server("http://ntfy.example.com"));
+        let err = request("ntfy", "http://ntfy.example.com/private", secrets, PushEvent::Test, "t", "b").unwrap_err();
+        assert!(err.contains("ntfy.example.com") && err.contains("https://") && !err.contains("private"), "{err}");
+    }
+
+    #[test]
+    fn a_failed_message_names_the_host_only() {
+        let server = format!("http://127.0.0.1:{}/private", crate::net::tests::closed_port());
+        let built = request("ntfy", &server, secrets, PushEvent::Test, "t", "b").unwrap();
+        let client = reqwest::blocking::Client::builder().no_proxy().build().unwrap();
+        let err = deliver(&client, built).unwrap_err();
+        assert!(err.contains("127.0.0.1") && !err.contains("private"), "{err}");
+    }
+
     use super::*;
 
     fn secrets(secret: Secret) -> Option<String> {
@@ -342,7 +394,7 @@ mod tests {
             Secret::NtfyTopic => "bh-test-topic".into(),
             Secret::PushoverToken => "a".repeat(30),
             Secret::PushoverUser => "u".repeat(30),
-            Secret::ApiToken | Secret::WebhookUrl | Secret::WebhookSigning | Secret::MqttPassword => return None,
+            Secret::ApiToken | Secret::WebhookUrl | Secret::WebhookSigning | Secret::MqttPassword | Secret::PublicIdSalt => return None,
         })
     }
 
@@ -365,6 +417,26 @@ mod tests {
         };
         assert!(form.contains(&("priority", "0".into())));
         assert!(form.iter().any(|(k, v)| *k == "token" && v.len() == 30));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_a_missing_entry_reads_as_none() {
+        use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_NOT_FOUND, ERROR_NO_SUCH_LOGON_SESSION};
+        assert_eq!(not_found_is_none(&ERROR_NOT_FOUND.to_hresult().into()), Ok(None));
+        for code in [ERROR_ACCESS_DENIED, ERROR_NO_SUCH_LOGON_SESSION] {
+            assert!(not_found_is_none(&code.to_hresult().into()).is_err(), "{code:?}");
+        }
+    }
+
+    #[test]
+    fn an_address_in_a_name_stays_on_this_pc() {
+        for channel in ["ntfy", "pushover"] {
+            let built = request(channel, "", secrets, PushEvent::Low, "Pad 00:11:22:33:44:55", "Pad001122334455: %12").unwrap();
+            let text = format!("{built:?}");
+            assert!(!crate::public_id::tests::squeezed(&text).contains("001122334455"), "{text}");
+            assert!(text.contains("%12"), "{text}");
+        }
     }
 
     #[test]

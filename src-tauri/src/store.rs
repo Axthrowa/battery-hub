@@ -145,11 +145,18 @@ pub(crate) fn stored_api_config(app: &AppHandle) -> crate::api::ApiConfig {
     }
 }
 
+/// The keys `migrate_secrets` moves, and where to. A backup drops the same
+/// ones (`backup`), so neither side can know a key the other does not.
+pub(crate) const OLD_SECRETS: [(&str, crate::push::Secret); 2] = [
+    ("apiToken", crate::push::Secret::ApiToken),
+    ("webhookUrl", crate::push::Secret::WebhookUrl),
+];
+
 /// Up to 0.3.x the API token and the webhook address sat in settings.json in
 /// plain text. Move them into Credential Manager once and drop them from the
 /// file; a value already stored there wins.
 pub(crate) fn migrate_secrets(app: &AppHandle) {
-    use crate::push::{read_secret, write_secret, Secret};
+    use crate::push::{read_secret, write_secret};
     let Ok(store) = app.store(SETTINGS_STORE_FILE) else {
         return;
     };
@@ -160,7 +167,7 @@ pub(crate) fn migrate_secrets(app: &AppHandle) {
         return;
     };
     let mut changed = false;
-    for (key, secret) in [("apiToken", Secret::ApiToken), ("webhookUrl", Secret::WebhookUrl)] {
+    for (key, secret) in OLD_SECRETS {
         let Some(old) = object.get(key).and_then(|v| v.as_str()).map(|v| v.trim().to_string()) else {
             continue;
         };
@@ -285,6 +292,7 @@ pub(crate) fn flush_state(app: &AppHandle, reason: &str) -> bool {
     if shared.shutting_down.swap(true, Ordering::AcqRel) {
         return false;
     }
+    crate::firmware::withdraw_question();
 
     // Device thumbnails are recoverable Windows metadata, not session state.
     // Keeping base64 images here would make every graceful shutdown rewrite a

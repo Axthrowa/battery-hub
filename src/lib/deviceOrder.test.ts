@@ -1,6 +1,6 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import { describe, expect, it } from "vitest";
-import { arrangeCards, sanitizePinned, togglePinned, withHidden, withoutHidden } from "./deviceOrder";
+import { arrangeCards, inOrder, moveTo, sanitizePinned, togglePinned, withHidden, withOrder, withoutHidden } from "./deviceOrder";
 
 const id = (card: string) => card;
 
@@ -18,6 +18,42 @@ describe("arrangeCards", () => {
 
   it("does not treat inherited object keys as hidden", () => {
     expect(arrangeCards(["toString", "constructor"], id, [], {}).hidden).toEqual([]);
+  });
+});
+
+describe("the user's own order", () => {
+  it("is followed inside the pinned cards and inside the rest", () => {
+    const { shown } = arrangeCards(["a", "b", "c", "d", "e"], id, ["b", "d"], {}, ["e", "d", "a", "b"]);
+    expect(shown).toEqual(["d", "b", "e", "a", "c"]);
+  });
+
+  it("leaves new cards at the end, as they came", () => {
+    expect(inOrder(["new", "b", "newer", "a"], id, ["a", "gone", "b"])).toEqual(["a", "b", "new", "newer"]);
+  });
+
+  it("puts a card where the other one is, both ways", () => {
+    expect(moveTo(["a", "b", "c", "d"], "a", "c")).toEqual(["b", "c", "a", "d"]);
+    expect(moveTo(["a", "b", "c", "d"], "d", "b")).toEqual(["a", "d", "b", "c"]);
+  });
+
+  it("leaves pinned, hidden and absent cards their places", () => {
+    const all = ["a", "b", "c", "d"];
+    // d is pinned, and a dragged over c.
+    const order = withOrder([], all, ["d", "b", "c", "a"], ["d"]);
+    expect(order).toEqual(["b", "c", "a", "d"]);
+    expect(arrangeCards(all, id, ["d"], {}, order).shown).toEqual(["d", "b", "c", "a"]);
+    expect(arrangeCards(all, id, [], {}, order).shown).toEqual(["b", "c", "a", "d"]);
+    // x is away, b hidden, and n new.
+    expect(withOrder(["a", "x", "b", "c"], ["a", "b", "c", "n"], ["n", "a", "c"], [])).toEqual(["n", "x", "b", "a", "c"]);
+  });
+
+  it("gives no place to a card that vanished while dragging", () => {
+    expect(withOrder([], ["a", "b", "c"], ["x", "c", "a", "b"], [])).toEqual(["c", "a", "b"]);
+  });
+
+  it("drops the absent ones first when the list is full", () => {
+    const gone = Array.from({ length: 64 }, (_, i) => `d${i}`);
+    expect(withOrder(gone, ["a", "b"], ["b", "a"], [])).toEqual(["b", "a"]);
   });
 });
 

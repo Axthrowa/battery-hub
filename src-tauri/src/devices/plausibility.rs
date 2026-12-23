@@ -110,9 +110,21 @@ fn judge(device: &mut DeviceReading, window: &VecDeque<Sample>) {
     }
 }
 
-/// Score every level in the snapshot. `record` adds this poll to each
-/// device's window; interim snapshots are judged without counting twice.
-pub fn apply(snapshot: &mut DeviceSnapshot, record: bool) {
+/// Which reading a snapshot is.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Round {
+    /// Not finished: it has no charge state yet and is judged on the window of
+    /// the last full poll.
+    Interim,
+    /// Only some devices were asked. A level that changed is judged, but none is
+    /// counted: a remembered one would be proof of itself.
+    Between,
+    /// Every device was asked, and its level joins the device's window.
+    Full,
+}
+
+/// Score every level in the snapshot.
+pub fn apply(snapshot: &mut DeviceSnapshot, round: Round) {
     let mut history = match history().lock() {
         Ok(history) => history,
         Err(poisoned) => poisoned.into_inner(),
@@ -127,12 +139,11 @@ pub fn apply(snapshot: &mut DeviceSnapshot, record: bool) {
             on_cable: device.charging || device.full,
         };
         // Another source's level is no step from this device's last one.
-        let record = record && !device.unasked;
+        let record = round == Round::Full && !device.unasked;
         let window = history.entry(key(device)).or_default();
-        // An interim snapshot has no charge state yet, so its level is not
-        // added: it is judged on the window of the last complete poll.
         let mut view = window.clone();
-        if record {
+        let moved = round == Round::Between && !device.unasked && view.back().is_some_and(|last| last.percent != percent);
+        if record || moved {
             view.push_back(sample);
             while view.len() > WINDOW {
                 view.pop_front();
@@ -187,13 +198,31 @@ mod tests {
     }
 
     #[test]
+    fn a_level_between_full_polls_is_judged_but_not_counted() {
+        let poll = |percent, round| {
+            let mut device = reading(Trust::Proven);
+            device.percent = Some(percent);
+            device.history_key = Some("between-full-polls".into());
+            let mut snapshot = crate::devices::merge::snapshot_from_readings(vec![device]);
+            apply(&mut snapshot, round);
+            snapshot.devices[0].doubts.contains(&DOUBT_JUMP)
+        };
+        assert!(!poll(45, Round::Full));
+        for _ in 0..5 {
+            assert!(poll(1, Round::Between), "a fall is no more believed for being repeated");
+        }
+        assert!(!poll(45, Round::Between));
+        assert!(poll(1, Round::Full));
+    }
+
+    #[test]
     fn a_stand_in_level_leaves_no_jump_behind() {
         let poll = |percent, unasked| {
             let mut device = DeviceReading::ok(Brand::new("logitech"), "stand-in jump test", "2.4 GHz", percent, false);
             device.unasked = unasked;
             let primary = crate::devices::BatteryReading::from(&device);
             let mut snapshot = DeviceSnapshot { devices: vec![device], online: Vec::new(), updated_at_ms: 0, primary };
-            apply(&mut snapshot, true);
+            apply(&mut snapshot, Round::Full);
             snapshot.devices.remove(0)
         };
         assert!(!poll(18, false).unverified);

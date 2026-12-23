@@ -391,6 +391,14 @@ mod win {
         classic
     }
 
+    /// Whether two scans found the same, whenever they ran.
+    fn same_inventory(before: &[DeviceReading], now: &[DeviceReading]) -> bool {
+        let told = |devices: &[DeviceReading]| -> Vec<_> {
+            devices.iter().map(|device| serde_json::to_value(DeviceReading { updated_at_ms: 0, ..device.clone() }).ok()).collect()
+        };
+        told(before) == told(now)
+    }
+
     /// Return the latest complete Windows Bluetooth inventory immediately.
     /// A stale result starts one background enumeration; concurrent refreshes
     /// reuse the same worker instead of stacking minute-long WinRT calls.
@@ -414,18 +422,20 @@ mod win {
                     // A panic must not leave in_flight set forever. Keep the
                     // previous complete result if enumeration fails.
                     let fresh = std::panic::catch_unwind(enumerate_bluetooth);
-                    let completed = fresh.is_ok();
+                    let changed;
                     {
                         let mut cache = bluetooth_cache()
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        changed = fresh.as_ref().is_ok_and(|devices| !same_inventory(&cache.devices, devices));
                         if let Ok(devices) = fresh {
                             cache.devices = devices;
                         }
                         cache.finished_at = Some(Instant::now());
                         cache.in_flight = false;
                     }
-                    if completed {
+                    // The same list again is no reason to read every device again.
+                    if changed {
                         let notifier = bluetooth_update_notifier()
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -450,9 +460,21 @@ mod win {
     #[cfg(test)]
     mod tests {
         use super::{
-            canonical_bluetooth_id, image_mime, should_start_bluetooth_scan, BLUETOOTH_CACHE_TTL,
+            canonical_bluetooth_id, image_mime, same_inventory, should_start_bluetooth_scan, BLUETOOTH_CACHE_TTL,
         };
+        use crate::devices::{Brand, DeviceReading};
         use std::time::{Duration, Instant};
+
+        #[test]
+        fn only_a_changed_inventory_asks_for_a_poll() {
+            let speaker = DeviceReading::ok(Brand::new("soundcore"), "Speaker", "Bluetooth", 60, false);
+            let later = DeviceReading { updated_at_ms: speaker.updated_at_ms + 30_000, ..speaker.clone() };
+            let one = std::slice::from_ref(&speaker);
+            assert!(same_inventory(one, std::slice::from_ref(&later)));
+            assert!(!same_inventory(one, &[]));
+            assert!(!same_inventory(one, &[DeviceReading { ok: false, ..later.clone() }]));
+            assert!(!same_inventory(one, &[DeviceReading { percent: Some(59), ..later }]));
+        }
 
         #[test]
         fn bluetooth_inventory_runs_single_flight_and_respects_cache_age() {
@@ -661,6 +683,8 @@ fn stable_id_hash(value: &str) -> u64 {
     hash
 }
 
+/// Leaves this PC as it is (`public_id`), so it may only hold hashes of the
+/// container, the serial number or the path, never one of those itself.
 fn usb_device_id(
     vendor_id: u16,
     product_id: u16,
@@ -805,6 +829,19 @@ mod tests {
             usb_device_id(0x3151, 0x5007, Some(7), "mi_00"),
             usb_device_id(0x3151, 0x5007, Some(8), "mi_00")
         );
+    }
+
+    #[test]
+    fn a_receiver_goes_out_under_its_own_id_and_holds_only_hashes() {
+        let instance = "serial:001122334455";
+        let by_container = usb_device_id(0x046d, 0xc54d, Some(0x0011_2233_4455_66aa), instance);
+        let by_instance = usb_device_id(0x046d, 0xc54d, None, instance);
+        assert_eq!(by_container, "receiver:046d:c54d:container:00112233445566aa");
+        assert_eq!(by_instance, format!("receiver:046d:c54d:{}", stable_id_hash(instance)));
+        for id in [by_container, by_instance] {
+            let key = format!("id:{id}:Mouse");
+            assert_eq!(crate::public_id::public_key_of(&key), key);
+        }
     }
 
     #[test]

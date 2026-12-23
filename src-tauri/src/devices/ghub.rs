@@ -3,19 +3,21 @@
 //!
 //! G HUB's agent serves a WebSocket on `127.0.0.1:9010` (subprotocol `json`)
 //! that its own window uses. `GET /devices/list` names every device it has,
-//! `GET /battery/<id>/state` gives that device's level. Only `GET` is ever
-//! sent. This reads devices Battery Hub cannot ask itself (headsets G HUB
-//! holds, models without a reader) and it never competes with G HUB for the
-//! receiver. A direct HID++ reading of the same device ranks above it.
+//! `GET /battery/<id>/state` gives that device's level. Reading levels sends
+//! only these two. This reads devices Battery Hub cannot ask itself (headsets
+//! G HUB holds, models without a reader) and it never competes with G HUB for
+//! the receiver. A direct HID++ reading of the same device ranks above it.
 //!
 //! Firmware: `GET /dfu/info {entityIds}` says whether G HUB has an update for
 //! a device (state `STATE_READY`) and what blocks it (`BLOCKER_CONNECT_USB`,
-//! `BLOCKER_LOW_BATTERY`); `SET /dfu/start {entityIds}` has G HUB flash it,
-//! only when the user asks. G HUB does the flashing; this never writes firmware.
-//! While it flashes, no Logitech device is opened from here (`hid::pause`).
+//! `BLOCKER_LOW_BATTERY`). `SET /updates/check_now` has G HUB look for updates
+//! when the user presses that button. `SET /dfu/start {entityIds}` has G HUB
+//! flash the device, only after the user's yes in a Windows dialog
+//! (`crate::firmware`). No other message is sent. G HUB does the flashing; this
+//! never writes firmware. While it flashes, no Logitech device is opened from
+//! here (`hid::pause`).
 
 use std::net::{SocketAddr, TcpStream};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -171,6 +173,8 @@ pub fn read_all() -> Vec<DeviceReading> {
 pub struct Firmware {
     /// G HUB's id for the device, for `start_update`.
     pub entity_id: String,
+    /// The name G HUB shows for it, whatever name it was asked for by.
+    pub name: String,
     pub current: Option<String>,
     /// The version G HUB would install; set only while an update is ready.
     pub available: Option<String>,
@@ -183,13 +187,24 @@ pub struct Firmware {
     pub receiver_entity_id: Option<String>,
 }
 
+impl Firmware {
+    /// Whether this is the same update of the same device, receiver included.
+    pub fn same_update(&self, other: &Self) -> bool {
+        self.entity_id == other.entity_id
+            && self.name == other.name
+            && self.current == other.current
+            && self.available == other.available
+            && self.receiver_entity_id == other.receiver_entity_id
+    }
+}
+
 fn simple(name: &str) -> String {
     name.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase()
 }
 
-/// G HUB's id and firmware version for the device with this product id or
-/// display name; the first wireless reading may carry the receiver's id.
-fn matching(list: &Value, product_id: u16, name: &str) -> Option<(String, Option<String>)> {
+/// G HUB's id, name and firmware version for the device with this product id
+/// or display name; the first wireless reading may carry the receiver's id.
+fn matching(list: &Value, product_id: u16, name: &str) -> Option<(String, String, Option<String>)> {
     let wanted = simple(name);
     let devices = list.get("deviceInfos")?.as_array()?;
     let device = devices
@@ -203,7 +218,7 @@ fn matching(list: &Value, product_id: u16, name: &str) -> Option<(String, Option
         })?;
     let id = device.get("id")?.as_str()?.to_string();
     let current = device.pointer("/fwInfo/0/firmwareVersion").and_then(Value::as_str).map(str::to_string);
-    Some((id, current))
+    Some((id, text(device, "displayName"), current))
 }
 
 fn text(value: &Value, key: &str) -> String {
@@ -227,13 +242,14 @@ fn states(info: &Value, id: &str) -> Vec<(String, bool)> {
 
 /// The update state of `id` from a `/dfu/info` payload. A receiver being
 /// flashed counts as the device's own update, so the window goes on looking.
-fn firmware_from(info: &Value, id: &str, current: Option<String>) -> Firmware {
+fn firmware_from(info: &Value, id: &str, name: String, current: Option<String>) -> Firmware {
     let entry = info.pointer(&format!("/infoMap/{id}")).cloned().unwrap_or_default();
     let state = text(&entry, "state");
     let ready = |e: &Value| text(e, "state") == "STATE_READY";
     let receiver = entry.get("parentEntity").filter(|parent| ready(parent)).map(|parent| text(parent, "entityId"));
     Firmware {
         entity_id: id.to_string(),
+        name,
         current,
         available: Some(text(&entry, "version")).filter(|v| !v.is_empty() && ready(&entry)),
         blocker: text(&entry, "startBlocker"),
@@ -255,14 +271,14 @@ pub fn firmware(product_id: u16, name: &str, check: bool) -> Option<Firmware> {
     }
     get(&mut socket, "/devices/list")?;
     let list = answer(&mut socket, deadline, |p| p == "/devices/list")?;
-    let (id, current) = matching(&list, product_id, name)?;
+    let (id, shown, current) = matching(&list, product_id, name)?;
     send(&mut socket, "GET", "/dfu/info", json!({ "entityIds": [id], "includeReleaseNotes": true }))?;
     let info = answer(&mut socket, deadline, |p| p == "/dfu/info")?;
     let _ = socket.close(None);
     for (entity, running) in states(&info, &id) {
         hid::follow_update(LOGITECH_VID, &entity, running, FLASH_LIMIT);
     }
-    Some(firmware_from(&info, &id, current))
+    Some(firmware_from(&info, &id, shown, current))
 }
 
 /// Whether G HUB names a reason not to start, one this app does not know
@@ -320,23 +336,28 @@ fn start_paused(vendor_id: u16, updates: &[String], wait: Duration, start: impl 
     }
 }
 
-/// Has G HUB install the ready update of the device, and of its receiver when
-/// that has one too. Not started while G HUB names a blocker.
-pub fn start_update(product_id: u16, name: &str) -> Result<(), String> {
-    // One start at a time, from the look at the state on: a second one that
-    // overlaps would have its pause lifted when the first does not happen.
-    // Taken before any other lock, so never call this while holding one.
-    static STARTING: Mutex<()> = Mutex::new(());
-    let _starting = STARTING.lock().unwrap_or_else(|e| e.into_inner());
-    let status = firmware(product_id, name, false).ok_or("G HUB is not running or does not list this device")?;
+/// The update G HUB can install on the device now. An error while it has none
+/// or names a blocker.
+pub fn ready_update(product_id: u16, name: &str) -> Result<Firmware, String> {
+    ready(firmware(product_id, name, false))
+}
+
+fn ready(status: Option<Firmware>) -> Result<Firmware, String> {
+    let status = status.ok_or("G HUB is not running or does not list this device")?;
     if status.state != "STATE_READY" {
         return Err(format!("no update is ready ({})", status.state));
     }
     if blocked(&status.blocker) {
         return Err(format!("G HUB cannot start the update now ({})", status.blocker));
     }
-    let mut ids = vec![status.entity_id];
-    ids.extend(status.receiver_entity_id);
+    Ok(status)
+}
+
+/// Has G HUB install this update of the device, and of its receiver when that
+/// has one too. One at a time, which the caller sees to: a second one that
+/// overlaps would have its pause lifted when the first does not happen.
+pub fn start_update(update: &Firmware) -> Result<(), String> {
+    let ids: Vec<String> = std::iter::once(&update.entity_id).chain(&update.receiver_entity_id).cloned().collect();
     start_paused(LOGITECH_VID, &ids, lease::WAIT, || ask_to_start(&ids))
 }
 
@@ -375,7 +396,7 @@ mod tests {
             { "id": "dev00000000", "pid": 16573, "displayName": "PRO X2 SUPERSTRIKE",
               "fwInfo": [{ "firmwareVersion": "42.1.14" }] },
         ]});
-        let found = Some(("dev00000000".to_string(), Some("42.1.14".to_string())));
+        let found = Some(("dev00000000".to_string(), "PRO X2 SUPERSTRIKE".to_string(), Some("42.1.14".to_string())));
         assert_eq!(matching(&list, 0x40BD, "anything"), found);
         assert_eq!(matching(&list, 0xC54D, "PRO X2 SUPERSTRIKE Wireless"), found);
         assert_eq!(matching(&list, 0xC54D, "G502"), None);
@@ -387,14 +408,14 @@ mod tests {
             "entityId": "dev00000000", "state": "STATE_READY", "startBlocker": "BLOCKER_CONNECT_USB",
             "version": "42.2.3", "releaseNotes": "Fixes", "parentEntity": { "entityId": "rev0000", "state": "STATE_READY" }
         }}});
-        let firmware = firmware_from(&info, "dev00000000", Some("42.1.14".into()));
-        assert_eq!(firmware.available.as_deref(), Some("42.2.3"));
+        let firmware = firmware_from(&info, "dev00000000", "G502".into(), Some("42.1.14".into()));
+        assert_eq!((firmware.name.as_str(), firmware.available.as_deref()), ("G502", Some("42.2.3")));
         assert_eq!(firmware.blocker, "BLOCKER_CONNECT_USB");
         assert_eq!(firmware.receiver_entity_id.as_deref(), Some("rev0000"));
 
         let none = json!({ "infoMap": { "dev00000000": { "state": "STATE_NONE", "version": "",
             "parentEntity": { "entityId": "rev0000", "state": "STATE_NONE" } }}});
-        let firmware = firmware_from(&none, "dev00000000", None);
+        let firmware = firmware_from(&none, "dev00000000", "G502".into(), None);
         assert_eq!((firmware.available, firmware.receiver_entity_id), (None, None));
     }
 
@@ -402,6 +423,17 @@ mod tests {
     fn a_blocked_update_is_not_started() {
         assert!(blocked("BLOCKER_LOW_BATTERY") && blocked("BLOCKER_CONNECT_USB") && blocked("BLOCKER_NEW_KIND"));
         assert!(!blocked("BLOCKER_NONE") && !blocked("BLOCKER_INVALID") && !blocked(""));
+
+        let status = |state: &str, blocker: &str| {
+            Some(Firmware { state: state.into(), blocker: blocker.into(), ..Default::default() })
+        };
+        assert!(ready(status("STATE_READY", "BLOCKER_NONE")).is_ok());
+        assert_eq!(ready(None), Err("G HUB is not running or does not list this device".into()));
+        assert_eq!(ready(status("STATE_NONE", "")), Err("no update is ready (STATE_NONE)".into()));
+        assert_eq!(
+            ready(status("STATE_READY", "BLOCKER_LOW_BATTERY")),
+            Err("G HUB cannot start the update now (BLOCKER_LOW_BATTERY)".into())
+        );
     }
 
     #[test]
@@ -471,8 +503,8 @@ mod tests {
         );
         assert_eq!(states(&json!({ "infoMap": { "dev1": { "state": "STATE_IN_PROGRESS" } } })), [("dev1".to_string(), true)]);
         assert_eq!(states(&json!({})), [], "no answer about a device is not an end of its update");
-        assert_eq!(firmware_from(&info("STATE_NONE", "STATE_IN_PROGRESS"), "dev1", None).state, IN_PROGRESS);
-        assert_eq!(firmware_from(&info("STATE_READY", "STATE_READY"), "dev1", None).state, "STATE_READY");
+        assert_eq!(firmware_from(&info("STATE_NONE", "STATE_IN_PROGRESS"), "dev1", "G502".into(), None).state, IN_PROGRESS);
+        assert_eq!(firmware_from(&info("STATE_READY", "STATE_READY"), "dev1", "G502".into(), None).state, "STATE_READY");
     }
 
     /// `cargo test ghub_firmware_live -- --ignored --nocapture` — read-only, needs G HUB running.

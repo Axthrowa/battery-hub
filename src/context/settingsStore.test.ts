@@ -1,6 +1,6 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import { describe, expect, it } from "vitest";
-import { loadStored, savesPictures, saveStored, type StoreHandle } from "./SettingsContext";
+import { loadStored, PicturesNotMoved, savesPictures, saveStored, type StoreHandle } from "./SettingsContext";
 
 const PICTURE = "data:image/jpeg;base64,AAAA";
 
@@ -26,6 +26,22 @@ describe("settings and their pictures", () => {
     expect(loaded.locale).toBe("tr");
     expect(images.data.backgrounds).toEqual({ backgroundImage: PICTURE, devicesImage: null });
     expect(settings.data.settings).not.toHaveProperty("backgroundImage");
+  });
+
+  it("keeps a stored picture the settings do not hold", async () => {
+    const other = "data:image/png;base64,BBBB";
+    const settings = fakeStore({ settings: { backgroundImage: PICTURE } });
+    const images = fakeStore({ backgrounds: { backgroundImage: other, devicesImage: other } });
+    const both = { backgroundImage: PICTURE, devicesImage: other };
+    expect(await loadStored(settings.store, images.store, {} as never)).toMatchObject(both);
+    expect(images.data.backgrounds).toEqual(both);
+  });
+
+  it("tells a failed move of the old pictures from a failed read", async () => {
+    const settings = fakeStore({ settings: { backgroundImage: PICTURE } });
+    await expect(loadStored(settings.store, fakeStore({}, true).store, {} as never)).rejects.toBeInstanceOf(PicturesNotMoved);
+    const unreadable: StoreHandle = { ...settings.store, get: async () => Promise.reject(new Error("unreadable")) };
+    await expect(loadStored(unreadable, fakeStore().store, {} as never)).rejects.not.toBeInstanceOf(PicturesNotMoved);
   });
 
   it("reads the pictures from their own file", async () => {

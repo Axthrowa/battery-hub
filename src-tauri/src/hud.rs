@@ -71,6 +71,8 @@ pub(crate) struct HudSettings {
     pub(crate) left_out: Vec<String>,
     /// The dashboard's order: pinned cards first, hidden cards nowhere.
     pub(crate) pinned: Vec<String>,
+    /// The order the user dragged the cards into.
+    pub(crate) order: Vec<String>,
     pub(crate) hidden: Vec<String>,
 }
 
@@ -91,6 +93,7 @@ impl HudSettings {
             },
             left_out: strings("hudHidden"),
             pinned: strings("pinnedDevices"),
+            order: strings("deviceOrder"),
             hidden: settings
                 .get("hiddenDevices")
                 .and_then(Value::as_object)
@@ -155,6 +158,13 @@ pub(crate) fn chosen<'a>(devices: &'a [DeviceReading], settings: &HudSettings) -
             rest.push(device);
         }
     }
+    // Devices without a place come last, as they were (`src/lib/deviceOrder.ts`).
+    let place = |device: &&DeviceReading| {
+        let id = identity(device);
+        settings.order.iter().position(|known| *known == id).unwrap_or(usize::MAX)
+    };
+    top.sort_by_key(place);
+    rest.sort_by_key(place);
     top.append(&mut rest);
     if settings.mode != Mode::Lowest {
         return top;
@@ -168,17 +178,15 @@ pub(crate) fn chosen<'a>(devices: &'a [DeviceReading], settings: &HudSettings) -
     lowest.into_iter().collect()
 }
 
-/// "84%", "~84%" inside an estimated step, "—" without a level; a bolt while charging.
+/// "84%", "~84%" inside an estimated step, "—" without a level.
 pub(crate) fn level_text(device: &DeviceReading) -> String {
-    let bolt = if device.charging && !device.full { "⚡" } else { "" };
-    let level = match device.percent {
+    match device.percent {
         None => "—".to_owned(),
         Some(percent) => {
             let estimated = device.percent_range.is_some_and(|[low, high]| low != high) && !device.full;
             format!("{}{percent}%", if estimated { "~" } else { "" })
         }
-    };
-    format!("{bolt}{level}")
+    }
 }
 
 /// Whether the device settings window has anything for it (`src/lib/capabilities.ts`).
@@ -198,7 +206,7 @@ pub(crate) struct Row {
     pub(crate) level: Option<u8>,
     pub(crate) text: String,
     pub(crate) tone: Tone,
-    /// The fill climbs while charging.
+    /// The fill climbs and the bolt in the battery blinks while charging.
     pub(crate) charging: bool,
     pub(crate) clickable: bool,
 }
@@ -312,7 +320,7 @@ fn rebuild(app: &AppHandle) {
             level: device.percent,
             text: level_text(device),
             tone: Tone::of(device.percent),
-            charging: device.charging && !device.full && device.percent.is_some(),
+            charging: device.charging && !device.full,
             clickable: has_settings(device),
         })
         .collect();
@@ -455,6 +463,11 @@ mod tests {
         assert_eq!(names(chosen(&devices, &settings)), ["G PRO"]);
         settings = HudSettings { mode: Mode::Lowest, ..HudSettings::default() };
         assert_eq!(names(chosen(&devices, &settings)), ["G915"]);
+        settings = HudSettings::from_value(&serde_json::json!({
+            "pinnedDevices": ["Logitech G915"],
+            "deviceOrder": ["Logitech gone", "Logitech G PRO", "Logitech G915"],
+        }));
+        assert_eq!(names(chosen(&devices, &settings)), ["G915", "G PRO", "PRO X2"]);
         assert_eq!(HudSettings::from_value(&serde_json::json!({ "hudMode": "cycle" })).mode, Mode::Cycle);
     }
 
@@ -492,7 +505,7 @@ mod tests {
         assert_eq!(level_text(&mouse), "78%");
         mouse.charging = true;
         mouse.percent_range = Some([70, 80]);
-        assert_eq!(level_text(&mouse), "⚡~78%");
+        assert_eq!(level_text(&mouse), "~78%");
         mouse.model = "USB Receiver".into();
         mouse.device_id = "046d:c54d".into();
         assert_eq!(identity(&mouse), "046d:c54d");

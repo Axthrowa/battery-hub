@@ -14,6 +14,7 @@ use chrono::{Local, SecondsFormat, TimeZone};
 use tauri::{AppHandle, Manager, State};
 
 use crate::history::health;
+use crate::public_id::{mask_addresses, public_key_of};
 use crate::samples::Sample;
 use crate::{now_ms, LockExt, Shared};
 
@@ -62,11 +63,12 @@ pub(crate) fn history_csv(
     let mut keys: Vec<&String> = samples.keys().filter(|k| only.is_none_or(|o| o == k.as_str())).collect();
     keys.sort();
     for key in keys {
-        let name = names.get(key).cloned().unwrap_or_else(|| key.clone());
+        let public = public_key_of(key);
+        let name = names.get(key).map_or_else(|| public.clone(), |name| mask_addresses(name));
         for sample in &samples[key] {
             out += &row(&[
                 name.clone(),
-                key.clone(),
+                public.clone(),
                 time(sample.0 * 1000),
                 sample.1.to_string(),
                 (sample.2 != 0).to_string(),
@@ -98,13 +100,14 @@ pub(crate) fn charges_csv(
     keys.sort();
     for key in keys {
         let entry = &history[key];
-        let name = names.get(key).cloned().unwrap_or_else(|| key.clone());
+        let public = public_key_of(key);
+        let name = names.get(key).map_or_else(|| public.clone(), |name| mask_addresses(name));
         let found = health(&entry.cycles);
         let current = entry.current();
         if current.full_at_ms.is_some() {
             out += &row(&[
                 name.clone(),
-                key.clone(),
+                public.clone(),
                 "current".into(),
                 opt(current.full_at_ms.map(time)),
                 hours(current.active_ms),
@@ -117,7 +120,7 @@ pub(crate) fn charges_csv(
         for cycle in &entry.cycles {
             out += &row(&[
                 name.clone(),
-                key.clone(),
+                public.clone(),
                 "cycle".into(),
                 time(cycle.ended_ms),
                 hours(Some(cycle.active_ms)),
@@ -162,7 +165,7 @@ pub(crate) fn export_csv(app: AppHandle, state: State<'_, Arc<Shared>>, key: Opt
     std::fs::write(&charges_path, charges_text).map_err(|e| e.to_string())?;
     #[cfg(windows)]
     {
-        let _ = std::process::Command::new("explorer")
+        let _ = crate::trust::explorer()
             .arg(format!("/select,{}", history_path.display()))
             .spawn();
     }
@@ -197,5 +200,23 @@ mod tests {
         assert!(all.contains("model:b:keys,model:b:keys,"), "a device without a name uses its key");
         let one = history_csv(&samples, &names, Some("model:b:keys"));
         assert_eq!(one.lines().count(), 2);
+    }
+
+    #[test]
+    fn the_key_column_holds_the_public_id() {
+        let key = "id:bluetooth:001122334455:Mouse";
+        let samples = HashMap::from([(key.to_string(), vec![Sample(1, 80, 0)])]);
+        let text = history_csv(&samples, &HashMap::new(), Some(key));
+        assert!(!crate::public_id::tests::has_address(&text), "{text}");
+        assert!(text.contains(&format!(",{},", public_key_of(key))), "{text}");
+        let names = HashMap::from([(key.to_string(), "Bluetooth 00:11:22:33:44:55".to_string())]);
+        let cycle = crate::history::CycleRecord { ended_ms: 5, active_ms: 5, consumed: 80 };
+        let mut entry = crate::history::ChargeHistoryEntry::default();
+        entry.cycles.push(cycle);
+        let charges = HashMap::from([(key.to_string(), entry)]);
+        for text in [history_csv(&samples, &names, None), charges_csv(&charges, &names, None)] {
+            assert_eq!(text.lines().count(), 2, "{text}");
+            assert!(!crate::public_id::tests::squeezed(&text).contains("001122334455"), "{text}");
+        }
     }
 }

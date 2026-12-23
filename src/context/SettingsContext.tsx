@@ -117,6 +117,8 @@ export interface Settings {
   gameProfiles: GameProfiles;
   /** Cards shown first, by card identity. */
   pinnedDevices: string[];
+  /** Card identities in the order the user dragged them into. */
+  deviceOrder: string[];
   /** Cards kept out of sight, card identity to history key: the tray leaves
    *  them out of its icon and its alerts too. */
   hiddenDevices: Record<string, string>;
@@ -192,6 +194,7 @@ const DEFAULTS: Settings = {
   audioFallback: null,
   gameProfiles: DEFAULT_GAME_PROFILES,
   pinnedDevices: [],
+  deviceOrder: [],
   hiddenDevices: {},
   mutedDevices: [],
   deviceSounds: {},
@@ -279,6 +282,9 @@ export type StoreHandle = {
   save: () => Promise<void>;
 };
 
+/** The settings were read, but the pictures of an old version could not be moved to their own file. */
+export class PicturesNotMoved extends Error {}
+
 /** The stored settings with their pictures. Settings written by 0.5.9 or
  *  older, or restored from such a backup, still hold the pictures: move them out. */
 export async function loadStored(store: StoreHandle, imageStore: StoreHandle, fallback: Settings): Promise<Settings> {
@@ -286,9 +292,19 @@ export async function loadStored(store: StoreHandle, imageStore: StoreHandle, fa
   const loaded = stored ? sanitize(stored) : fallback;
   const inSettings = imagesOf(stored);
   if (inSettings.backgroundImage || inSettings.devicesImage) {
-    await imageStore.set(IMAGES_KEY, inSettings);
-    await store.set(STORE_KEY, withoutImages(loaded));
-    return loaded;
+    try {
+      // Laid over the ones already there: these settings may hold only one of the two.
+      const here = imagesOf(await imageStore.get<Images>(IMAGES_KEY));
+      const images: Images = {
+        backgroundImage: inSettings.backgroundImage ?? here.backgroundImage,
+        devicesImage: inSettings.devicesImage ?? here.devicesImage,
+      };
+      await imageStore.set(IMAGES_KEY, images);
+      await store.set(STORE_KEY, withoutImages(loaded));
+      return { ...loaded, ...images };
+    } catch (err) {
+      throw new PicturesNotMoved(String(err));
+    }
   }
   return { ...loaded, ...imagesOf(await imageStore.get<Images>(IMAGES_KEY)) };
 }
@@ -313,6 +329,8 @@ interface SettingsContextValue {
   settings: Settings;
   ready: boolean;
   update: (patch: Partial<Settings>) => Promise<void>;
+  /** Writes the settings the window runs with to the store; unlike `update`, a failure rejects. */
+  flush: () => Promise<void>;
 }
 
 const SettingsContext = createContext<SettingsContextValue | null>(null);
@@ -437,6 +455,7 @@ function sanitize(raw: unknown): Settings {
     audioFallback: audioFallback(value.audioFallback),
     gameProfiles: sanitizeGameProfiles(value.gameProfiles),
     pinnedDevices: sanitizePinned(value.pinnedDevices),
+    deviceOrder: sanitizePinned(value.deviceOrder),
     hiddenDevices: stringMap(value.hiddenDevices),
     mutedDevices: Array.isArray(value.mutedDevices)
       ? value.mutedDevices.filter((key: unknown): key is string => typeof key === "string" && key.length > 0).slice(0, 256)
@@ -504,6 +523,12 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   // Until the pictures are known to be in their own file, every save writes
   // them there too: the settings file no longer carries them.
   const imagesSaved = useRef(false);
+  // `ready` is also true after a failed load; only a store that was read can be written back.
+  const storeRead = useRef(false);
+  // Why the store could not be used, when reading it did work.
+  const moveFailure = useRef<string | null>(null);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
 
   useEffect(() => {
     let cancelled = false;
@@ -520,8 +545,10 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
           loaded = await loadStored(store, imageStore, loaded);
           writeLocal(loaded, true);
           imagesSaved.current = true;
+          storeRead.current = true;
         } catch (err) {
           console.error("store load failed", err);
+          if (err instanceof PicturesNotMoved) moveFailure.current = err.message;
         }
 
         try {
@@ -698,7 +725,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       setSettings(next);
       writeLocal(next, images);
 
-      if (storeRef.current) {
+      if (storeRef.current && storeRead.current) {
         try {
           await saveStored(storeRef.current, imageStoreRef.current, next, images);
           if (images && imageStoreRef.current) imagesSaved.current = true;
@@ -719,9 +746,14 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     [settings],
   );
 
+  const flush = useCallback(async () => {
+    if (!storeRead.current || !storeRef.current) throw new Error(moveFailure.current ?? t("backupStoreUnreadable"));
+    await saveStored(storeRef.current, imageStoreRef.current, settingsRef.current, savesPictures({}, imagesSaved.current));
+  }, [t]);
+
   const value = useMemo<SettingsContextValue>(
-    () => ({ settings, ready, update }),
-    [settings, ready, update],
+    () => ({ settings, ready, update, flush }),
+    [settings, ready, update, flush],
   );
 
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;

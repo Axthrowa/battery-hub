@@ -122,6 +122,7 @@ pub fn format_firmware(info: &[u8]) -> Option<String> {
 
 /// The main firmware of the device at `index`, read once with the features.
 fn firmware_version(dev: &HidDevice, index: u8, feature: u8) -> Result<Option<String>, &'static str> {
+    dev.hide_unit_id(index, feature);
     let count = ask(dev, index, feature, 0, &[])?.and_then(|reply| reply.first().copied()).unwrap_or(0);
     for entity in 0..count.min(8) {
         let version = ask(dev, index, feature, 1, &[entity])?.and_then(|info| format_firmware(&info));
@@ -607,6 +608,21 @@ mod tests {
     fn connection_follows_the_device_slot() {
         assert_eq!(connection(0xFF), 0, "cable");
         assert_eq!(connection(1), 1, "receiver slot");
+    }
+
+    #[test]
+    fn the_firmware_is_read_past_a_unit_id_the_trace_leaves_out() {
+        const COUNT: [u8; 11] = [LONG_ID, 6, 0x2A, SW_ID, 2, 0xA1, 0xB2, 0xC3, 0xD4, 0, 6];
+        let (dev, sent) = HidDevice::fake(|frame| {
+            Some(match frame[3] >> 4 {
+                0 => COUNT.to_vec(),
+                _ if frame[4] == 0 => vec![LONG_ID, 6, 0x2A, frame[3], 1, 0, 0, 0, 0, 0, 0, 0],
+                _ => vec![LONG_ID, 6, 0x2A, frame[3], 0, b'R', b'Q', b'M', 0x68, 0x01, 0, 0x12],
+            })
+        });
+        assert_eq!(firmware_version(&dev, 6, 0x2A), Ok(Some("RQM 68.01.B0012".into())), "both entities were asked");
+        assert_eq!(sent.lock().unwrap().len(), 3);
+        assert_eq!(dev.traced(&COUNT), "11 06 2A 0B 02 00 00 00 00 00 06");
     }
 
     /// A mouse whose root answers from `table` and that accepts every other call.

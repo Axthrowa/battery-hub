@@ -26,14 +26,22 @@ function json(status, body) {
   });
 }
 
-/** Device names come from hardware and users; they must not format the message. */
+/**
+ * Device names come from hardware and users; they must not format the message,
+ * and Discord must find no link or invite in them. The space that breaks one
+ * comes last: taking a character out can put the two halves together.
+ */
 export function plain(value, max = 60) {
   return String(value ?? "")
-    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\p{Cc}/gu, " ")
+    .replace(/\p{Cf}/gu, "")
     .replace(/[`*_~|>@#[\]()<\\]/g, "")
     .replace(/\s+/g, " ")
+    .replace(/:\/\//g, ": //")
+    .replace(/(\.[a-z]+)\//gi, "$1 /")
     .trim()
-    .slice(0, max);
+    .slice(0, max)
+    .toWellFormed();
 }
 
 function hex4(value) {
@@ -43,17 +51,184 @@ function hex4(value) {
     : "????";
 }
 
+/** A field is not what the app writes there. The message names the field, never its value. */
+class Refused extends Error {}
+
+function demand(ok, at) {
+  if (!ok) throw new Refused(`bad ${at}`);
+}
+
+// Each of these takes a value and where it stands, and returns the copy that
+// is forwarded, or throws `Refused`.
+const number = (value, at) => {
+  demand(Number.isFinite(value), at);
+  return value;
+};
+const boolean = (value, at) => {
+  demand(typeof value === "boolean", at);
+  return value;
+};
+/** Cut, not refused, when longer: names come from the hardware. */
+const string = (max = 200) => (value, at) => {
+  demand(typeof value === "string", at);
+  return value.slice(0, max).toWellFormed();
+};
+/** Cut like a text; more entries than any list the app sends has. */
+const list = (item, max = 512) => (value, at) => {
+  demand(Array.isArray(value), at);
+  return value.slice(0, max).map((entry, i) => item(entry, `${at}[${i}]`));
+};
+/**
+ * Only the fields named here, each one optional or null: what an app newer
+ * than this relay adds is dropped, what an older one lacks is not missed.
+ */
+const object = (fields) => (value, at) => {
+  demand(value && typeof value === "object" && !Array.isArray(value), at);
+  const known = {};
+  for (const [key, check] of Object.entries(fields)) {
+    if (value[key] === undefined) continue;
+    known[key] = value[key] === null ? null : check(value[key], at ? `${at}.${key}` : key);
+  }
+  return known;
+};
+/** Report rate in Hz to [points, ms]. */
+const drainByRate = (value, at) => {
+  demand(value && typeof value === "object" && !Array.isArray(value), at);
+  const rates = Object.entries(value).filter(([rate]) => /^\d{1,5}$/.test(rate)).slice(0, 64);
+  return Object.fromEntries(rates.map(([rate, drain]) => [rate, list(number, 2)(drain, `${at}.${rate}`)]));
+};
+
+/** Room for an error text of Windows or hidapi. */
+const ERROR_TEXT = 500;
+/** `MAX_DESCRIPTOR` bytes in devices/report.rs, each written as "FF ". */
+const DESCRIPTOR_TEXT = 3 * 4096;
+
+/**
+ * `DeviceReading` (devices/reading.rs) without two fields that adding a device
+ * does not need: `drainByGame` names programs, and `historyKey` only means
+ * something on the PC it comes from.
+ */
+const SEEN = object({
+  brand: string(),
+  brandLabel: string(),
+  manufacturer: string(),
+  model: string(),
+  catalogId: string(),
+  identityConfidence: string(),
+  ok: boolean,
+  percent: number,
+  percentRange: list(number, 2),
+  charging: boolean,
+  transport: string(),
+  product: string(),
+  error: string(ERROR_TEXT),
+  present: boolean,
+  taught: boolean,
+  unverified: boolean,
+  confidence: number,
+  doubts: list(string()),
+  rank: number,
+  trust: string(),
+  vendorId: number,
+  productId: number,
+  kind: string(),
+  full: boolean,
+  fullChargedAtMs: number,
+  batteryRuntimeMs: number,
+  previousBatteryRuntimeMs: number,
+  consumedPercent: number,
+  previousConsumedPercent: number,
+  batteryActiveMs: number,
+  previousBatteryActiveMs: number,
+  drainPoints: number,
+  drainMs: number,
+  drainByRate,
+  batteryRuntimeComplete: boolean,
+  lowThreshold: number,
+  hoursPerFull: number,
+  healthPercent: number,
+  healthFadeAtMs: number,
+  firmware: string(),
+  mouseConfig: object({
+    target: string(),
+    dpi: number,
+    stage: number,
+    stages: list(number),
+    dpiRanges: list(list(number, 3)),
+    pollingHz: number,
+    pollingChoices: list(number),
+    volatile: boolean,
+    verified: boolean,
+    buttons: list(
+      object({
+        actuation: number,
+        rapidTrigger: number,
+        haptics: number,
+        maxActuation: number,
+        maxRapidTrigger: number,
+        maxHaptics: number,
+      }),
+    ),
+  }),
+  vendorApp: boolean,
+  updatedAtMs: number,
+});
+
+/** Everything `build` in devices/report.rs writes, in 0.6.2 and since. */
+const DEVICE_REPORT = object({
+  kind: string(),
+  format: number,
+  appVersion: string(),
+  os: string(),
+  experimentalDevices: boolean,
+  seen: list(SEEN, MAX_SEEN),
+  hid: list(
+    object({
+      vendorId: string(),
+      productId: string(),
+      release: string(),
+      usagePage: string(),
+      usage: string(),
+      interface: number,
+      collection: string(),
+      interfaceHint: string(),
+      bus: string(),
+      manufacturer: string(),
+      product: string(),
+      reportDescriptor: string(DESCRIPTOR_TEXT),
+    }),
+    MAX_HID,
+  ),
+  bluetooth: list(object({ name: string(), enumerator: string(), hardwareId: string(), battery: number })),
+  audioOutputs: list(object({ name: string(), default: boolean })),
+  vendorApps: list(string()),
+  // `data` holds at most 64 bytes, so it fits in the usual length.
+  hidTrace: list(object({ atMs: number, device: string(), op: string(), data: string(), result: string(ERROR_TEXT) })),
+});
+
+/** The copy of a device report that is forwarded: known fields only. */
+export function knownFields(report) {
+  return DEVICE_REPORT(report, "");
+}
+
 const HEX4 = /^[0-9a-f]{4}$/;
 
-/** Why a learned device is not one, or `null`. Every field has a fixed shape. */
+/**
+ * Why a learned device is not one, or `null`. Every field has a fixed shape,
+ * in the ranges of `LearnedDevice::validate` in devices/learned.rs: the app
+ * drops a catalog entry outside them.
+ */
 export function invalidLearned(device) {
   if (!device || typeof device !== "object" || Array.isArray(device)) return "no device";
   const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
-  if (typeof device.name !== "string" || !device.name.trim() || device.name.length > 64) return "bad name";
-  if (!HEX4.test(device.vendorId) || !HEX4.test(device.productId) || !HEX4.test(device.usagePage)) return "bad ids";
-  if (device.usage != null && !HEX4.test(device.usage)) return "bad usage";
-  if (device.interface != null && !int(device.interface, -1, 32)) return "bad interface";
-  if (!int(device.reportId, 0, 255) || !int(device.byteOffset, 0, 64) || !int(device.maxValue, 0, 255)) {
+  const name = typeof device.name === "string" ? device.name.trim() : "";
+  // Half an emoji is no text the app could have written.
+  if (!name || [...name].length > 120 || /[\p{Cc}\p{Cs}]/u.test(name)) return "bad name";
+  const hex = (v) => typeof v === "string" && HEX4.test(v);
+  if (!hex(device.vendorId) || !hex(device.productId) || !hex(device.usagePage)) return "bad ids";
+  if (device.usage != null && !hex(device.usage)) return "bad usage";
+  if (device.interface != null && !int(device.interface, -1, 64)) return "bad interface";
+  if (!int(device.reportId, 0, 255) || !int(device.byteOffset, 0, 15) || !int(device.maxValue, 0, 100)) {
     return "bad location";
   }
   const allowed = new Set(["name", "vendorId", "productId", "usagePage", "usage", "interface", "reportId", "byteOffset", "maxValue"]);
@@ -81,7 +256,12 @@ export function invalidReason(report, headerVersion) {
   if (headerVersion !== report.appVersion) return "version header mismatch";
   if (!Array.isArray(report.seen) || report.seen.length > MAX_SEEN) return "bad device list";
   if (!Array.isArray(report.hid) || report.hid.length > MAX_HID) return "bad hid list";
-  if (!report.seen.every((device) => device && typeof device === "object")) return "bad device";
+  try {
+    knownFields(report);
+  } catch (error) {
+    if (error instanceof Refused) return error.message;
+    throw error;
+  }
   return null;
 }
 
@@ -145,7 +325,8 @@ async function forward(webhook, report, text) {
   const form = new FormData();
   form.append(
     "payload_json",
-    JSON.stringify({ content: summary(report), allowed_mentions: { parse: [] } }),
+    // 4 is SUPPRESS_EMBEDS: no previews.
+    JSON.stringify({ content: summary(report), allowed_mentions: { parse: [] }, flags: 4 }),
   );
   const kind = report.kind === "battery-hub-learned-device" ? "learned-device" : "device-report";
   form.append(
@@ -157,30 +338,61 @@ async function forward(webhook, report, text) {
 }
 
 /**
- * A tag that is the same for every record from one address and tells nothing
- * about the address: the first 6 bytes of HMAC-SHA256(salt, ip). Without the
- * salt (a Worker secret) it cannot be reversed by trying every IPv4 address.
- * `build-locations.py` counts distinct tags, so one person sharing the same
+ * Who a request counts as: the network it came from, since the addresses of
+ * one connection change within it. The first three numbers of an IPv4 address,
+ * also of one written as IPv6 (`::ffff:1.2.3.4`), or the first four groups of
+ * an IPv6 one.
+ */
+export function senderKey(ip) {
+  const v4 = (parts) => `${parts.slice(0, 3).join(".")}.0/24`;
+  const text = String(ip ?? "");
+  const parts = text.split(".");
+  if (parts.length === 4 && parts.every((part) => /^(0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255)) return v4(parts);
+  if (!/^[0-9a-f:.]+$/i.test(text)) return "unknown";
+  let host;
+  try {
+    // Lower case, no leading zeros, an IPv4 tail as two groups, one "::" at most.
+    host = new URL(`http://[${text}]/`).hostname.slice(1, -1);
+  } catch {
+    return "unknown";
+  }
+  const [head, tail] = host.split("::").map((side) => (side ? side.split(":") : []));
+  const groups = tail ? [...head, ...Array(8 - head.length - tail.length).fill("0"), ...tail] : head;
+  if (groups.slice(0, 6).join(":") === "0:0:0:0:0:ffff") {
+    const [high, low] = groups.slice(6).map((group) => parseInt(group, 16));
+    return v4([high >> 8, high & 255, low >> 8]);
+  }
+  return `${groups.slice(0, 4).join(":")}::/64`;
+}
+
+/**
+ * A tag that is the same for every record from one network and tells nothing
+ * about it: the first 6 bytes of HMAC-SHA256(salt, `senderKey`). Without the
+ * salt (a Worker secret) it cannot be reversed by trying every IPv4 network.
+ * `build_locations.py` counts distinct tags, so one person sharing the same
  * device three times is still one record.
  */
-export async function senderTag(salt, ip) {
+export async function senderTag(salt, sender) {
   const bytes = (text) => new TextEncoder().encode(text);
   const key = await crypto.subtle.importKey("raw", bytes(salt), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, bytes(ip)));
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, bytes(sender)));
   return [...mac.slice(0, 6)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** One request per client a minute, and a ceiling for everyone together. */
-async function limited(env, ip) {
+/**
+ * One request per sender a minute, and a ceiling for everyone together:
+ * "wait" when either is reached, "refuse" when this deployment lacks one.
+ */
+async function limited(env, sender) {
+  if (!env.REPORT_LIMITER || !env.GLOBAL_LIMITER) return "refuse";
   for (const [limiter, key] of [
-    [env.REPORT_LIMITER, ip],
+    [env.REPORT_LIMITER, sender],
     [env.GLOBAL_LIMITER, "global"],
   ]) {
-    if (!limiter) continue;
     const { success } = await limiter.limit({ key });
-    if (!success) return true;
+    if (!success) return "wait";
   }
-  return false;
+  return null;
 }
 
 export default {
@@ -203,8 +415,10 @@ export default {
     const declared = Number(request.headers.get("content-length") ?? "0");
     if (declared > MAX_BYTES) return json(413, { error: "report too large" });
 
-    const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
-    if (await limited(env, ip)) return json(429, { error: "too many reports" });
+    const sender = senderKey(request.headers.get("cf-connecting-ip"));
+    const limit = await limited(env, sender);
+    if (limit === "refuse") return json(503, { error: "relay not configured", reason: "a rate limiter binding is missing" });
+    if (limit) return json(429, { error: "too many reports" });
 
     const buffer = await request.arrayBuffer();
     if (buffer.byteLength > MAX_BYTES) return json(413, { error: "report too large" });
@@ -218,8 +432,10 @@ export default {
     const reason = invalidReason(report, request.headers.get("x-battery-hub-version"));
     if (reason) return json(400, { error: reason });
 
-    if (report.kind === "battery-hub-learned-device" && env.SENDER_SALT) {
-      report = { ...report, sender: await senderTag(env.SENDER_SALT, ip) };
+    if (report.kind === "battery-hub-device-report") {
+      report = knownFields(report);
+    } else if (env.SENDER_SALT) {
+      report = { ...report, sender: await senderTag(env.SENDER_SALT, sender) };
     }
 
     let answer;

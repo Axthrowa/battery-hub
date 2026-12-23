@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
 
-use super::merge::{merge_batches, snapshot_from_readings};
+use super::merge::{merge_batches, same_device, snapshot_from_readings};
 use super::{
     ajazz, aula, ble_gatt, corsair, diagnostics, ghub, headsets, icue, hid_battery, hyperx, learned, logitech,
     logitech_headset, razer, rules, soundcore, steelseries, windows_battery, wireless_inventory,
@@ -24,11 +24,34 @@ pub(super) fn record(timings: &Timings, reader: &'static str, started: Instant) 
     }
 }
 
+/// What each reader answered last, for a poll that asks only some of them.
+#[derive(Default)]
+pub struct LastAnswers(Vec<Option<Vec<DeviceReading>>>);
+
+impl LastAnswers {
+    /// The readers that know a device on a charger. Empty when no reader says
+    /// that anything charges.
+    fn know_a_charge(&self) -> Vec<usize> {
+        let answers = || self.0.iter().map(|answer| answer.as_deref().unwrap_or_default());
+        let charging: Vec<_> = answers().flatten().filter(|device| device.charging).collect();
+        let knows = |device: &DeviceReading| charging.iter().any(|other| same_device(other, device));
+        answers().enumerate().filter(|(_, answer)| answer.iter().any(knows)).map(|(index, _)| index).collect()
+    }
+}
+
 /// Poll specialized brands + generic Windows/BLE/HID discovery, then merge.
 /// USB/vendor readings can be shown while Windows Bluetooth metadata is still
 /// loading, which may otherwise leave a newly opened window empty for a minute.
-pub fn read_all_with_partial<F: FnMut(DeviceSnapshot)>(
+pub fn read_all_with_partial<F: FnMut(DeviceSnapshot)>(emit_partials: bool, on_partial: F) -> DeviceSnapshot {
+    read_round(emit_partials, false, &mut LastAnswers::default(), on_partial)
+}
+
+/// The same, or with `charging_only` just the readers that know a device on a
+/// charger; the others keep what they said in `last`.
+pub fn read_round<F: FnMut(DeviceSnapshot)>(
     emit_partials: bool,
+    charging_only: bool,
+    last: &mut LastAnswers,
     mut on_partial: F,
 ) -> DeviceSnapshot {
     let poll_started = Instant::now();
@@ -38,18 +61,23 @@ pub fn read_all_with_partial<F: FnMut(DeviceSnapshot)>(
     let (tx, rx) = std::sync::mpsc::channel::<(usize, Vec<DeviceReading>)>();
     let mut handles = Vec::with_capacity(READER_COUNT);
 
+    let asked = if charging_only { last.know_a_charge() } else { Vec::new() };
+    let mut batches = if asked.is_empty() { vec![None; READER_COUNT] } else { std::mem::take(&mut last.0) };
+
     // One channel delivers whichever reader finishes first. Preserve the old
     // reader precedence when merging so the final snapshot stays deterministic.
     macro_rules! spawn_reader {
         ($index:expr, $name:literal, $read:expr) => {{
-            let tx = tx.clone();
-            let timings = timings.clone();
-            handles.push(thread::spawn(move || {
-                let started = Instant::now();
-                let readings = $read;
-                record(&timings, $name, started);
-                let _ = tx.send(($index, readings));
-            }));
+            if asked.is_empty() || asked.contains(&$index) {
+                let tx = tx.clone();
+                let timings = timings.clone();
+                handles.push(thread::spawn(move || {
+                    let started = Instant::now();
+                    let readings = $read;
+                    record(&timings, $name, started);
+                    let _ = tx.send(($index, readings));
+                }));
+            }
         }};
     }
 
@@ -82,7 +110,6 @@ pub fn read_all_with_partial<F: FnMut(DeviceSnapshot)>(
     );
     drop(tx);
 
-    let mut batches: Vec<Option<Vec<DeviceReading>>> = vec![None; READER_COUNT];
     let mut last_published = None;
     for (index, readings) in rx {
         // Bluetooth inventory is a cached presence list, not a new battery
@@ -112,6 +139,7 @@ pub fn read_all_with_partial<F: FnMut(DeviceSnapshot)>(
     }
 
     let merged = merge_batches(&batches);
+    last.0 = batches;
 
     let elapsed = poll_started.elapsed().as_secs_f32();
     if elapsed > SLOW_POLL_SECONDS {
@@ -126,4 +154,30 @@ pub fn read_all_with_partial<F: FnMut(DeviceSnapshot)>(
     }
 
     snapshot_from_readings(merged)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::devices::Brand;
+
+    #[test]
+    fn a_charge_is_followed_through_every_reader_that_knows_it() {
+        let device = |name: &str, charging| {
+            DeviceReading::ok(Brand::classify("", name), name, "Bluetooth", 60, charging).identified_as(name, "", name)
+        };
+        let answers = |charging| {
+            LastAnswers(vec![
+                Some(vec![device("Mouse", false)]),
+                None,
+                Some(vec![device("Speaker", charging)]),
+                Some(Vec::new()),
+                // Windows names it as well, without knowing about the charger.
+                Some(vec![device("Keyboard", false), device("Speaker", false)]),
+            ])
+        };
+        assert_eq!(answers(true).know_a_charge(), [2, 4]);
+        assert!(answers(false).know_a_charge().is_empty());
+        assert!(LastAnswers::default().know_a_charge().is_empty());
+    }
 }

@@ -20,12 +20,18 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from collections import Counter, defaultdict
 
 CATALOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "catalog", "device-locations.json")
 FORMAT = "battery-hub-device-locations"
 KIND = "battery-hub-learned-device"
 AGREEMENT = 0.75
+# The app drops a catalog entry outside these (LearnedDevice::validate in
+# learned.rs) or on a standard usage page, so none is proposed.
+VENDOR_PAGE = 0xFF00
+MAX_OFFSET = 15
+MAX_PERCENT = 100
 HEX4 = re.compile(r"^[0-9a-f]{4}$")
 SENDER = re.compile(r"^[0-9a-f]{12}$")
 DEVICE_FIELDS = {"name", "vendorId", "productId", "usagePage", "usage", "interface", "reportId", "byteOffset", "maxValue"}
@@ -36,7 +42,7 @@ def _int(value, low, high):
 
 
 def invalid(record):
-    """Why a shared file is not a usable record, or None. Mirrors the relay's checks."""
+    """Why a shared file is not a usable record, or None. Mirrors the app's ranges, as the relay does."""
     if not isinstance(record, dict) or record.get("kind") != KIND or record.get("format") != 1:
         return "not a learned device"
     if not isinstance(record.get("sender"), str) or not SENDER.match(record["sender"]):
@@ -44,15 +50,17 @@ def invalid(record):
     d = record.get("device")
     if not isinstance(d, dict) or set(d) - DEVICE_FIELDS:
         return "unexpected device fields"
-    if not isinstance(d.get("name"), str) or not d["name"].strip() or len(d["name"]) > 64:
+    name = d["name"].strip() if isinstance(d.get("name"), str) else ""
+    # Cs is half an emoji, which cannot be written to the catalog file.
+    if not 1 <= len(name) <= 120 or any(unicodedata.category(c) in ("Cc", "Cs") for c in name):
         return "bad name"
     if not all(isinstance(d.get(k), str) and HEX4.match(d[k]) for k in ("vendorId", "productId", "usagePage")):
         return "bad ids"
     if d.get("usage") is not None and not (isinstance(d["usage"], str) and HEX4.match(d["usage"])):
         return "bad usage"
-    if d.get("interface") is not None and not _int(d["interface"], -1, 32):
+    if d.get("interface") is not None and not _int(d["interface"], -1, 64):
         return "bad interface"
-    if not (_int(d.get("reportId"), 0, 255) and _int(d.get("byteOffset"), 0, 64) and _int(d.get("maxValue"), 0, 255)):
+    if not (_int(d.get("reportId"), 0, 255) and _int(d.get("byteOffset"), 0, MAX_OFFSET) and _int(d.get("maxValue"), 0, MAX_PERCENT)):
         return "bad location"
     return None
 
@@ -99,6 +107,8 @@ def propose(records, catalog_devices, minimum):
     senders_by_product = defaultdict(set)
     for record in records:
         key = location(record["device"])
+        if key[2] < VENDOR_PAGE:
+            continue  # the app drops it, so it must not count toward agreement either
         by_key[key].append(record)
         senders_by_product[key[:2]].add(record["sender"])
 

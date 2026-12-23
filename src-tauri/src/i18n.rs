@@ -249,6 +249,37 @@ impl Lang {
         }
     }
 
+    /// The Windows dialog before G HUB installs firmware.
+    pub(crate) fn firmware_question(self, device: &str, current: &str, new: &str) -> String {
+        match self {
+            Lang::Tr => format!(
+                "Bu cihazın firmware'i güncellensin mi?\n\n{device}\nYüklü sürüm: {current}\nYeni sürüm: {new}\n\n\
+                 Yeni firmware'i cihaza G HUB yazar; alıcının da güncellemesi varsa ona da yazar. \
+                 Bitene kadar cihazın ve alıcının bağlantısını kesme, cihazı ve bilgisayarı kapatma."
+            ),
+            Lang::En => format!(
+                "Update the firmware of this device?\n\n{device}\nInstalled version: {current}\nNew version: {new}\n\n\
+                 G HUB writes the new firmware to the device, and to its receiver if that has an update too. \
+                 Until it finishes, keep the device and the receiver connected and do not switch off the device or the PC."
+            ),
+            Lang::De => format!(
+                "Firmware dieses Geräts aktualisieren?\n\n{device}\nInstallierte Version: {current}\nNeue Version: {new}\n\n\
+                 G HUB schreibt die neue Firmware auf das Gerät und auf den Empfänger, falls es auch für ihn ein Update gibt. \
+                 Bis es fertig ist, Gerät und Empfänger verbunden lassen und weder Gerät noch PC ausschalten."
+            ),
+            Lang::Es => format!(
+                "¿Actualizar el firmware de este dispositivo?\n\n{device}\nVersión instalada: {current}\nVersión nueva: {new}\n\n\
+                 G HUB escribe el nuevo firmware en el dispositivo, y también en su receptor si tiene una actualización. \
+                 Hasta que termine, no desconectes el dispositivo ni el receptor y no apagues el dispositivo ni el PC."
+            ),
+            Lang::Ru => format!(
+                "Обновить прошивку этого устройства?\n\n{device}\nУстановленная версия: {current}\nНовая версия: {new}\n\n\
+                 G HUB запишет новую прошивку в устройство, а также в приёмник, если для него есть обновление. \
+                 До конца обновления не отключайте устройство и приёмник, не выключайте устройство и ПК."
+            ),
+        }
+    }
+
     pub(crate) fn tooltip_lowest(self, lowest: u8) -> String {
         let lowest = self.percent(lowest);
         match self {
@@ -314,6 +345,7 @@ mod tests {
                     lang.sound_test(false).to_string(),
                     lang.push_test().to_string(),
                     lang.tooltip_lowest(5),
+                    lang.firmware_question("X", "1.0", "2.0").replace("\n\n", "\n"),
                 ]
                 .join("\n")
             })
@@ -332,6 +364,8 @@ mod tests {
             assert!(lang.reminder("Kbd", 12, 30).1.contains("12"));
             assert!(lang.reminder("Kbd", 12, 30).1.contains("30"));
             assert!(lang.update("9.9.9").1.contains("9.9.9"));
+            let question = lang.firmware_question("Kbd", "4.1", "4.2");
+            assert!(["Kbd", "4.1", "4.2", "G HUB"].iter().all(|part| question.contains(part)), "{question}");
         }
     }
 }

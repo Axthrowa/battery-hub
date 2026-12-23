@@ -310,7 +310,7 @@ pub(crate) async fn install_update(
 pub(crate) fn open_releases_page() {
     #[cfg(windows)]
     {
-        let _ = std::process::Command::new("explorer")
+        let _ = crate::trust::explorer()
             .arg(updater::RELEASES_URL)
             .spawn();
     }

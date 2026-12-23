@@ -7,7 +7,8 @@ workers_dev = true
 # The Discord webhook is a secret, never a var:
 #   npx wrangler secret put DISCORD_WEBHOOK
 
-# One report per client IP a minute.
+# One report per client network a minute (`senderKey` in worker.js).
+# If either limiter binding is missing, every report gets a 503.
 [[ratelimits]]
 name = "REPORT_LIMITER"
 namespace_id = "1001"

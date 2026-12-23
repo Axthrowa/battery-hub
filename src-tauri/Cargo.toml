@@ -1,6 +1,6 @@
 [package]
 name = "battery-hub"
-version = "0.6.2"
+version = "0.7.0"
 description = "Battery Hub — multi-brand wireless battery monitor (Razer, Logitech, Ajazz, Soundcore)"
 authors = ["AxthrowA"]
 publish = false
@@ -23,7 +23,7 @@ base64 = "0.22"
 # HMAC-SHA256 for the webhook signature (webhook.rs); already in the lock file.
 sha2 = "0.10"
 # Checks the signed device-location catalog (remote_catalog.rs) with the
-# updater key; the updater already brings this crate.
+# catalog key; the updater already brings this crate.
 minisign-verify = "0.2"
 # TLS for the MQTT broker (mqtt.rs), the same schannel backend reqwest uses.
 native-tls = "0.2"
@@ -60,6 +60,10 @@ windows = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Security_Credentials",
+  "Win32_Security_Cryptography",
+  "Win32_Security_Cryptography_Catalog",
+  "Win32_Security_Cryptography_Sip",
+  "Win32_Security_WinTrust",
   "Win32_Media_Audio",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",

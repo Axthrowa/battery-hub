@@ -119,6 +119,9 @@ pub(crate) struct Batteries {
     pub(crate) good: Art,
     pub(crate) fair: Art,
     pub(crate) poor: Art,
+    /// The bolt alone, in its own colours and gone out.
+    pub(crate) bolt_lit: Art,
+    pub(crate) bolt_dark: Art,
 }
 
 impl Batteries {
@@ -142,6 +145,38 @@ fn saturate(image: &mut RgbaImage, amount: f32) {
     }
 }
 
+/// The bolt's outline in the app icon (128 px, upright).
+const BOLT: [(f32, f32); 6] = [(72.0, 38.0), (65.3, 61.0), (78.5, 61.0), (55.7, 94.0), (62.5, 71.0), (49.0, 71.0)];
+
+/// How much of a pixel at (x, y) of the sideways icon, `size` wide, the bolt covers.
+fn bolt_cover(x: u32, y: u32, size: u32) -> f32 {
+    let unit = 128.0 / size as f32;
+    let inside = |(px, py): (f32, f32)| {
+        let edges = BOLT.iter().zip(BOLT.iter().cycle().skip(1));
+        edges.filter(|((ax, ay), (bx, by))| (*ay > py) != (*by > py) && px < (bx - ax) * (py - ay) / (by - ay) + ax).count() % 2 == 1
+    };
+    let hits = (0..16)
+        // The quarter turn undone: across the sideways icon is up the upright one.
+        .map(|n| ((y as f32 + ((n / 4) as f32 + 0.5) / 4.0) * unit, 128.0 - (x as f32 + ((n % 4) as f32 + 0.5) / 4.0) * unit))
+        .filter(|at| inside(*at))
+        .count();
+    hits as f32 / 16.0
+}
+
+/// Quarter seconds of one round of the charging picture.
+const CHARGE_STEPS: u32 = 8;
+
+/// The charging picture at a step: the level its fill has climbed to, and
+/// whether the bolt is lit. A nearly full battery climbs from 60%, or nothing
+/// would be seen to move; the text beside it has the real level.
+pub(crate) fn charge_frame(level: u8, step: u32) -> (u8, bool) {
+    let from = level.min(60);
+    // Full for the last two steps, so the eye catches it.
+    let climbed = (step % CHARGE_STEPS).min(CHARGE_STEPS - 2) as u8;
+    let shown = from + (u16::from(100 - from) * u16::from(climbed) / (CHARGE_STEPS as u16 - 2)) as u8;
+    (shown, step % 4 < 2)
+}
+
 pub(crate) fn batteries() -> &'static Batteries {
     static BATTERIES: OnceLock<Batteries> = OnceLock::new();
     BATTERIES.get_or_init(|| {
@@ -162,7 +197,16 @@ pub(crate) fn batteries() -> &'static Batteries {
             saturate(&mut image, amount);
             Art::from_rgba(&image)
         };
+        let bolt = |from: &RgbaImage| {
+            let mut image = from.clone();
+            for (x, y, pixel) in image.enumerate_pixels_mut() {
+                pixel.0[3] = (bolt_cover(x, y, size) * 255.0) as u8;
+            }
+            Art::from_rgba(&image)
+        };
         Batteries {
+            bolt_lit: bolt(&base),
+            bolt_dark: bolt(&empty),
             empty: Art::from_rgba(&empty),
             good: Art::from_rgba(&base),
             fair: toned(-75, 1.3),
@@ -214,5 +258,30 @@ mod tests {
         let all = batteries();
         assert_eq!(all.good.width, BATTERY_ICON * SCALE);
         assert_ne!(all.good.bgra, all.poor.bgra);
+    }
+
+    #[test]
+    fn the_bolt_is_cut_out_of_the_battery() {
+        let all = batteries();
+        let at = |art: &Art, x: u32, y: u32| {
+            let from = ((y * art.width + x) * 4) as usize;
+            [art.bgra[from], art.bgra[from + 1], art.bgra[from + 2], art.bgra[from + 3]]
+        };
+        let middle = BATTERY_ICON * SCALE / 2;
+        let [b, g, r, a] = at(&all.bolt_lit, middle, middle);
+        assert!(r > 200 && g > 150 && b < 150 && a == 255, "yellow: {r} {g} {b} {a}");
+        let [b, g, r, a] = at(&all.bolt_dark, middle, middle);
+        assert!(r == g && g == b && r < 110 && a == 255, "gone out: {r} {g} {b} {a}");
+        assert_eq!(at(&all.bolt_lit, middle, middle - 16)[3], 0, "nothing beside the bolt");
+    }
+
+    #[test]
+    fn a_charging_battery_climbs_and_its_bolt_blinks() {
+        let shown = |level| (0..8).map(|step| charge_frame(level, step).0).collect::<Vec<_>>();
+        assert_eq!(shown(40), [40, 50, 60, 70, 80, 90, 100, 100]);
+        assert_eq!(shown(95).first(), Some(&60), "a nearly full one still moves");
+        assert_eq!(shown(0).last(), Some(&100));
+        assert_eq!((0..5).map(|step| charge_frame(40, step).1).collect::<Vec<_>>(), [true, true, false, false, true]);
+        assert_eq!(charge_frame(40, 8), charge_frame(40, 0));
     }
 }

@@ -114,3 +114,17 @@ describe("level text", () => {
     expect(levelNumber({ percent: null, percentRange: null, full: false })).toBeNull();
   });
 });
+
+describe("holding store writes", () => {
+  it("refuses every store write while held, and writes again after", async () => {
+    const bridge = await loadBridge(true);
+    invoke.mockResolvedValue(undefined);
+    const store = bridge.openAppStore("logos.json");
+    bridge.holdStoreWrites(true);
+    await expect(store.set("logos", {})).rejects.toThrow();
+    expect(invoke).not.toHaveBeenCalled();
+    bridge.holdStoreWrites(false);
+    await store.set("logos", {});
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
+});

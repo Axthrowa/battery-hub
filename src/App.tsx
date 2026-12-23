@@ -29,7 +29,7 @@ import type { ImageTarget } from "./lib/images";
 import { forgetAutoImage } from "./lib/deviceImage";
 import { pickLogoFile, useLogos } from "./lib/logos";
 import { deviceIdentity } from "./lib/identity";
-import { arrangeCards, togglePinned, withHidden, withoutHidden } from "./lib/deviceOrder";
+import { arrangeCards, togglePinned, withHidden, withOrder, withoutHidden } from "./lib/deviceOrder";
 
 export default function App() {
   const { settings, ready, update } = useSettings();
@@ -148,8 +148,8 @@ export default function App() {
     [devices, rememberedVersion],
   );
   const { shown: cards, hidden: hiddenCards } = useMemo(
-    () => arrangeCards(allCards, deviceIdentity, settings.pinnedDevices, settings.hiddenDevices),
-    [allCards, settings.pinnedDevices, settings.hiddenDevices],
+    () => arrangeCards(allCards, deviceIdentity, settings.pinnedDevices, settings.hiddenDevices, settings.deviceOrder),
+    [allCards, settings.pinnedDevices, settings.hiddenDevices, settings.deviceOrder],
   );
   // The tray draws pinned devices' icons by history key; only the dashboard
   // knows which card is which device.
@@ -168,6 +168,10 @@ export default function App() {
   const togglePin = useCallback(
     (id: string) => void update({ pinnedDevices: togglePinned(settings.pinnedDevices, id) }),
     [update, settings.pinnedDevices],
+  );
+  const arrange = useCallback(
+    (ids: string[]) => void update({ deviceOrder: withOrder(settings.deviceOrder, allCards.map(deviceIdentity), ids, settings.pinnedDevices) }),
+    [update, allCards, settings.deviceOrder, settings.pinnedDevices],
   );
   const hideCard = useCallback(
     (id: string, historyKey: string | null | undefined) =>
@@ -219,6 +223,7 @@ export default function App() {
         pinned={settings.pinnedDevices}
         hiddenCards={hiddenCards}
         onTogglePin={togglePin}
+        onArrange={arrange}
         onHide={hideCard}
         onShow={showCard}
         onOpenSettings={setSettingsId}

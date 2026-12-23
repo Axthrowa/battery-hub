@@ -11,6 +11,7 @@ use super::lease::{self, Lease};
 use hidapi::{BusType, DeviceInfo, HidApi, HidResult};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{CStr, CString};
+use std::ops::Range;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -38,6 +39,11 @@ fn trace_log() -> &'static Mutex<VecDeque<TraceEntry>> {
     static LOG: OnceLock<Mutex<VecDeque<TraceEntry>>> = OnceLock::new();
     LOG.get_or_init(|| Mutex::new(VecDeque::with_capacity(TRACE_LEN)))
 }
+
+/// Where a reply holds the device's own unit id: the interface, and the slot
+/// and feature `HidDevice::hide_unit_id` was told. Not kept per handle: a late
+/// reply is read by the next one.
+static UNIT_IDS: Mutex<Vec<(CString, [u8; 2])>> = Mutex::new(Vec::new());
 
 fn started() -> Instant {
     static AT: OnceLock<Instant> = OnceLock::new();
@@ -155,12 +161,47 @@ impl HidDevice {
         &self.path
     }
 
+    /// `data` as the trace keeps it: what identifies this one device is zeros.
+    pub(super) fn traced(&self, data: &[u8]) -> String {
+        let own = self.own_bytes(data);
+        data.iter()
+            .take(TRACE_BYTES)
+            .enumerate()
+            .map(|(at, b)| format!("{:02X}", if own.contains(&at) { 0 } else { *b }))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Which bytes of a frame identify this one device.
+    fn own_bytes(&self, data: &[u8]) -> Range<usize> {
+        // A Sony controller's pairing report: its Bluetooth address and the PC's.
+        if data.first() == Some(&0x09) && self.tag.starts_with("054c:") {
+            return 1..TRACE_BYTES;
+        }
+        // The same three layouts `read_answer_as` takes.
+        let head = match data {
+            [0x10..=0x12, ..] => 1,
+            [0, 0x10..=0x12, ..] => 2,
+            _ => 0,
+        };
+        let Some(&[index, feature, call]) = data.get(head..head + 3) else {
+            return 0..0;
+        };
+        let known = UNIT_IDS.lock().unwrap_or_else(|e| e.into_inner());
+        if call >> 4 == 0 && known.iter().any(|(path, at)| *path == self.path && *at == [index, feature]) {
+            // Behind the three header bytes and the entity count.
+            head + 4..head + 8
+        } else {
+            0..0
+        }
+    }
+
     fn record<T>(&self, op: &'static str, data: &[u8], result: &HidResult<T>) {
         let entry = TraceEntry {
             at_ms: started().elapsed().as_millis() as u64,
             device: self.tag.clone(),
             op,
-            data: data.iter().take(TRACE_BYTES).map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "),
+            data: self.traced(data),
             result: match result {
                 Ok(_) => "ok".into(),
                 Err(e) => e.to_string(),
@@ -171,6 +212,16 @@ impl HidDevice {
                 log.pop_front();
             }
             log.push_back(entry);
+        }
+    }
+
+    /// The reply to function 0 of HID++ feature `feature` on slot `index` of this
+    /// interface carries the device's own unit id: the trace gets zeros for it.
+    pub fn hide_unit_id(&self, index: u8, feature: u8) {
+        let entry = (self.path.clone(), [index, feature]);
+        let mut known = UNIT_IDS.lock().unwrap_or_else(|e| e.into_inner());
+        if !known.contains(&entry) {
+            known.push(entry);
         }
     }
 
@@ -604,6 +655,49 @@ mod transport_tests {
         );
         assert_eq!(wireless_usb_label("USB Gaming Mouse"), None);
         assert_eq!(wireless_usb_label("USB Input Device"), None);
+    }
+}
+
+#[cfg(test)]
+mod trace_tests {
+    use super::*;
+
+    #[test]
+    fn a_unit_id_is_zeros_in_the_trace_only() {
+        let (mut dev, _) = HidDevice::fake(|_| None);
+        dev.path = c"trace-unit-id".into();
+        let hexed = |data: &[u8]| data.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ");
+        // Report id, slot, feature, call; then entity count, unit id, transport, model id.
+        let reply = [0x11, 1, 4, 0x0B, 3, 0xA1, 0xB2, 0xC3, 0xD4, 0, 6, 0x40, 0x99];
+        let kept = [0x11, 1, 4, 0x0B, 3, 0, 0, 0, 0, 0, 6, 0x40, 0x99];
+        assert_eq!(dev.traced(&reply), hexed(&reply), "nothing is known about feature 4 yet");
+        dev.hide_unit_id(1, 4);
+        assert_eq!(dev.traced(&reply), hexed(&kept));
+        // The two other layouts `read_answer_as` takes: no report id, and a zero before it.
+        assert_eq!(dev.traced(&reply[1..]), hexed(&kept[1..]));
+        assert_eq!(dev.traced(&[&[0], &reply[..]].concat()), hexed(&[&[0], &kept[..]].concat()));
+        // A reply can come after the handle that asked for it is gone.
+        let (mut later, _) = HidDevice::fake(|_| None);
+        later.path = c"trace-unit-id".into();
+        assert_eq!(later.traced(&reply), hexed(&kept));
+
+        for other in [
+            [0x11, 1, 4, 0x1B, 0, 0xA1, 0xB2, 0xC3, 0xD4], // another function
+            [0x11, 1, 5, 0x0B, 0, 0xA1, 0xB2, 0xC3, 0xD4], // another feature
+            [0x11, 2, 4, 0x0B, 0, 0xA1, 0xB2, 0xC3, 0xD4], // another slot
+        ] {
+            assert_eq!(dev.traced(&other), hexed(&other));
+        }
+    }
+
+    #[test]
+    fn a_controllers_pairing_report_is_zeros_in_the_trace() {
+        let (mut dev, _) = HidDevice::fake(|_| None);
+        let pairing = [0x09, 0xA1, 0xB2, 0xC3];
+        assert_eq!(dev.traced(&pairing), "09 A1 B2 C3");
+        dev.tag = "054c:0ce6 0001".into();
+        assert_eq!(dev.traced(&pairing), "09 00 00 00");
+        assert_eq!(dev.traced(&[0x01, 0xA1]), "01 A1");
     }
 }
 

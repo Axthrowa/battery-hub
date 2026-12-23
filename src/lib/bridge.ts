@@ -182,16 +182,22 @@ export const assistantStatus = () => safeInvoke<Learning[]>("assistant_status");
 export const assistantRetry = (vendorId: number, productId: number) =>
   safeInvoke<void>("assistant_retry", { vendorId, productId });
 
-/** Writes the device report to the desktop; resolves to its path. */
-export const createDeviceReport = () => invoke<string>("create_device_report");
+/** The device report as text, kept by the app: what is then saved or sent is exactly this one. */
+export const deviceReportPreview = (names: boolean) => invoke<string>("device_report_preview", { names });
+/**
+ * Writes the device report to the desktop; resolves to its path. `names`: with
+ * the names of paired Bluetooth devices. `previewed`: the one last shown.
+ */
+export const createDeviceReport = (names = false, previewed = false) =>
+  invoke<string>("create_device_report", { names, previewed });
 
 export interface ReportOutcome {
   path: string;
   sent: boolean;
   error: string | null;
 }
-/** Saves the report to the desktop and sends it to the developer. */
-export const sendDeviceReport = () => invoke<ReportOutcome>("send_device_report");
+/** Saves the report last shown to the desktop and sends it to the developer. */
+export const sendDeviceReport = (names: boolean) => invoke<ReportOutcome>("send_device_report", { names });
 export const deviceReportCanSend = () => invoke<boolean>("device_report_can_send");
 
 /** Rejects with the mouse's reason, so the window can show it. */
@@ -241,12 +247,19 @@ export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in
  * unrestricted load/write capability. */
 export type AppStoreFile = "settings.json" | "backgrounds.json" | "logos.json" | "card-images.json";
 
+let held = false;
+/** Every store write of this window goes through `openAppStore`. A backup import
+ *  holds them, so the window's old copy cannot land on top of what it restores. */
+export function holdStoreWrites(on: boolean) {
+  held = on;
+}
+
 export function openAppStore(file: AppStoreFile) {
   return {
     get: async <T>(key: string): Promise<T | undefined> =>
       (await invoke<T | null>("app_store_get", { file, key })) ?? undefined,
     set: (key: string, value: unknown): Promise<void> =>
-      invoke<void>("app_store_set", { file, key, value }),
+      held ? Promise.reject(new Error("Store writes are on hold.")) : invoke<void>("app_store_set", { file, key, value }),
     // app_store_set saves atomically before returning; kept for callers that
     // previously used the plugin-store get/set/save interface.
     save: async (): Promise<void> => {},
@@ -393,6 +406,8 @@ export interface PushSecretStatus {
   pushoverUser: boolean;
   apiToken: boolean;
   webhookUrl: boolean;
+  /** A saved webhook address is not called; Settings says why. */
+  webhookRefused: boolean;
   webhookSecret: boolean;
   mqttPassword: boolean;
 }
@@ -477,6 +492,15 @@ export const exportBackup = () => invoke<string>("export_backup");
 /** Replaces settings and pictures from a backup and adds its taught devices. */
 export const importBackup = (content: string) => invoke<void>("import_backup", { content });
 
+/** What importing a backup would do, by name only (src-tauri/src/backup.rs `Summary`); nothing is written. */
+export interface BackupSummary {
+  changed: string[];
+  kept: string[];
+  devices: string[];
+  images: number;
+}
+export const previewBackup = (content: string) => invoke<BackupSummary>("preview_backup", { content });
+
 /** Registers the global shortcut ("" turns it off). Rejects with the reason; the old one then stays. */
 export const setGlobalShortcut = (shortcut: string) => invoke<void>("set_global_shortcut", { shortcut });
 
@@ -545,6 +569,7 @@ export const takePendingDeviceSettings = () => safeInvoke<string | null>("take_p
 /** What G HUB says about a device's firmware (src-tauri/src/devices/ghub.rs). */
 export interface GhubFirmware {
   entityId: string;
+  name: string;
   current: string | null;
   available: string | null;
   state: string;

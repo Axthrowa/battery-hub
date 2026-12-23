@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { intlLocale } from "../../i18n/locales";
-import { plainHttpRemote } from "../../lib/address";
+import { addressRefused, plainHttpRemote } from "../../lib/address";
 import { useSettings } from "../../context/SettingsContext";
 import {
   WEBHOOK_EVENTS,
@@ -258,6 +258,7 @@ function WebhookSection() {
   // kept in Credential Manager: typed here once, then shown only as saved.
   const [draft, setDraft] = useState("");
   const [saved, setSaved] = useState(false);
+  const [refused, setRefused] = useState(false);
   const [secretSaved, setSecretSaved] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -265,6 +266,7 @@ function WebhookSection() {
   const refreshSecret = useCallback(() => {
     void pushSecretStatus().then((status) => {
       setSaved(!!status?.webhookUrl);
+      setRefused(!!status?.webhookRefused);
       setSecretSaved(!!status?.webhookSecret);
     });
   }, []);
@@ -276,6 +278,8 @@ function WebhookSection() {
       await setPushSecret("webhookUrl", url);
       setDraft("");
       setSaved(!!url);
+      // Only an address that is called can be saved.
+      setRefused(false);
     } catch (err) {
       setResult({ ok: false, text: String(err) });
     }
@@ -354,7 +358,8 @@ function WebhookSection() {
         ) : null}
       </div>
       <p id={`${hintId}-urls`} className="mt-1 text-[11px] text-neutral-500">{t("webhookUrlsHint")}</p>
-      {draft.split("\n").some(plainHttpRemote) ? <p className="mt-1 text-[11px] text-amber-400">{t("plainHttpWarning")}</p> : null}
+      {draft.split("\n").some(plainHttpRemote) ? <p className="mt-1 text-[11px] text-amber-400">{t("addressWarning")}</p> : null}
+      {refused ? <p className="mt-1 text-[11px] text-amber-400">{t("webhookSavedWarning")}</p> : null}
       {result ? (
         <p className={`mt-1 whitespace-pre-line text-xs ${result.ok ? "text-emerald-400" : "text-red-400"}`} role="status">
           {result.text}
@@ -490,7 +495,10 @@ function PhoneSection({ visible }: { visible: boolean }) {
               }}
             />
           </label>
-          {plainHttpRemote(serverDraft) ? <p className="mt-1 text-[11px] text-amber-400">{t("plainHttpWarning")}</p> : null}
+          {/* The rest of the rule waits for the saved value: a half-typed address is not a wrong one. */}
+          {plainHttpRemote(serverDraft) || addressRefused(settings.ntfyServer) ? (
+            <p className="mt-1 text-[11px] text-amber-400">{t("addressWarning")}</p>
+          ) : null}
           <SecretRow label={t("ntfyTopic")} name="ntfyTopic" saved={!!status?.ntfyTopic} onSaved={refresh} />
           <p className="mt-1 text-[11px] text-neutral-500">{t("ntfyTopicHint")}</p>
         </>
