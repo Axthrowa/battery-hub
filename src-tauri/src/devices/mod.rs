@@ -58,7 +58,7 @@ pub use kind::DeviceKind;
 pub use mouse::{MouseChange, MouseConfig};
 pub use known_names::keep_known_names;
 pub use merge::overlay_previous;
-pub use poll::read_all_with_partial;
+pub use poll::{read_all_with_partial, read_round, LastAnswers};
 pub use reading::{BatteryReading, DeviceReading, DeviceSnapshot, RANK_DESCRIPTOR, RANK_VENDOR};
 pub use windows_battery::SYSTEM_BATTERY_ID;
 pub use write_gate::set_read_only;
