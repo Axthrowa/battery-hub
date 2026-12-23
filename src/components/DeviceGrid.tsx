@@ -75,7 +75,7 @@ export function DeviceGrid({
   const { order, onPointerDown, onKeyDown } = useCardDrag({
     gridRef: grid,
     frameRef,
-    ids: cards.map(deviceIdentity),
+    ids: [...new Set(cards.map(deviceIdentity).filter(Boolean))],
     // The pinned cards stay on top.
     mayReplace: (id, other) => pinned.includes(id) === pinned.includes(other),
     onArrange: (ids, id) => {
@@ -131,7 +131,7 @@ export function DeviceGrid({
         onKeyDown={onKeyDown}
         onDragStart={(event) => event.preventDefault()}
       >
-        {(order ? inOrder(cards, deviceIdentity, order) : cards).map((raw, index) => {
+        {(order ? inOrder(cards, deviceIdentity, order) : cards).map((raw, index, all) => {
           const device = rememberCharge(raw, chargeMemory);
           const artwork = deviceIdentity(device);
           const legacyId = device.deviceId.trim();
@@ -161,7 +161,8 @@ export function DeviceGrid({
           const remaining = device.ok && !device.charging ? remainingEstimate(device) : null;
           return (
             <DeviceCard
-              key={artwork || `${device.brand}-${index}`}
+              // Two devices of one model share an identity.
+              key={`${artwork || device.brand}-${all.slice(0, index).filter((other) => deviceIdentity(other) === artwork).length}`}
               id={artwork}
               device={device}
               index={index}

@@ -6,7 +6,7 @@ import { moveTo } from "../lib/deviceOrder";
 const START_PX = 6;
 /** Near the top or bottom of the list a drag scrolls it. */
 const EDGE_PX = 48;
-const SCROLL_PX = 10;
+const SCROLL_PX_PER_MS = 0.6;
 const MOVE_MS = 180;
 /** What does something of its own when it is pressed. */
 const OWN_USE = "button, a, input, select, textarea, [role=menu]";
@@ -16,7 +16,7 @@ interface CardDrag {
   gridRef: RefObject<HTMLElement | null>;
   /** The part that scrolls. */
   frameRef: RefObject<HTMLElement | null>;
-  /** Card identities as they are shown. */
+  /** Card identities as they are shown, each once: two devices of one model move together. */
   ids: string[];
   /** Whether one card may take the place of another. */
   mayReplace: (id: string, other: string) => boolean;
@@ -41,7 +41,8 @@ function place(card: HTMLElement, grid: HTMLElement) {
  * files. While a card is dragged, `order` is the order to draw; else it is null.
  */
 export function useCardDrag({ gridRef, frameRef, ids, mayReplace, onArrange }: CardDrag) {
-  const [order, setOrder] = useState<string[] | null>(null);
+  // An object, so that every drop is drawn, also one that changes nothing.
+  const [{ order }, draw] = useState<{ order: string[] | null }>({ order: null });
   const latest = useRef({ ids, mayReplace, onArrange });
   useLayoutEffect(() => {
     latest.current = { ids, mayReplace, onArrange };
@@ -58,7 +59,6 @@ export function useCardDrag({ gridRef, frameRef, ids, mayReplace, onArrange }: C
     before.current = new Map([...grid.children].map((card) => [card, card.getBoundingClientRect()]));
   };
 
-  const drawn = (order ?? ids).join("\n");
   useLayoutEffect(() => {
     const grid = gridRef.current;
     const from = before.current;
@@ -74,7 +74,7 @@ export function useCardDrag({ gridRef, frameRef, ids, mayReplace, onArrange }: C
       if (Math.abs(x) + Math.abs(y) < 1) continue;
       card.animate([{ translate: `${x}px ${y}px` }, { translate: "0px 0px" }], { duration: MOVE_MS, easing: "ease-out" });
     }
-  }, [drawn, gridRef]);
+  });
 
   const onPointerDown = (event: PointerEvent<HTMLElement>) => {
     const grid = gridRef.current;
@@ -93,6 +93,7 @@ export function useCardDrag({ gridRef, frameRef, ids, mayReplace, onArrange }: C
     let now = latest.current.ids;
     let dragging = false;
     let frame = 0;
+    let drawnAt = 0;
     let over: Element | undefined;
     let changedAt = { x: Infinity, y: Infinity };
 
@@ -100,13 +101,17 @@ export function useCardDrag({ gridRef, frameRef, ids, mayReplace, onArrange }: C
       const spot = place(card, grid);
       card.style.translate = `${at.x - grip.x - spot.left}px ${at.y - grip.y - spot.top}px`;
     };
-    const step = () => {
+    const step = (time: number) => {
       frame = requestAnimationFrame(step);
+      // By time, not by frame: screens draw 60 to 240 frames a second.
+      const by = Math.min(Math.max(time - drawnAt, 0), 50) * SCROLL_PX_PER_MS;
+      drawnAt = time;
       const list = frameRef.current;
       if (list) {
         const box = list.getBoundingClientRect();
-        if (at.y < box.top + EDGE_PX) list.scrollTop -= SCROLL_PX;
-        else if (at.y > box.bottom - EDGE_PX) list.scrollTop += SCROLL_PX;
+        if (at.y < box.top + EDGE_PX) list.scrollTop -= by;
+        // The dragged card itself makes the list longer; the grid is where it ends.
+        else if (at.y > box.bottom - EDGE_PX && grid.getBoundingClientRect().bottom > box.bottom) list.scrollTop += by;
       }
       shift();
       const hit = [...grid.children].find((other) => {
@@ -122,11 +127,11 @@ export function useCardDrag({ gridRef, frameRef, ids, mayReplace, onArrange }: C
       if (Math.hypot(at.x - changedAt.x, at.y + scrolled - changedAt.y) < 4) return;
       over = hit;
       const other = hit?.dataset.card;
-      if (!other || !now.includes(id) || !latest.current.mayReplace(id, other)) return;
+      if (!other || !now.includes(id) || !now.includes(other) || !latest.current.mayReplace(id, other)) return;
       changedAt = { x: at.x, y: at.y + scrolled };
       now = moveTo(now, id, other);
       remember(grid);
-      setOrder(now);
+      draw({ order: now });
     };
     const finish = (keep: boolean) => {
       cancelAnimationFrame(frame);
@@ -142,7 +147,7 @@ export function useCardDrag({ gridRef, frameRef, ids, mayReplace, onArrange }: C
       if (grid.hasPointerCapture(pointer)) grid.releasePointerCapture(pointer);
       delete card.dataset.dragging;
       card.style.translate = "";
-      setOrder(null);
+      draw({ order: null });
       if (keep && now !== latest.current.ids && now.join("\n") !== latest.current.ids.join("\n")) latest.current.onArrange(now, id);
     };
     const move = (moved: globalThis.PointerEvent) => {
@@ -156,7 +161,8 @@ export function useCardDrag({ gridRef, frameRef, ids, mayReplace, onArrange }: C
       card.dataset.dragging = "";
       grid.setPointerCapture(pointer);
       follow.current = shift;
-      step();
+      drawnAt = performance.now();
+      step(drawnAt);
     };
     const drop = (up: globalThis.PointerEvent) => {
       if (up.pointerId === pointer) finish(true);

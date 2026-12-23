@@ -44,9 +44,27 @@ export function moveTo(ids: readonly string[], id: string, other: string): strin
   return next;
 }
 
-/** The order to store: the cards on screen, then the known ones that are not there now. */
-export function withOrder(order: readonly string[], shown: readonly string[]): string[] {
-  return [...new Set([...shown, ...order])].filter(Boolean).slice(0, ARRANGE_LIMIT);
+/**
+ * The order to store after a move. `shown` takes only the places its cards had
+ * among all of them, the pinned ones for themselves, so that a card that is
+ * unpinned, shown again or plugged in goes back to where it was.
+ */
+export function withOrder(
+  order: readonly string[],
+  all: readonly string[],
+  shown: readonly string[],
+  pinned: readonly string[],
+): string[] {
+  let next = [...new Set([...order, ...all])].filter(Boolean);
+  // Devices that are long gone must not take the room of those that are here.
+  if (next.length > ARRANGE_LIMIT) next = next.filter((id) => all.includes(id)).slice(0, ARRANGE_LIMIT);
+  for (const isPinned of [true, false]) {
+    const group = shown.filter((id) => id && pinned.includes(id) === isPinned);
+    const places = new Set(group);
+    let taken = 0;
+    next = next.map((id) => (places.has(id) ? group[taken++] : id));
+  }
+  return next;
 }
 
 /** The pinned list with `id` added or taken out. */

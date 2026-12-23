@@ -170,8 +170,8 @@ export default function App() {
     [update, settings.pinnedDevices],
   );
   const arrange = useCallback(
-    (ids: string[]) => void update({ deviceOrder: withOrder(settings.deviceOrder, ids) }),
-    [update, settings.deviceOrder],
+    (ids: string[]) => void update({ deviceOrder: withOrder(settings.deviceOrder, allCards.map(deviceIdentity), ids, settings.pinnedDevices) }),
+    [update, allCards, settings.deviceOrder, settings.pinnedDevices],
   );
   const hideCard = useCallback(
     (id: string, historyKey: string | null | undefined) =>

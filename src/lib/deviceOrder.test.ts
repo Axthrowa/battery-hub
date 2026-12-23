@@ -36,9 +36,20 @@ describe("the user's own order", () => {
     expect(moveTo(["a", "b", "c", "d"], "d", "b")).toEqual(["a", "d", "b", "c"]);
   });
 
-  it("does not forget the cards that are away", () => {
-    expect(withOrder(["x", "a", "b"], ["b", "a", "", "n"])).toEqual(["b", "a", "n", "x"]);
-    expect(withOrder(Array.from({ length: 80 }, (_, i) => `d${i}`), ["n"])).toHaveLength(64);
+  it("leaves pinned, hidden and absent cards their places", () => {
+    const all = ["a", "b", "c", "d"];
+    // d is pinned, and a dragged over c.
+    const order = withOrder([], all, ["d", "b", "c", "a"], ["d"]);
+    expect(order).toEqual(["b", "c", "a", "d"]);
+    expect(arrangeCards(all, id, ["d"], {}, order).shown).toEqual(["d", "b", "c", "a"]);
+    expect(arrangeCards(all, id, [], {}, order).shown).toEqual(["b", "c", "a", "d"]);
+    // x is away, b hidden, and n new.
+    expect(withOrder(["a", "x", "b", "c"], ["a", "b", "c", "n"], ["n", "a", "c"], [])).toEqual(["n", "x", "b", "a", "c"]);
+  });
+
+  it("drops the absent ones first when the list is full", () => {
+    const gone = Array.from({ length: 64 }, (_, i) => `d${i}`);
+    expect(withOrder(gone, ["a", "b"], ["b", "a"], [])).toEqual(["b", "a"]);
   });
 });
 
