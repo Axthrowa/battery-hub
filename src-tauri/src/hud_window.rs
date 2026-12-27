@@ -46,8 +46,8 @@ mod imp {
     };
     use windows::Win32::Graphics::DirectWrite::{
         DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FACTORY_TYPE_SHARED,
-        DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_EXTRA_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
-        DWRITE_TEXT_METRICS,
+        DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_EXTRA_BOLD,
+        DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_METRICS,
     };
     use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
     use windows::Win32::Graphics::Gdi::{
@@ -98,6 +98,9 @@ mod imp {
     const BATTERY_H: f32 = 22.0;
     const RADIUS: f32 = 12.0;
     const FONT_SIZE: f32 = 12.0;
+    /// The widest level there is: room for it is always kept, so the window
+    /// never changes its width.
+    const WIDEST_LEVEL: &str = "~100%";
 
     /// The window to post to, if it is there.
     fn window_in(state: isize) -> Option<HWND> {
@@ -234,19 +237,8 @@ mod imp {
             };
             let target = factory.CreateDCRenderTarget(&props)?;
             let text: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let font = |weight| {
-                text.CreateTextFormat(
-                    w!("Segoe UI"),
-                    None,
-                    weight,
-                    DWRITE_FONT_STYLE_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    FONT_SIZE,
-                    w!("en-us"),
-                )
-            };
-            let level_font = font(DWRITE_FONT_WEIGHT_EXTRA_BOLD)?;
-            let empty_font = font(DWRITE_FONT_WEIGHT_NORMAL)?;
+            let level_font = font(&text, DWRITE_FONT_WEIGHT_EXTRA_BOLD)?;
+            let empty_font = font(&text, DWRITE_FONT_WEIGHT_NORMAL)?;
             PAINTER.with(|cell| {
                 *cell.borrow_mut() = Some(Painter {
                     target,
@@ -296,11 +288,26 @@ mod imp {
         text.encode_utf16().collect()
     }
 
+    fn font(factory: &IDWriteFactory, weight: DWRITE_FONT_WEIGHT) -> windows::core::Result<IDWriteTextFormat> {
+        // SAFETY: a DirectWrite call with a valid factory.
+        unsafe {
+            factory.CreateTextFormat(
+                w!("Segoe UI"),
+                None,
+                weight,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                FONT_SIZE,
+                w!("en-us"),
+            )
+        }
+    }
+
     /// A text laid out with no wrapping, and its width in units.
-    fn layout(painter: &Painter, text: &str, format: &IDWriteTextFormat) -> Option<(IDWriteTextLayout, f32, f32)> {
+    fn layout(factory: &IDWriteFactory, text: &str, format: &IDWriteTextFormat) -> Option<(IDWriteTextLayout, f32, f32)> {
         // SAFETY: DirectWrite calls with a valid factory and format.
         unsafe {
-            let layout = painter.text.CreateTextLayout(&wide(text), format, 1000.0, 100.0).ok()?;
+            let layout = factory.CreateTextLayout(&wide(text), format, 1000.0, 100.0).ok()?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics).ok()?;
             Some((layout, metrics.widthIncludingTrailingWhitespace, metrics.height))
@@ -353,20 +360,16 @@ mod imp {
                 let Some(painter) = cell.as_mut() else { return };
                 let rows = rows_now(&view, painter.turn);
 
-                // Size: the widest level text decides the width.
-                let min_text = layout(painter, "0000", &painter.level_font).map_or(28.0, |l| l.1);
-                let texts: Vec<_> = rows.iter().map(|row| layout(painter, &row.text, &painter.level_font)).collect();
-                let text_w = texts.iter().flatten().map(|l| l.1).fold(min_text, f32::max);
-                let empty = if rows.is_empty() { layout(painter, "—", &painter.empty_font) } else { None };
+                let text_w = layout(&painter.text, WIDEST_LEVEL, &painter.level_font).map_or(38.0, |l| l.1);
+                let texts: Vec<_> = rows.iter().map(|row| layout(&painter.text, &row.text, &painter.level_font)).collect();
+                let empty = if rows.is_empty() { layout(&painter.text, "—", &painter.empty_font) } else { None };
                 let left = BORDER + PAD_X + ROW_PAD_X;
-                let (width, height) = match &empty {
-                    Some((_, w, h)) => (BORDER * 2.0 + 12.0 + w, BORDER * 2.0 + 8.0 + h),
+                let width = left + PICTURE_W as f32 + GAP + BATTERY_W + GAP + text_w + ROW_PAD_X + PAD_X + BORDER;
+                let height = match &empty {
+                    Some((_, _, h)) => BORDER * 2.0 + 8.0 + h,
                     None => {
                         let n = rows.len() as f32;
-                        (
-                            left + PICTURE_W as f32 + GAP + BATTERY_W + GAP + text_w + ROW_PAD_X + PAD_X + BORDER,
-                            BORDER * 2.0 + PAD_Y * 2.0 + n * ROW_H + (n - 1.0) * ROW_GAP,
-                        )
+                        BORDER * 2.0 + PAD_Y * 2.0 + n * ROW_H + (n - 1.0) * ROW_GAP
                     }
                 };
                 let px_w = (width * scale).ceil() as i32;
@@ -676,6 +679,18 @@ mod imp {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn every_level_fits_the_room_kept_for_it() {
+            // SAFETY: a DirectWrite factory of the test's own.
+            let factory: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }.unwrap();
+            let format = font(&factory, DWRITE_FONT_WEIGHT_EXTRA_BOLD).unwrap();
+            let width = |text: &str| layout(&factory, text, &format).unwrap().1;
+            let room = width(WIDEST_LEVEL);
+            for text in (0..=100).flat_map(|level| [format!("{level}%"), format!("~{level}%")]).chain(["—".into()]) {
+                assert!(width(&text) <= room, "{text} is wider than {WIDEST_LEVEL}");
+            }
+        }
 
         #[test]
         fn only_a_window_that_is_there_is_posted_to() {

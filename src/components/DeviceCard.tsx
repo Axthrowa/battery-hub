@@ -308,7 +308,6 @@ export function DeviceCard({
               online={online}
               charging={device.charging && !device.full}
               label={t("batteryLevel")}
-              color={color}
             />
             <span
               className={`device-number${isEstimated(device) ? " is-estimate" : ""}`}

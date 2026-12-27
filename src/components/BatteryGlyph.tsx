@@ -1,33 +1,42 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
+import type { CSSProperties } from "react";
+import icon from "../../src-tauri/icons/128x128.png";
+
 interface BatteryGlyphProps {
   percent: number | null;
   online: boolean;
   charging: boolean;
   label: string;
-  color: string;
 }
 
-export function BatteryGlyph({ percent, online, charging, label, color }: BatteryGlyphProps) {
-  const known = online && percent !== null;
-  const value = known ? Math.max(0, Math.min(100, percent)) : 0;
-
+/** The mini HUD's battery: the app icon on its side, coloured up to the level. */
+export function BatteryGlyph({ percent, online, charging, label }: BatteryGlyphProps) {
+  const level = online && percent !== null ? Math.max(0, Math.min(100, percent)) : null;
+  const moving = charging && level !== null;
   return (
-    <svg
+    <span
       className="battery-glyph"
-      viewBox="0 0 80 44"
       role="img"
-      aria-label={`${label}: ${known ? `${value}%` : "—"}`}
+      aria-label={`${label}: ${level === null ? "—" : `${level}%`}`}
+      data-tone={level === null ? undefined : level >= 50 ? "good" : level >= 20 ? "fair" : "poor"}
+      data-charging={moving ? "" : undefined}
+      // A nearly full battery climbs from 60%, or nothing would be seen to move (`charge_frame` in hud_art.rs).
+      style={{ "--level": level ?? 0, "--from": Math.min(level ?? 0, 60) } as CSSProperties}
     >
-      <rect className="battery-glyph-shell" x="1.5" y="3.5" width="69" height="37" rx="9" />
-      <path className="battery-glyph-terminal" d="M73 15h3a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-3z" />
-      <rect className="battery-glyph-track" x="6" y="8" width="60" height="28" rx="5" />
-      {known && value > 0 ? (
-        <rect x="6" y="8" width={60 * value / 100} height="28" rx="5" fill={color} />
+      <img className="is-empty" src={icon} alt="" />
+      {level === null ? null : (
+        <span className="battery-glyph-level">
+          <img className="is-fill" src={icon} alt="" />
+          <img className="is-bolt" src={icon} alt="" />
+        </span>
+      )}
+      {moving ? (
+        <>
+          <img className="is-bolt" src={icon} alt="" />
+          <img className="is-bolt is-dark" src={icon} alt="" />
+          <i />
+        </>
       ) : null}
-      {charging && known ? (
-        <path className="battery-glyph-bolt" d="m39 11-9 13h7l-2 10 12-15h-8z" />
-      ) : null}
-      {!known ? <path className="battery-glyph-unknown" d="M31 22h15" /> : null}
-    </svg>
+    </span>
   );
 }

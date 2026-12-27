@@ -357,7 +357,8 @@ for anything but letters and digits).
   small window with one line per device. It stays on top, also over
   borderless full-screen games, and can be dragged anywhere; the spot is
   remembered. Its opacity is adjustable from 30% to 100%.
-  While a device charges, the bolt in its battery blinks and the fill climbs.
+  While a device charges, the bolt in its battery blinks and the fill climbs,
+  as on its card in the main window.
 - **Shortcut.** Ctrl+Alt+B opens and closes the battery card from anywhere.
   **Settings → General → Shortcut** sets another combination or turns it
   off. A combination Windows will not give (another app holds it) is refused
