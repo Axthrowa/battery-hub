@@ -267,23 +267,30 @@ impl Brand {
         // Fall back to the first token that could actually be a brand. A
         // generic OEM string like "2.4G Wireless Receiver" has none, and
         // inventing one from it produced brands such as "4g".
-        if let Some(token) = product
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .find(|token| !token.is_empty())
-        {
-            // Only the leading word can plausibly be an unknown brand.  If it
-            // is generic ("Wireless Controller") or a short model prefix
-            // ("MX Master"), walking on to the next word invents brands such
-            // as Controller and Master.
-            if token.len() >= 3
+        // A word with letters outside a-z describes the device in its user's
+        // language ("Kulaklık").
+        Self::leading_word(product, char::is_alphanumeric)
+            .filter(|word| word.is_ascii())
+            .map_or_else(Self::generic, Self::new)
+    }
+
+    /// Only the leading word can plausibly be an unknown brand.  If it is
+    /// generic ("Wireless Controller") or a short model prefix ("MX Master"),
+    /// walking on to the next word invents brands such as Controller and
+    /// Master.
+    fn leading_word(product: &str, letter: fn(char) -> bool) -> Option<&str> {
+        product.split(|c: char| !letter(c)).find(|token| !token.is_empty()).filter(|token| {
+            token.len() >= 3
                 && !is_noise_token(token)
                 && !token.chars().any(|c| c.is_ascii_digit())
-                && token.starts_with(|c: char| c.is_ascii_alphabetic())
-            {
-                return Self::new(token);
-            }
-        }
-        Self::generic()
+                && token.starts_with(|c: char| c.is_alphabetic())
+        })
+    }
+
+    /// The brand up to 0.7.0, when a letter outside a-z ended the word: what an
+    /// older version kept such a device's things under.
+    pub(crate) fn cut_short(product: &str) -> Option<Self> {
+        Self::leading_word(product, |c| c.is_ascii_alphanumeric()).map(Self::new)
     }
 }
 
@@ -489,6 +496,16 @@ mod tests {
     fn unknown_but_real_brands_are_title_cased() {
         assert_eq!(Brand::classify("", "Keychron K8 Pro").label(), "Keychron");
         assert_eq!(Brand::classify("", "Zuoya GMK87").label(), "Zuoya");
+    }
+
+    #[test]
+    fn a_word_with_letters_outside_a_to_z_is_a_description_and_no_brand() {
+        // Used to stop at the first such letter and yield "Kulakl".
+        assert_eq!(Brand::classify("", "Kulaklık 2").label(), "Device");
+        assert_eq!(Brand::classify("", "Наушники 2.4G").label(), "Device");
+        assert_eq!(Brand::classify("", "Rampage Kulaklık").label(), "Rampage");
+        assert_eq!(Brand::cut_short("Kulaklık 2").unwrap().label(), "Kulakl");
+        assert_eq!(Brand::cut_short("Наушники 2.4G"), None);
     }
 
     #[test]

@@ -347,10 +347,6 @@ pub(super) fn snapshot_from_readings(mut merged: Vec<DeviceReading>) -> DeviceSn
     }
 }
 
-/// Keep cards from the last complete poll visible while reader batches arrive.
-/// A failed interim probe must not erase a previously measured percentage;
-/// the final snapshot is published separately and may remove disconnected
-/// devices once all readers have answered.
 /// A headset or mouse put on its cable while the dongle stays in re-enumerates
 /// under the wired PID of the same vendor. The card left from the dongle poll
 /// is the same device, not a second one to keep on screen.
@@ -371,6 +367,10 @@ fn moved_to_another_link(fresh: &DeviceReading, old: &DeviceReading) -> bool {
         .any(|name| old_names.contains(name))
 }
 
+/// Keep cards from the last complete poll visible while reader batches arrive.
+/// A failed interim probe must not erase a previously measured percentage;
+/// the final snapshot is published separately and may remove disconnected
+/// devices once all readers have answered.
 pub fn overlay_previous(
     partial: DeviceSnapshot,
     previous: Option<&DeviceSnapshot>,

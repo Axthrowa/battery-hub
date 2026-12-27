@@ -279,103 +279,101 @@ pub fn read_all() -> Vec<DeviceReading> {
     // The list is copied out; each interface is opened and read without
     // holding the shared HID lock, so other readers are not kept waiting.
     let interfaces = hid::infos(|_| true);
-    {
-        let mut seen: HashMap<String, (usize, u8)> = HashMap::new();
-        let mut out = Vec::new();
-        for info in &interfaces {
-            let product = info
-                .product_string()
-                .filter(|s| !s.is_empty())
-                .unwrap_or("HID Battery Device")
-                .to_string();
-            let mfr = info.manufacturer_string().unwrap_or("").to_string();
-            if is_system_battery(&mfr, &product) {
-                continue;
-            }
-            // A receiver whose vendor has its own reader answers through that
-            // reader. The descriptor field on these reads a constant — 2 on a
-            // Compx dongle, 1 on a Logitech one — which put a second, nearly
-            // empty card beside the real device. The 258A cable interface of
-            // an Aula board is the same keyboard as its dongle.
-            if info.vendor_id() == 0x258A
-                || (hid::covered_by_a_reader(info.vendor_id()) && is_wireless_receiver(info))
-            {
-                continue;
-            }
-            let path_key = info.path().to_string_lossy().into_owned();
-            let cached = layout_cache()
-                .lock()
-                .ok()
-                .and_then(|cache| cache.get(&path_key).cloned());
-            let scannable = battery_collection(info.usage_page());
-            // Already known to declare no battery field, and no reason to scan
-            // it either — skip the open entirely.
-            if matches!(cached, Some(None)) && !scannable {
-                continue;
-            }
+    let mut seen: HashMap<String, (usize, u8)> = HashMap::new();
+    let mut out = Vec::new();
+    for info in &interfaces {
+        let product = info
+            .product_string()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("HID Battery Device")
+            .to_string();
+        let mfr = info.manufacturer_string().unwrap_or("").to_string();
+        if is_system_battery(&mfr, &product) {
+            continue;
+        }
+        // A receiver whose vendor has its own reader answers through that
+        // reader. The descriptor field on these reads a constant — 2 on a
+        // Compx dongle, 1 on a Logitech one — which put a second, nearly
+        // empty card beside the real device. The 258A cable interface of
+        // an Aula board is the same keyboard as its dongle.
+        if info.vendor_id() == 0x258A
+            || (hid::covered_by_a_reader(info.vendor_id()) && is_wireless_receiver(info))
+        {
+            continue;
+        }
+        let path_key = info.path().to_string_lossy().into_owned();
+        let cached = layout_cache()
+            .lock()
+            .ok()
+            .and_then(|cache| cache.get(&path_key).cloned());
+        let scannable = battery_collection(info.usage_page());
+        // Already known to declare no battery field, and no reason to scan
+        // it either — skip the open entirely.
+        if matches!(cached, Some(None)) && !scannable {
+            continue;
+        }
 
-            let Ok(dev) = hid::open(info.path()) else {
-                continue;
-            };
+        let Ok(dev) = hid::open(info.path()) else {
+            continue;
+        };
 
-            let layout = match cached {
-                Some(known) => known,
-                None => {
-                    let parsed = layout_of(&dev);
-                    if let Ok(mut cache) = layout_cache().lock() {
-                        cache.insert(path_key, parsed.clone());
-                    }
-                    parsed
+        let layout = match cached {
+            Some(known) => known,
+            None => {
+                let parsed = layout_of(&dev);
+                if let Ok(mut cache) = layout_cache().lock() {
+                    cache.insert(path_key, parsed.clone());
                 }
-            };
-            // Descriptor unavailable → assume numbered reports, matching the
-            // feature-report convention, so the ID is never read as a percent.
-            let uses_report_ids = layout.as_ref().map(|l| l.uses_report_ids).unwrap_or(true);
-
-            let mut reading = match layout {
-                Some(ref found) if found.has_battery() => {
-                    read_from_layout(&dev, found, uses_report_ids)
-                }
-                _ => None,
-            };
-            let mut evidence = if reading.is_some() { 3 } else { 0 };
-            if reading.is_none() && info.vendor_id() == 0x054C && sony_gamepad(info.product_id()) {
-                reading = read_sony_gamepad(&dev, info.product_id());
-                if reading.is_some() {
-                    evidence = 2;
-                }
+                parsed
             }
-            if reading.is_none() && scannable {
-                reading = read_heuristic(&dev, uses_report_ids);
-                if reading.is_some() {
-                    evidence = 1;
-                }
-            }
+        };
+        // Descriptor unavailable → assume numbered reports, matching the
+        // feature-report convention, so the ID is never read as a percent.
+        let uses_report_ids = layout.as_ref().map(|l| l.uses_report_ids).unwrap_or(true);
 
-            if let Some((percent, charging)) = reading {
-                let brand = Brand::identify(info.vendor_id(), &mfr, &product);
-                let transport = hid::transport_label(info);
-                let kind = super::DeviceKind::infer(info.usage_page(), info.usage(), &product);
-                let key = reading_key(&physical_instance_key(info), &product, kind);
-                keep_best_reading(
-                    &mut out,
-                    &mut seen,
-                    key,
-                    DeviceReading::ok(brand, &product, transport, percent, charging)
-                        .ranked(super::RANK_DESCRIPTOR)
-                        .measured_on(info.vendor_id(), info.product_id())
-                        .identified_as(
-                            super::wireless_inventory::hid_device_id(info),
-                            &mfr,
-                            &product,
-                        )
-                        .of_kind(kind),
-                    evidence,
-                );
+        let mut reading = match layout {
+            Some(ref found) if found.has_battery() => {
+                read_from_layout(&dev, found, uses_report_ids)
+            }
+            _ => None,
+        };
+        let mut evidence = if reading.is_some() { 3 } else { 0 };
+        if reading.is_none() && info.vendor_id() == 0x054C && sony_gamepad(info.product_id()) {
+            reading = read_sony_gamepad(&dev, info.product_id());
+            if reading.is_some() {
+                evidence = 2;
             }
         }
-        out
+        if reading.is_none() && scannable {
+            reading = read_heuristic(&dev, uses_report_ids);
+            if reading.is_some() {
+                evidence = 1;
+            }
+        }
+
+        if let Some((percent, charging)) = reading {
+            let brand = Brand::identify(info.vendor_id(), &mfr, &product);
+            let transport = hid::transport_label(info);
+            let kind = super::DeviceKind::infer(info.usage_page(), info.usage(), &product);
+            let key = reading_key(&physical_instance_key(info), &product, kind);
+            keep_best_reading(
+                &mut out,
+                &mut seen,
+                key,
+                DeviceReading::ok(brand, &product, transport, percent, charging)
+                    .ranked(super::RANK_DESCRIPTOR)
+                    .measured_on(info.vendor_id(), info.product_id())
+                    .identified_as(
+                        super::wireless_inventory::hid_device_id(info),
+                        &mfr,
+                        &product,
+                    )
+                    .of_kind(kind),
+                evidence,
+            );
+        }
     }
+    out
 }
 
 #[cfg(test)]

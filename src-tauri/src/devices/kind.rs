@@ -119,11 +119,24 @@ impl DeviceKind {
             "pulsar",
             "zaopin",
         ];
-        if GAMEPAD.iter().any(|hint| hay.contains(hint)) {
-            return Self::Gamepad;
-        }
+        // Windows files some speakers under headsets, so a speaker comes first.
         if SPEAKER.iter().any(|hint| hay.contains(hint)) {
             return Self::Speaker;
+        }
+        // A name that says what the thing is beats the makers and models below:
+        // Xbox headsets, Keychron mice.
+        for (word, kind) in [
+            ("headset", Self::Headset),
+            ("headphone", Self::Headset),
+            ("keyboard", Self::Keyboard),
+            ("mouse", Self::Mouse),
+        ] {
+            if hay.contains(word) {
+                return kind;
+            }
+        }
+        if GAMEPAD.iter().any(|hint| hay.contains(hint)) {
+            return Self::Gamepad;
         }
         if HEADSET.iter().any(|hint| hay.contains(hint)) {
             return Self::Headset;
@@ -140,5 +153,40 @@ impl DeviceKind {
     /// What HID knows, falling back to what the name suggests.
     pub fn infer(usage_page: u16, usage: u16, name: &str) -> Self {
         Self::from_usage(usage_page, usage).unwrap_or_else(|| Self::from_name(name))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_that_says_what_it_is_beats_its_brand() {
+        for (name, kind) in [
+            ("Xbox Wireless Headset", DeviceKind::Headset),
+            ("Keychron M3 Mouse", DeviceKind::Mouse),
+            ("8BitDo Retro Mechanical Keyboard", DeviceKind::Keyboard),
+            ("Corsair Void Mouse", DeviceKind::Mouse),
+        ] {
+            assert_eq!(DeviceKind::from_name(name), kind, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_name_without_such_a_word_goes_by_its_brand_or_model() {
+        for (name, kind) in [
+            ("Xbox Wireless Controller", DeviceKind::Gamepad),
+            ("SteelSeries Arctis Nova 7", DeviceKind::Headset),
+            ("Keychron K8 Pro", DeviceKind::Keyboard),
+            ("SteelSeries Aerox 3 Wireless", DeviceKind::Mouse),
+            ("Some Dongle", DeviceKind::Device),
+        ] {
+            assert_eq!(DeviceKind::from_name(name), kind, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_speaker_that_windows_files_under_headsets_stays_a_speaker() {
+        assert_eq!(DeviceKind::from_name("Communication.Headset.Bluetooth soundcore Select 4 Go"), DeviceKind::Speaker);
     }
 }

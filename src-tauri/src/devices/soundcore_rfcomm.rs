@@ -196,8 +196,7 @@ fn read_device(device_id: &str, name: &str) -> Option<DeviceReading> {
             *max = 10;
         }
         let max = *max;
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
-        state.gauges.entry(device_id.to_string()).or_default().update(level, max, charging, now)
+        state.gauges.entry(device_id.to_string()).or_default().update(level, max, charging, crate::now_ms())
     };
     Some(
         DeviceReading::ok(Brand::soundcore(), name, "Bluetooth", to_percent(level, 5), charging)

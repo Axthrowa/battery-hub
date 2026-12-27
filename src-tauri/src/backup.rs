@@ -10,7 +10,7 @@ use crate::Shared;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::sync::Arc;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 use tauri_plugin_store::StoreExt;
 
 const FORMAT: &str = "battery-hub-backup";
@@ -258,22 +258,10 @@ pub(crate) fn export_backup(app: AppHandle) -> Result<String, String> {
         "learnedDevices".into(),
         serde_json::to_value(learned::all()).map_err(|e| e.to_string())?,
     );
-    let dir = app
-        .path()
-        .desktop_dir()
-        .or_else(|_| app.path().document_dir())
-        .map_err(|e| e.to_string())?;
-    let stamp = crate::now_ms() / 1000;
-    let path = dir.join(format!("battery-hub-backup-{stamp}.json"));
     let text = serde_json::to_string_pretty(&Value::Object(out)).map_err(|e| e.to_string())?;
-    std::fs::write(&path, text).map_err(|e| e.to_string())?;
-    #[cfg(windows)]
-    {
-        let _ = crate::trust::explorer()
-            .arg(format!("/select,{}", path.display()))
-            .spawn();
-    }
-    Ok(path.display().to_string())
+    let path = crate::export::to_desktop(&app, "battery-hub-backup", "json", &text)?;
+    crate::export::show_in_explorer(&path);
+    Ok(path)
 }
 
 /// Restores a backup's contents, laid over what is here, except the `KEPT` settings and the

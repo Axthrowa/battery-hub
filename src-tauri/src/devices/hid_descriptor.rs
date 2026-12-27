@@ -336,7 +336,7 @@ pub fn to_percent(value: i32, field: &BatteryField) -> Option<u8> {
     let (min, max) = (field.logical_min, field.logical_max);
     if max > min {
         let clamped = value.clamp(min, max) as i64;
-        let span = (max - min) as i64;
+        let span = max as i64 - min as i64;
         let percent = (clamped - min as i64) * 100 / span;
         return Some(percent.clamp(0, 100) as u8);
     }
@@ -368,6 +368,19 @@ mod tests {
             0x75, 0x08, 0x95, 0x28, 0xB1, 0x02, 0xC0,
         ];
         assert_eq!(parse(&desc).feature_reports, vec![(6, 40)]);
+    }
+
+    #[test]
+    fn the_widest_declared_range_still_gives_a_percent() {
+        // Battery Strength, 32 bits, Logical Minimum and Maximum at the ends of i32.
+        let desc = [
+            0x05, 0x06, 0x09, 0x20, 0x17, 0x00, 0x00, 0x00, 0x80, 0x27, 0xFF, 0xFF, 0xFF, 0x7F, 0x75, 0x20, 0x95,
+            0x01, 0x81, 0x02,
+        ];
+        let field = parse(&desc).charge.unwrap();
+        assert_eq!((field.logical_min, field.logical_max), (i32::MIN, i32::MAX));
+        assert_eq!(to_percent(i32::MAX, &field), Some(100));
+        assert_eq!(to_percent(0, &field), Some(50));
     }
 
     #[test]

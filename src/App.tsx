@@ -13,8 +13,10 @@ import { SettingsModal } from "./components/SettingsModal";
 import { useSettings } from "./context/SettingsContext";
 import { useAutoArtwork } from "./hooks/useAutoArtwork";
 import { useDeviceStream } from "./hooks/useDeviceStream";
-import { EVENT_OPEN_DEVICE_SETTINGS, isLow, onEvent, setTrayDevices, takePendingDeviceSettings, type DeviceReading } from "./lib/bridge";
+import { useSettingsDevice } from "./hooks/useSettingsDevice";
+import { EVENT_OPEN_DEVICE_SETTINGS, isLow, onEvent, takePendingDeviceSettings, type DeviceReading } from "./lib/bridge";
 import { ImageCropModal } from "./components/ImageCropModal";
+import { movedSettings, type CardKeys } from "./lib/cardKeys";
 import { rememberCharge, visibleDevices, type ChargeMemory } from "./lib/chargeMemory";
 import { loadRemembered, saveRemembered, withRemembered } from "./lib/rememberedCards";
 import {
@@ -76,7 +78,15 @@ export default function App() {
   const remembered = useRef(loadRemembered());
   const [rememberedVersion, setRememberedVersion] = useState(0);
   const openSettings = useCallback(() => setSettingsOpen(true), []);
-  const { reading, devices, refreshing, searching, refresh } = useDeviceStream();
+  const { reading, devices: latest, refreshing, searching, refresh } = useDeviceStream();
+  // A poll under way at a rename still brings the old name once or twice,
+  // which would leave a second, disconnected card behind.
+  const renamedAt = useRef(new Map<string, number>());
+  const devices = useMemo(() => {
+    const old = (device: DeviceReading) => Date.now() - (renamedAt.current.get(deviceIdentity(device)) ?? 0) < 60_000;
+    return latest?.devices.some(old) ? { ...latest, devices: latest.devices.filter((device) => !old(device)) } : latest;
+  }, [latest, rememberedVersion]);
+  const settingsDevice = useSettingsDevice(devices, settingsId);
   const colours = useAutoArtwork(devices, logos, cardImages);
 
   // Saves are spaced out while polling; write the latest "last seen" times
@@ -151,20 +161,6 @@ export default function App() {
     () => arrangeCards(allCards, deviceIdentity, settings.pinnedDevices, settings.hiddenDevices, settings.deviceOrder),
     [allCards, settings.pinnedDevices, settings.hiddenDevices, settings.deviceOrder],
   );
-  // The tray draws pinned devices' icons by history key; only the dashboard
-  // knows which card is which device.
-  const pinnedKeys = useMemo(
-    () =>
-      allCards
-        .filter((card) => settings.pinnedDevices.includes(deviceIdentity(card)) && card.historyKey)
-        .map((card) => card.historyKey as string)
-        .sort()
-        .join("\n"),
-    [allCards, settings.pinnedDevices],
-  );
-  useEffect(() => {
-    void setTrayDevices(pinnedKeys ? pinnedKeys.split("\n") : []);
-  }, [pinnedKeys]);
   const togglePin = useCallback(
     (id: string) => void update({ pinnedDevices: togglePinned(settings.pinnedDevices, id) }),
     [update, settings.pinnedDevices],
@@ -188,6 +184,43 @@ export default function App() {
       setRememberedVersion((version) => version + 1);
     }
   }, []);
+  // A card's pictures and settings are kept under its name and history key:
+  // carry them over when those change.
+  const moveCards = useCallback(
+    async (moves: [CardKeys, CardKeys][]) => {
+      const patch = movedSettings(settings, moves);
+      if (Object.keys(patch).length > 0) void update(patch);
+      for (const [from, to] of moves) {
+        if (from.identity === to.identity) continue;
+        forgetCard(from.identity);
+        await renameArtwork(from.identity, to.identity);
+      }
+    },
+    [settings, update, forgetCard, renameArtwork],
+  );
+  const renameDevice = useCallback(
+    async (from: string, to: string, keys: [CardKeys, CardKeys] | null) => {
+      // The add-device window shows logos under the bare name.
+      await renameArtwork(from, to);
+      if (!keys) return;
+      renamedAt.current.set(keys[0].identity, Date.now());
+      renamedAt.current.delete(keys[1].identity);
+      await moveCards([keys]);
+    },
+    [renameArtwork, moveCards],
+  );
+  // A newer version may name a device differently (`former_keys` in history.rs).
+  const { logosReady } = logos;
+  const { cardImagesReady } = cardImages;
+  useEffect(() => {
+    if (!ready || !logosReady || !cardImagesReady) return;
+    const moves = (devices?.devices ?? []).flatMap((device): [CardKeys, CardKeys][] =>
+      device.movedFrom && device.historyKey
+        ? [[device.movedFrom, { identity: deviceIdentity(device), historyKey: device.historyKey }]]
+        : [],
+    );
+    if (moves.length > 0) void moveCards(moves);
+  }, [devices, ready, logosReady, cardImagesReady, moveCards]);
   const onlineCount = cards.filter((device) => device.ok).length;
   const lowCount = cards.filter(isLow).length;
   const chargingCount = cards.filter((device) => device.ok && device.charging && !device.full).length;
@@ -270,16 +303,9 @@ export default function App() {
         logoFor={logoFor}
         onPickLogo={pickLogo}
         onClearLogo={clearLogo}
-        onRenameLogo={renameArtwork}
+        onRename={renameDevice}
       />
-      <DeviceSettingsModal
-        device={
-          settingsId
-            ? visibleDevices(devices).find((device) => device.ok && deviceIdentity(device) === settingsId) ?? null
-            : null
-        }
-        onClose={() => setSettingsId(null)}
-      />
+      <DeviceSettingsModal device={settingsDevice} onClose={() => setSettingsId(null)} />
       <ChargeStatsModal
         device={
           statsId

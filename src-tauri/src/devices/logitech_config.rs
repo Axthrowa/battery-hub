@@ -11,9 +11,9 @@
 //! switches the mouse to host mode first. Values in host mode are not stored
 //! on the mouse, which is why the caller remembers and re-applies them.
 
-use super::logitech::{drain, read_answer_as, write_msg, LONG_ID, LONG_LEN};
+use super::logitech::{read_answer_as, write_msg, LONG_ID, LONG_LEN};
 use super::mouse::{compress, AnalogButton, AnalogChange, MouseChange, MouseConfig, NO_ONBOARD_MODE};
-use super::hid::HidDevice;
+use super::hid::{drain, HidDevice};
 
 const FEAT_FEATURE_SET: u16 = 0x0001;
 /// Device Firmware Information: entity count, then each entity's firmware.

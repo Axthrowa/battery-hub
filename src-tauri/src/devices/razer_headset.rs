@@ -10,8 +10,8 @@
 //! an equalizer change made here is overridden while Synapse is open.
 
 use super::hid::{self, RAZER_VID};
-use super::razer::{device_score, drain, is_headset, write_report, REPORT_ID, REPORT_LEN};
-use super::hid::HidDevice;
+use super::razer::{device_score, is_headset, write_report, REPORT_ID, REPORT_LEN};
+use super::hid::{drain, HidDevice};
 use super::target::Target;
 use super::write_gate;
 use serde::{Deserialize, Serialize};

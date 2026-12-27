@@ -1,6 +1,7 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import { useEffect, useId, useRef, useState } from "react";
 import type { CSSProperties } from "react";
+import { useTranslation } from "react-i18next";
 import { isEstimated, isLow, levelNumber, type DeviceReading } from "../lib/bridge";
 import type { HistorySample } from "../lib/history";
 import { BatterySparkline } from "./BatteryTrend";
@@ -12,6 +13,7 @@ import { BrandLogo, brandAccent } from "./BrandLogo";
 import { levelColor } from "./BatteryRing";
 import { DeviceArtwork } from "./DeviceArtwork";
 import { BatteryGlyph } from "./BatteryGlyph";
+import { useSettings } from "../context/SettingsContext";
 import { intlLocale } from "../i18n/locales";
 
 /** Nothing left to take — the cable can come out. */
@@ -78,56 +80,27 @@ interface DeviceCardProps {
   id: string;
   device: DeviceReading;
   index: number;
-  chargingLabel: string;
-  fullLabel: string;
-  offlineLabel: string;
   /** Offered on a card kept from an earlier connection. */
   onForget?: () => void;
-  forgetLabel?: string;
   /** Pinned cards come first; the button says which way it will go. */
   pinned?: boolean;
   onTogglePin?: () => void;
-  pinLabel?: string;
-  unpinLabel?: string;
   /** Puts the card away; the tray then leaves it out as well. */
   onHide?: () => void;
-  hideLabel?: string;
-  detectedLabel: string;
-  identifiedByHardwareLabel: string;
-  identifiedByNameLabel: string;
-  locale: string;
   logo?: string;
   onPickLogo?: () => void;
   onClearLogo?: () => void;
-  pickLogoLabel?: string;
-  clearLogoLabel?: string;
-  unverifiedLabel?: string;
-  unverifiedHint?: string;
   /** A backdrop of the user's own, cropped on import — see `lib/images.ts`. */
   image?: string;
   /** Handed the card element, so the picture is cut to the frame it will fill. */
   onPickImage?: (frame: HTMLElement | null) => void;
   onClearImage?: () => void;
-  pickImageLabel?: string;
-  clearImageLabel?: string;
   /** The colours this model comes in; picking one makes it the card image. */
   colours?: DeviceColour[];
   onPickColour?: (colour: DeviceColour) => void;
-  colourLabel?: string;
-  batteryLevelLabel: string;
-  updatedLabel: string;
-  lowBatteryLabel: string;
-  healthyLabel: string;
-  fullAtLabel: string;
-  statsLabel: string;
   onOpenStats: () => void;
   /** Opens the device settings; absent when the device offers none. */
   onOpenSettings?: () => void;
-  settingsLabel?: string;
-  /** "Firmware", for the version shown on the card. */
-  firmwareLabel?: string;
-  /** Shown instead of a level for a wired device that has no battery. */
-  noBatteryLabel?: string;
   /** The last seven days of readings, for the sparkline. */
   history?: HistorySample[];
   /** What the sparkline shows, for screen readers. */
@@ -140,51 +113,26 @@ export function DeviceCard({
   device,
   index,
   id,
-  chargingLabel,
-  fullLabel,
-  offlineLabel,
   onForget,
-  forgetLabel,
   pinned,
   onTogglePin,
-  pinLabel,
-  unpinLabel,
   onHide,
-  hideLabel,
-  detectedLabel,
-  identifiedByHardwareLabel,
-  identifiedByNameLabel,
-  locale,
   logo,
   onPickLogo,
   onClearLogo,
-  pickLogoLabel,
-  clearLogoLabel,
-  unverifiedLabel,
-  unverifiedHint,
   image,
   onPickImage,
   onClearImage,
-  pickImageLabel,
-  clearImageLabel,
   colours,
   onPickColour,
-  colourLabel,
-  batteryLevelLabel,
-  updatedLabel,
-  lowBatteryLabel,
-  healthyLabel,
-  fullAtLabel,
-  statsLabel,
   onOpenStats,
   onOpenSettings,
-  settingsLabel,
-  firmwareLabel,
-  noBatteryLabel,
   history,
   trendLabel,
   remainingText,
 }: DeviceCardProps) {
+  const { t } = useTranslation();
+  const { locale } = useSettings().settings;
   const frame = useRef<HTMLElement>(null);
   const nameId = useId();
   const [colourMenu, setColourMenu] = useState(false);
@@ -212,6 +160,10 @@ export function DeviceCard({
       document.removeEventListener("keydown", escape);
     };
   }, [colourMenu]);
+  // A level that misbehaves says why; a taught byte gone still keeps its own hint.
+  const doubts = (device.doubts ?? []).flatMap((doubt) =>
+    doubt === "jump" ? [t("doubtJump")] : doubt === "sourcesDisagree" ? [t("doubtSourcesDisagree")] : [],
+  );
   const online = device.ok;
   const percent = device.percent;
   const color = levelColor(percent, online);
@@ -224,8 +176,8 @@ export function DeviceCard({
   const makerLabel = makerParts.join(" · ") || device.brand;
   const identityHint = device.catalogId
     ? device.identityConfidence === "hardware"
-      ? identifiedByHardwareLabel
-      : identifiedByNameLabel
+      ? t("identifiedByHardware")
+      : t("identifiedByName")
     : undefined;
   const timeLabel = device.updatedAtMs
     ? new Date(device.updatedAtMs).toLocaleTimeString(intlLocale(locale, "en-US"), {
@@ -307,8 +259,8 @@ export function DeviceCard({
           catalogLogo={device.catalogLogo}
           onPick={onPickLogo}
           onClear={onClearLogo}
-          pickLabel={pickLogoLabel}
-          clearLabel={clearLogoLabel}
+          pickLabel={t("pickLogo")}
+          clearLabel={t("removeLogo")}
         />
         <div className="device-identity">
           <p className="device-maker">{makerLabel}</p>
@@ -326,9 +278,9 @@ export function DeviceCard({
             <span
               className="device-status-dot"
             />
-            {online ? (device.transport ? <TransportIcon transport={device.transport} /> : detectedLabel) : device.present ? detectedLabel : offlineLabel}
+            {online ? (device.transport ? <TransportIcon transport={device.transport} /> : t("detected")) : device.present ? t("detected") : t("offline")}
             {online && device.firmware ? (
-              <span className="device-firmware" title={`${firmwareLabel ?? "Firmware"} ${device.firmware}`}>
+              <span className="device-firmware" title={`${t("firmware")} ${device.firmware}`}>
                 FW {device.firmware}
               </span>
             ) : null}
@@ -343,19 +295,19 @@ export function DeviceCard({
           accent={accent}
           title={displayName}
           onClick={online ? onOpenSettings : undefined}
-          clickLabel={settingsLabel}
+          clickLabel={t("deviceSettings")}
         />
       </div>
 
       <div className="device-level">
         <div className="device-level-main">
-          <span className="device-level-caption">{batteryLevelLabel}</span>
+          <span className="device-level-caption">{t("batteryLevel")}</span>
           <div className="device-battery-reading">
             <BatteryGlyph
               percent={percent}
               online={online}
               charging={device.charging && !device.full}
-              label={batteryLevelLabel}
+              label={t("batteryLevel")}
               color={color}
             />
             <span
@@ -370,27 +322,27 @@ export function DeviceCard({
         </div>
         {online && device.unverified ? (
           <span
-            title={unverifiedHint}
+            title={doubts.length ? doubts.join(" · ") : t("unverifiedHint")}
             className="device-state-pill is-warning"
           >
-            {unverifiedLabel}
+            {doubts.length ? t("doubtful") : t("unverified")}
           </span>
         ) : online && (device.full || device.charging) ? (
           <span className="device-state-pill" style={{ color }}>
-            {device.full ? <FullMark color={color} title={fullLabel} /> : <ChargingBolt color={color} title={chargingLabel} />}
-            {device.full ? fullLabel : chargingLabel}
+            {device.full ? <FullMark color={color} title={t("fullyCharged")} /> : <ChargingBolt color={color} title={t("charging")} />}
+            {device.full ? t("fullyCharged") : t("charging")}
           </span>
         ) : isLow(device) ? (
-          <span className="device-state-pill is-low">{lowBatteryLabel}</span>
+          <span className="device-state-pill is-low">{t("lowBatteryCount")}</span>
         ) : (
           <span className="device-state-pill is-neutral">
             {online && percent !== null
-              ? healthyLabel
+              ? t("batteryNormal")
               : online && device.mouseConfig
-                ? noBatteryLabel ?? detectedLabel
+                ? t("noBattery")
                 : device.present
-                  ? detectedLabel
-                  : offlineLabel}
+                  ? t("detected")
+                  : t("offline")}
           </span>
         )}
       </div>
@@ -415,7 +367,7 @@ export function DeviceCard({
             <button
               type="button"
               className="device-sensor is-button"
-              title={sensorTitle ? `${settingsLabel} · ${sensorTitle}` : settingsLabel}
+              title={sensorTitle ? `${t("deviceSettings")} · ${sensorTitle}` : t("deviceSettings")}
               onClick={onOpenSettings}
             >
               {sensorLabel}
@@ -428,21 +380,21 @@ export function DeviceCard({
         ) : null}
         <p
           className="device-time"
-          title={fullAt ? `${fullAtLabel} ${fullAt}` : undefined}
+          title={fullAt ? `${t("fullAt")} ${fullAt}` : undefined}
         >
-          {updatedLabel} · {timeLabel}
+          {t("updatedAt")} · {timeLabel}
           {fullAt ? ` · ${fullAt}` : ""}
         </p>
         <button type="button" className="device-stats-button" onClick={onOpenStats}>
-          {statsLabel}
+          {t("stats")}
         </button>
         {onPickImage ? (
           <span className="device-image-actions">
             <button
               type="button"
               onClick={() => onPickImage(frame.current)}
-              title={pickImageLabel}
-              aria-label={pickImageLabel}
+              title={t("cardImage")}
+              aria-label={t("cardImage")}
               className="device-image-button"
             >
               <ImageIcon />
@@ -454,8 +406,8 @@ export function DeviceCard({
                   type="button"
                   aria-haspopup="menu"
                   onClick={() => setColourMenu((open) => !open)}
-                  title={colourLabel}
-                  aria-label={colourLabel}
+                  title={t("cardColour")}
+                  aria-label={t("cardColour")}
                   aria-expanded={colourMenu}
                   className="device-image-button"
                 >
@@ -465,7 +417,7 @@ export function DeviceCard({
                   <span
                     className="device-colour-menu"
                     role="menu"
-                    aria-label={colourLabel}
+                    aria-label={t("cardColour")}
                     onKeyDown={(event) => {
                       const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')];
                       const at = items.indexOf(document.activeElement as HTMLElement);
@@ -499,8 +451,8 @@ export function DeviceCard({
               <button
                 type="button"
                 onClick={onClearImage}
-                title={clearImageLabel}
-                aria-label={clearImageLabel}
+                title={t("removeCardImage")}
+                aria-label={t("removeCardImage")}
                 className="device-image-button"
               >
                 ✕
@@ -512,8 +464,8 @@ export function DeviceCard({
           <button
             type="button"
             onClick={onTogglePin}
-            title={pinned ? unpinLabel : pinLabel}
-            aria-label={`${pinned ? unpinLabel : pinLabel}: ${displayName}`}
+            title={pinned ? t("unpinDevice") : t("pinDevice")}
+            aria-label={`${pinned ? t("unpinDevice") : t("pinDevice")}: ${displayName}`}
             aria-pressed={pinned}
             className={`device-image-button${pinned ? " is-on" : ""}`}
           >
@@ -526,8 +478,8 @@ export function DeviceCard({
           <button
             type="button"
             onClick={onHide}
-            title={hideLabel}
-            aria-label={`${hideLabel}: ${displayName}`}
+            title={t("hideDevice")}
+            aria-label={`${t("hideDevice")}: ${displayName}`}
             className="device-image-button"
           >
             <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -539,8 +491,8 @@ export function DeviceCard({
           <button
             type="button"
             onClick={onForget}
-            title={forgetLabel}
-            aria-label={forgetLabel}
+            title={t("forgetDevice")}
+            aria-label={t("forgetDevice")}
             className="device-image-button"
           >
             <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">

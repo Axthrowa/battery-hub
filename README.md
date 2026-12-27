@@ -259,6 +259,8 @@ charger off; Battery Hub cannot stop a charge by itself.
   "disconnected", device, id, percent, atMs}`. A device counts as
   disconnected after it is missing from two polls in a row. `id` is the one
   of the [local API](#local-api-and-command-line).
+- Muting a device, game mode and a snooze hold back toasts, not these
+  requests.
 - With an optional signing secret (also in Credential Manager), every request
   carries `X-BatteryHub-Signature: sha256=<hex>`, the HMAC-SHA256 of the raw
   body, so the receiver can check the request came from this PC.

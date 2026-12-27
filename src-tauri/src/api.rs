@@ -36,7 +36,8 @@ pub(crate) const DEFAULT_PORT: u16 = 47821;
 const SCHEMA: u32 = 1;
 const MAX_HEAD_BYTES: usize = 8 * 1024;
 const MAX_CONNECTIONS: usize = 16;
-const READ_TIMEOUT: Duration = Duration::from_secs(5);
+/// A client that sends or takes nothing for this long is dropped.
+const IO_TIMEOUT: Duration = Duration::from_secs(5);
 /// A quiet socket is pinged this often, so a dead client is noticed.
 const PING_EVERY: Duration = Duration::from_secs(30);
 
@@ -363,6 +364,7 @@ impl Default for ApiConfig {
 struct Running {
     config: ApiConfig,
     stop: Arc<AtomicBool>,
+    accepting: std::thread::JoinHandle<()>,
 }
 
 /// The server's state in the tray process: what is running, the current
@@ -409,6 +411,8 @@ impl ApiState {
         if let Some(old) = running.take() {
             old.stop.store(true, Ordering::Release);
             self.subscribers.locked().clear();
+            // It holds the port until it ends, and a new token keeps the port.
+            let _ = old.accepting.join();
         }
         if !config.enabled {
             return Ok(());
@@ -437,9 +441,9 @@ impl ApiState {
             subscribers: self.subscribers.clone(),
             connections: self.connections.clone(),
         };
-        std::thread::spawn(move || worker.accept_loop(listener));
+        let accepting = std::thread::spawn(move || worker.accept_loop(listener));
         devices::diagnostics::emit_line(&format!("[api] listening on 127.0.0.1:{}", config.port));
-        *running = Some(Running { config, stop });
+        *running = Some(Running { config, stop, accepting });
         Ok(())
     }
 }
@@ -486,7 +490,8 @@ impl Worker {
 
     fn serve(&self, stream: TcpStream) -> std::io::Result<()> {
         stream.set_nonblocking(false)?;
-        stream.set_read_timeout(Some(READ_TIMEOUT))?;
+        stream.set_read_timeout(Some(IO_TIMEOUT))?;
+        stream.set_write_timeout(Some(IO_TIMEOUT))?;
         let mut reader = BufReader::new(stream.try_clone()?);
         let mut head_text = String::new();
         loop {
@@ -866,8 +871,12 @@ mod tests {
         let second = ApiState::default();
         assert!(second.apply(ApiConfig { enabled: true, port, token: None }, None).is_err());
         api.apply(ApiConfig::default(), None).unwrap();
-        std::thread::sleep(Duration::from_millis(300));
         assert!(second.apply(ApiConfig { enabled: true, port, token: None }, None).is_ok());
+        // A new token on the same port, with a client still connected.
+        let _client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        second.apply(ApiConfig { enabled: true, port, token: Some("s3cret".into()) }, None).unwrap();
+        let refused = fetch(format!("GET /devices HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"));
+        assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
         second.apply(ApiConfig::default(), None).unwrap();
     }
 }

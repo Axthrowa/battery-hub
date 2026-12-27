@@ -971,10 +971,10 @@ def main():
         return
     brands = sys.argv[1:] or list(CATALOGS)
     for brand in brands:
-        # PNG too: databases built before 0.3.34 wrote PNG.
-        for old in [*(OUT_DIR / brand).glob("*.png"), *(OUT_DIR / brand).glob("*.webp")] if (OUT_DIR / brand).exists() else []:
-            old.unlink()
         entries = build(brand)
+        if not entries:
+            print(f"{brand:12} the store gave nothing: kept as it was", flush=True)
+            continue
         apply_references(brand, entries)
         index = [e for e in index if e["brand"] != brand] + entries
         # Saved after every brand: a long run that is cut short keeps what

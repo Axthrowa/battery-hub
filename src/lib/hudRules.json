@@ -7,7 +7,10 @@
     { "device": { "brandLabel": "Generic", "model": "Wireless Mouse", "product": "", "deviceId": "" }, "name": "Wireless Mouse", "key": "wirelessmouse" },
     { "device": { "brandLabel": "Generic", "model": " X ", "product": "", "deviceId": "" }, "name": "X", "key": "x" },
     { "device": { "brandLabel": "Razer", "model": "Kraken V4 Pro (Wireless)", "product": "", "deviceId": "" }, "name": "Razer Kraken V4 Pro (Wireless)", "key": "razerkrakenv4prowireless" },
-    { "device": { "brandLabel": "Rampage", "model": "Çakır Kulaklık", "product": "", "deviceId": "" }, "name": "Rampage Çakır Kulaklık", "key": "rampageakrkulaklk" }
+    { "device": { "brandLabel": "Rampage", "model": "Çakır Kulaklık", "product": "", "deviceId": "" }, "name": "Rampage Çakır Kulaklık", "key": "rampageçakırkulaklık" },
+    { "device": { "brandLabel": "Device", "model": "Наушники", "product": "", "deviceId": "" }, "name": "Device Наушники", "key": "deviceнаушники" },
+    { "device": { "brandLabel": "Device", "model": "Колонка", "product": "", "deviceId": "" }, "name": "Device Колонка", "key": "deviceколонка" },
+    { "device": { "brandLabel": "Device", "model": "蓝牙耳机", "product": "", "deviceId": "" }, "name": "Device 蓝牙耳机", "key": "device蓝牙耳机" }
   ],
   "settings": [
     { "device": { "kind": "device" }, "has": false },

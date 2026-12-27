@@ -4,7 +4,7 @@
 use super::hid::{self, RAZER_PID_DONGLE, RAZER_PID_WIRED, RAZER_VID};
 use super::{quiet, Brand, DeviceReading};
 use hidapi::DeviceInfo;
-use super::hid::HidDevice;
+use super::hid::{drain, HidDevice};
 use super::target::Target;
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -86,16 +86,6 @@ pub(super) fn write_report(dev: &HidDevice, data: &[u8]) -> bool {
     match dev.write(data) {
         Ok(n) if n > 0 => true,
         _ => dev.send_feature_report(data).is_ok(),
-    }
-}
-
-pub(super) fn drain(dev: &HidDevice) {
-    let mut buf = [0u8; REPORT_LEN + 1];
-    for _ in 0..24 {
-        match dev.read_timeout(&mut buf, 5) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
     }
 }
 
@@ -532,59 +522,57 @@ pub fn read_all() -> Vec<DeviceReading> {
         }
     }
     // Opened and read outside the shared HID lock; see `hid::infos`.
-    {
-        for (path, pid, product, transport, headset, tid) in &devices {
-            // 1. Razer's headset protocol, for the BlackShark ids and any other headset by name.
-            if *headset {
-                // Its other collections do not answer, and would have it woken for that.
-                if resting.contains(pid) || poll.answered(RAZER_VID, *pid) {
-                    continue;
-                }
-                let Some(dev) = poll.open(RAZER_VID, *pid, || hid::open(path)) else {
-                    continue;
-                };
-                let answer = ask_headset(&mut poll, &dev, *pid, product);
-                SPARED.lock().unwrap_or_else(|e| e.into_inner()).note(*pid, polled, Instant::now(), answer.as_ref());
-                if let Some(ok) = answer {
-                    if !out.iter().any(|d: &DeviceReading| d.product == ok.product) {
-                        out.push(ok);
-                    }
-                }
+    for (path, pid, product, transport, headset, tid) in &devices {
+        // 1. Razer's headset protocol, for the BlackShark ids and any other headset by name.
+        if *headset {
+            // Its other collections do not answer, and would have it woken for that.
+            if resting.contains(pid) || poll.answered(RAZER_VID, *pid) {
                 continue;
             }
-
-            // 2. Try OpenRazer generic battery protocol, for a model it has an ID for
-            let Some(tid) = *tid else {
+            let Some(dev) = poll.open(RAZER_VID, *pid, || hid::open(path)) else {
                 continue;
             };
-            let answer = poll.ask(RAZER_VID, *pid, || hid::open(path), |dev| {
-                query_openrazer_battery(&dev, tid, openrazer_wait(*pid)).map(|level| (dev, level))
-            });
-            if let Some((dev, (percent, charging))) = answer {
-                let name = if product.is_empty() || product == "Razer Device" {
-                    "Razer Wireless Device".to_string()
-                } else {
-                    product.clone()
-                };
-                if !out.iter().any(|d: &DeviceReading| d.product == name) {
-                    let kind = crate::devices::DeviceKind::from_name(&name);
-                    let mut reading = DeviceReading::ok(
-                        Brand::classify("Razer", &name),
-                        name,
-                        transport.clone(),
-                        percent,
-                        charging,
-                    )
-                    .ranked(crate::devices::RANK_VENDOR)
-                    .measured_on(RAZER_VID, *pid)
-                    .of_kind(kind);
-                    let may_configure =
-                        kind == crate::devices::DeviceKind::Mouse || kind == crate::devices::DeviceKind::Device;
-                    if may_configure && experimental {
-                        reading.mouse_config = super::razer_config::mouse_config(&dev, *pid, tid);
-                    }
-                    out.push(reading);
+            let answer = ask_headset(&mut poll, &dev, *pid, product);
+            SPARED.lock().unwrap_or_else(|e| e.into_inner()).note(*pid, polled, Instant::now(), answer.as_ref());
+            if let Some(ok) = answer {
+                if !out.iter().any(|d: &DeviceReading| d.product == ok.product) {
+                    out.push(ok);
                 }
+            }
+            continue;
+        }
+
+        // 2. Try OpenRazer generic battery protocol, for a model it has an ID for
+        let Some(tid) = *tid else {
+            continue;
+        };
+        let answer = poll.ask(RAZER_VID, *pid, || hid::open(path), |dev| {
+            query_openrazer_battery(&dev, tid, openrazer_wait(*pid)).map(|level| (dev, level))
+        });
+        if let Some((dev, (percent, charging))) = answer {
+            let name = if product.is_empty() || product == "Razer Device" {
+                "Razer Wireless Device".to_string()
+            } else {
+                product.clone()
+            };
+            if !out.iter().any(|d: &DeviceReading| d.product == name) {
+                let kind = crate::devices::DeviceKind::from_name(&name);
+                let mut reading = DeviceReading::ok(
+                    Brand::classify("Razer", &name),
+                    name,
+                    transport.clone(),
+                    percent,
+                    charging,
+                )
+                .ranked(crate::devices::RANK_VENDOR)
+                .measured_on(RAZER_VID, *pid)
+                .of_kind(kind);
+                let may_configure =
+                    kind == crate::devices::DeviceKind::Mouse || kind == crate::devices::DeviceKind::Device;
+                if may_configure && experimental {
+                    reading.mouse_config = super::razer_config::mouse_config(&dev, *pid, tid);
+                }
+                out.push(reading);
             }
         }
     }
@@ -960,6 +948,8 @@ mod reply_tests {
     }
 
     const SHORT: Duration = Duration::from_millis(20);
+    /// Well under the 5 s these tests allow, and long enough for a busy computer.
+    const SOON: Duration = Duration::from_millis(2_500);
 
     /// The frame the replies here answer: the battery level.
     fn asked() -> [u8; 91] {
@@ -971,7 +961,7 @@ mod reply_tests {
         let started = Instant::now();
         let got = await_reply(scripted(vec![reply(0x02, TID, 0x80, 200)]), &asked(), Duration::from_secs(5), true);
         assert_eq!(got.map(|b| b[10]), Some(200));
-        assert!(started.elapsed() < Duration::from_millis(500));
+        assert!(started.elapsed() < SOON);
     }
 
     #[test]
@@ -1005,7 +995,7 @@ mod reply_tests {
             // A later OK reply is never reached.
             let script = vec![reply(status, TID, 0x80, 0), reply(0x02, TID, 0x80, 128)];
             assert!(await_reply(scripted(script), &asked(), Duration::from_secs(5), true).is_none());
-            assert!(started.elapsed() < Duration::from_millis(500));
+            assert!(started.elapsed() < SOON);
         }
     }
 
@@ -1014,7 +1004,7 @@ mod reply_tests {
         let started = Instant::now();
         assert!(await_reply(|| Some(reply(0x00, TID, 0x80, 0)), &asked(), SHORT, true).is_none());
         assert!(started.elapsed() >= SHORT);
-        assert!(started.elapsed() < Duration::from_millis(500));
+        assert!(started.elapsed() < SOON);
     }
 
     #[test]

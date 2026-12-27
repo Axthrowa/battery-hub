@@ -19,7 +19,8 @@ use crate::{now_ms, LockExt, Shared};
 include!(concat!(env!("OUT_DIR"), "/charge_rules.rs"));
 
 /// A completion that Windows temporarily blocks may be delivered shortly
-/// after notifications are enabled, but must not appear hours later.
+/// after notifications are enabled, but must not appear hours later. A game or
+/// a snooze does not use this time up while the device still sits there full.
 const FULL_NOTIFICATION_PENDING_MS: u64 = 10 * 60 * 1000;
 
 /// What has been seen of one device's charge.

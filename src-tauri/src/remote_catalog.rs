@@ -140,8 +140,7 @@ pub(crate) fn updater_key() -> Option<String> {
 /// A folder of its own: older app versions keep their copies, signed with the
 /// updater key, one level up, and neither version touches the other's.
 pub(crate) fn cache_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
-    Some(base.join("Battery Hub").join("catalog"))
+    Some(crate::store::data_folder()?.join("catalog"))
 }
 
 /// `file` and its signature from the cache folder, not yet checked.

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 /// The tray app runs for days — keep the diagnostics log from growing forever.
 const LOG_MAX_BYTES: u64 = 1024 * 1024;
@@ -35,24 +35,12 @@ fn repeated(line: &str, now: Instant) -> bool {
 }
 static SCAN_COUNT: AtomicU64 = AtomicU64::new(0);
 
-fn timestamp() -> String {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| format!("{}.{:03}", d.as_secs(), d.subsec_millis()))
-        .unwrap_or_else(|_| "?".into())
-}
-
 fn log_path() -> Option<PathBuf> {
     // Tests must not write into the user's real log.
     if cfg!(test) {
         return None;
     }
-    let base = std::env::var_os("LOCALAPPDATA")
-        .or_else(|| std::env::var_os("APPDATA"))
-        .map(PathBuf::from)?;
-    let dir = base.join("Battery Hub");
-    let _ = std::fs::create_dir_all(&dir);
-    Some(dir.join("diagnostics.log"))
+    Some(crate::store::data_folder()?.join("diagnostics.log"))
 }
 
 /// The log and the older one beside it are deleted.
@@ -83,18 +71,26 @@ fn emit(line: &str) {
     if repeated(line, Instant::now()) {
         return;
     }
+    append(line);
+}
+
+fn append(line: &str) {
     if let Some(path) = log_path() {
-        let oversized = std::fs::metadata(&path)
-            .map(|meta| meta.len() > LOG_MAX_BYTES)
-            .unwrap_or(false);
-        if oversized {
-            // Keep the previous file as diagnostics.log.1, so the lines from
-            // just before a failure survive the cap.
-            let _ = std::fs::rename(&path, path.with_extension("log.1"));
-        }
-        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(f, "{line}");
-        }
+        append_to(&path, line);
+    }
+}
+
+fn append_to(path: &Path, line: &str) {
+    let oversized = std::fs::metadata(path)
+        .map(|meta| meta.len() > LOG_MAX_BYTES)
+        .unwrap_or(false);
+    if oversized {
+        // Keep the previous file as diagnostics.log.1, so the lines from
+        // just before a failure survive the cap.
+        let _ = std::fs::rename(path, path.with_extension("log.1"));
+    }
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{} {line}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f"));
     }
 }
 
@@ -102,6 +98,21 @@ fn emit(line: &str) {
 pub fn emit_line(line: &str) {
     ensure_debug_console();
     emit(line);
+}
+
+/// Writes a panic to the log before the process goes: the release build aborts
+/// on one, and all the user sees is the tray icon missing.
+pub(crate) fn log_panics() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        // Not `emit`: it takes a lock, which the panicking thread may hold.
+        append(&format!(
+            "[panic] version={} thread={} {info}",
+            env!("CARGO_PKG_VERSION"),
+            std::thread::current().name().unwrap_or("?")
+        ));
+        default(info);
+    }));
 }
 
 /// Only allocates a visible console when `BATTERY_HUB_DEBUG=1`.
@@ -128,10 +139,7 @@ pub fn ensure_debug_console() {
             }
         }
     }
-    emit(&format!(
-        "[Battery Hub] diagnostics console ready @ {}",
-        timestamp()
-    ));
+    emit("[Battery Hub] diagnostics console ready");
     if let Some(path) = log_path() {
         emit(&format!("[Battery Hub] also writing to {}", path.display()));
     }
@@ -152,7 +160,6 @@ fn masked_path(path: &str) -> String {
 pub fn dump_all_hid_devices() {
     ensure_debug_console();
     emit("========== HID SCAN DUMP (ALL DEVICES) ==========");
-    emit(&format!("time={}", timestamp()));
     emit("Copy VID/PID of your Logitech / Ajazz dongle into src-tauri/src/devices/hid.rs");
 
     match hidapi::HidApi::new() {
@@ -186,7 +193,6 @@ pub fn dump_all_hid_devices() {
 pub fn dump_bluetooth_devices() {
     ensure_debug_console();
     emit("========== BLUETOOTH SCAN DUMP ==========");
-    emit(&format!("time={}", timestamp()));
 
     #[cfg(windows)]
     {
@@ -244,6 +250,17 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
         super::remove_logs(&folder.join("diagnostics.log"));
         assert_eq!(left, ["devices.json"]);
+    }
+
+    #[test]
+    fn every_line_in_the_log_says_when() {
+        let log = std::env::temp_dir().join(format!("battery-hub-line-{}.log", std::process::id()));
+        super::append_to(&log, "[timing] slow poll");
+        let written = std::fs::read_to_string(&log).unwrap();
+        std::fs::remove_file(&log).unwrap();
+        let (at, line) = written.trim_end().split_at("2026-12-26 18:32:03.123".len());
+        assert!(chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%d %H:%M:%S%.3f").is_ok(), "{written}");
+        assert_eq!(line, " [timing] slow poll");
     }
 }
 

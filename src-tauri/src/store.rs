@@ -1,6 +1,8 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 //! The settings and session stores, and the narrow door the WebView gets to them.
 
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -20,6 +22,60 @@ const LOGOS_STORE_FILE: &str = "logos.json";
 const CARD_IMAGES_STORE_FILE: &str = "card-images.json";
 const BACKGROUNDS_STORE_FILE: &str = "backgrounds.json";
 const APP_STORE_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+/// The folder of the files the store plugin does not keep, made if missing.
+pub(crate) fn data_folder() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("APPDATA"))?;
+    let folder = PathBuf::from(base).join("Battery Hub");
+    let _ = std::fs::create_dir_all(&folder);
+    Some(folder)
+}
+
+/// Writes a file whole or not at all: a crash or a power cut in the middle
+/// leaves the old one.
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".tmp");
+    let mut file = std::fs::File::create(&name)?;
+    file.write_all(bytes)?;
+    // The rename can reach the disk before the bytes do.
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&name, path)
+}
+
+/// The store plugin writes over its file in place, and reads a damaged one as
+/// empty, so an interrupted save would lose every setting at the next one.
+/// Called at start: a store that reads is copied to `.bak`, and one that does
+/// not is put back from there.
+///
+/// shortcut: what is put back is as old as the last start; copy after each
+/// save if that ever loses something that matters.
+pub(crate) fn guard_files(folder: &Path) {
+    let readable = |bytes: &[u8]| serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(bytes).is_ok();
+    for file in std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()) {
+        if file.extension().is_none_or(|extension| extension != "json") {
+            continue;
+        }
+        let Ok(now) = std::fs::read(&file) else { continue };
+        let copy = file.with_extension("json.bak");
+        let kept = std::fs::read(&copy).ok();
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        if readable(&now) {
+            if kept.as_ref() != Some(&now) {
+                if let Err(err) = write_whole(&copy, &now) {
+                    devices::diagnostics::emit_line(&format!("[store] no copy of {name}: {err}"));
+                }
+            }
+        } else {
+            let outcome = match kept.filter(|kept| readable(kept)) {
+                Some(kept) => write_whole(&file, &kept).map_or_else(|err| err.to_string(), |()| "put back from its copy".into()),
+                None => "no copy to put back".into(),
+            };
+            devices::diagnostics::emit_line(&format!("[store] {name} is damaged: {outcome}"));
+        }
+    }
+}
 
 fn allowed_app_store(file: &str, key: &str) -> bool {
     matches!(
@@ -184,6 +240,9 @@ pub(crate) fn migrate_secrets(app: &AppHandle) {
         store.set(SETTINGS_KEY, value);
         if let Err(err) = store.save() {
             crate::devices::diagnostics::emit_line(&format!("[settings] save after moving secrets: {err}"));
+        } else if let Ok(folder) = app.path().app_data_dir() {
+            // The copy `guard_files` made at this start still has them.
+            let _ = std::fs::remove_file(folder.join(SETTINGS_STORE_FILE).with_extension("json.bak"));
         }
     }
 }
@@ -341,5 +400,35 @@ mod tests {
         assert!(!allowed_app_store("session.json", "lastSession"));
         assert!(!allowed_app_store("../../other.json", "settings"));
         assert!(!allowed_app_store("settings.json", "other"));
+    }
+
+    #[test]
+    fn a_damaged_store_is_put_back_and_a_good_one_is_copied() {
+        let folder = std::env::temp_dir().join(format!("battery-hub-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("settings.json");
+        let text = || std::fs::read_to_string(&file).unwrap();
+        // Damaged before there is a copy: left as it is.
+        std::fs::write(&file, "{\"settings\":").unwrap();
+        guard_files(&folder);
+        assert_eq!(text(), "{\"settings\":");
+        assert!(!folder.join("settings.json.bak").exists());
+        std::fs::write(&file, r#"{"settings":1}"#).unwrap();
+        guard_files(&folder);
+        // Cut short, emptied, or full of zeros after a power cut.
+        for damaged in [&b"{\"settings\":"[..], b"", b"\0\0\0\0"] {
+            std::fs::write(&file, damaged).unwrap();
+            guard_files(&folder);
+            assert_eq!(text(), r#"{"settings":1}"#);
+        }
+        // The copy follows the store, and nothing else is left behind.
+        std::fs::write(&file, r#"{"settings":2}"#).unwrap();
+        guard_files(&folder);
+        assert_eq!(std::fs::read_to_string(folder.join("settings.json.bak")).unwrap(), r#"{"settings":2}"#);
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
+        // A folder that is not there yet: the first start.
+        std::fs::remove_dir_all(&folder).unwrap();
+        guard_files(&folder);
     }
 }

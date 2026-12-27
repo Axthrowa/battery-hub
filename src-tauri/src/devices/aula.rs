@@ -25,6 +25,7 @@ use super::{quiet, Brand, DeviceKind, DeviceReading, RANK_VENDOR};
 use hidapi::DeviceInfo;
 use super::hid::HidDevice;
 use super::target::Target;
+use crate::now_ms;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::thread;
@@ -156,13 +157,6 @@ fn retries_for(ids: (u16, u16)) -> u32 {
     } else {
         RETRIES
     }
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 fn checksum(bytes: &[u8]) -> u8 {
@@ -317,96 +311,94 @@ fn cached_label(info: &DeviceInfo) -> String {
 pub fn read_all() -> Vec<DeviceReading> {
     // Opened and read outside the shared HID lock; see `hid::infos`.
     let interfaces = hid::infos(|info| writes_to(&Target::from(info)));
-    {
-        let mut out = Vec::new();
-        let mut queried: Vec<(u16, u16, i32)> = Vec::new();
-        let mut poll = quiet::Poll::new(READER);
-        for info in &interfaces {
-            let key = (info.vendor_id(), info.product_id(), info.interface_number());
-            if queried.contains(&key) {
-                continue;
+    let mut out = Vec::new();
+    let mut queried: Vec<(u16, u16, i32)> = Vec::new();
+    let mut poll = quiet::Poll::new(READER);
+    for info in &interfaces {
+        let key = (info.vendor_id(), info.product_id(), info.interface_number());
+        if queried.contains(&key) {
+            continue;
+        }
+        queried.push(key);
+
+        let Ok(dev) = hid::open(info.path()) else {
+            continue;
+        };
+        let _ = dev.set_blocking_mode(false);
+
+        let transport = hid::transport_label(info);
+        let ids = (info.vendor_id(), info.product_id());
+        let device_id = super::wireless_inventory::hid_device_id(info);
+        let answer = battery(&dev, retries_for(ids));
+        poll.note(ids.0, ids.1, answer.is_some());
+        let mfr = info.manufacturer_string().unwrap_or("");
+        match answer {
+            Some((percent, charging)) => {
+                let name = label(&dev, info);
+                let brand = Brand::identify(ids.0, mfr, &name);
+                // This vendor protocol belongs to the keyboard even when
+                // the receiver collection itself has a vendor HID usage.
+                // Inferring from that collection (or a fallback "Aula"
+                // label) leaves the card as a generic device.
+                let kind = DeviceKind::Keyboard;
+                if let Ok(mut cache) = reading_cache().lock() {
+                    cache.insert(
+                        ids,
+                        LastReading {
+                            percent,
+                            at_ms: now_ms(),
+                        },
+                    );
+                }
+                out.push(
+                    DeviceReading::ok(brand, name, transport, percent, charging)
+                        .ranked(RANK_VENDOR)
+                        .of_kind(kind)
+                        .measured_on(ids.0, ids.1)
+                        .identified_as(device_id.clone(), "", ""),
+                );
             }
-            queried.push(key);
-
-            let Ok(dev) = hid::open(info.path()) else {
-                continue;
-            };
-            let _ = dev.set_blocking_mode(false);
-
-            let transport = hid::transport_label(info);
-            let ids = (info.vendor_id(), info.product_id());
-            let device_id = super::wireless_inventory::hid_device_id(info);
-            let answer = battery(&dev, retries_for(ids));
-            poll.note(ids.0, ids.1, answer.is_some());
-            let mfr = info.manufacturer_string().unwrap_or("");
-            match answer {
-                Some((percent, charging)) => {
-                    let name = label(&dev, info);
-                    let brand = Brand::identify(ids.0, mfr, &name);
-                    // This vendor protocol belongs to the keyboard even when
-                    // the receiver collection itself has a vendor HID usage.
-                    // Inferring from that collection (or a fallback "Aula"
-                    // label) leaves the card as a generic device.
-                    let kind = DeviceKind::Keyboard;
-                    if let Ok(mut cache) = reading_cache().lock() {
-                        cache.insert(
-                            ids,
-                            LastReading {
-                                percent,
-                                at_ms: now_ms(),
-                            },
-                        );
-                    }
-                    out.push(
-                        DeviceReading::ok(brand, name, transport, percent, charging)
+            None => {
+                let recent = reading_cache().lock().ok().and_then(|cache| {
+                    cache.get(&ids).and_then(|last| {
+                        let age = now_ms().saturating_sub(last.at_ms);
+                        (age < READING_TTL.as_millis() as u64).then_some((
+                            last.percent,
+                            false,
+                            last.at_ms,
+                        ))
+                    })
+                });
+                let cached_name = cached_label(info);
+                let brand = Brand::identify(ids.0, mfr, &cached_name);
+                let kind = DeviceKind::Keyboard;
+                match recent {
+                    Some((percent, charging, at_ms)) => out.push(
+                        DeviceReading::ok(brand, cached_name, transport, percent, charging)
                             .ranked(RANK_VENDOR)
                             .of_kind(kind)
                             .measured_on(ids.0, ids.1)
-                            .identified_as(device_id.clone(), "", ""),
-                    );
-                }
-                None => {
-                    let recent = reading_cache().lock().ok().and_then(|cache| {
-                        cache.get(&ids).and_then(|last| {
-                            let age = now_ms().saturating_sub(last.at_ms);
-                            (age < READING_TTL.as_millis() as u64).then_some((
-                                last.percent,
-                                false,
-                                last.at_ms,
-                            ))
-                        })
-                    });
-                    let cached_name = cached_label(info);
-                    let brand = Brand::identify(ids.0, mfr, &cached_name);
-                    let kind = DeviceKind::Keyboard;
-                    match recent {
-                        Some((percent, charging, at_ms)) => out.push(
-                            DeviceReading::ok(brand, cached_name, transport, percent, charging)
-                                .ranked(RANK_VENDOR)
-                                .of_kind(kind)
-                                .measured_on(ids.0, ids.1)
-                                .identified_as(device_id.clone(), "", "")
-                                .measured_at(at_ms),
-                        ),
-                        None => out.push(
-                            DeviceReading::failed(
-                                brand,
-                                cached_name,
-                                transport,
-                                "Receiver found; waiting for the wireless device to answer.",
-                                true,
-                            )
-                            .of_kind(kind)
-                            .measured_on(ids.0, ids.1)
-                            .identified_as(device_id.clone(), "", ""),
-                        ),
-                    }
+                            .identified_as(device_id.clone(), "", "")
+                            .measured_at(at_ms),
+                    ),
+                    None => out.push(
+                        DeviceReading::failed(
+                            brand,
+                            cached_name,
+                            transport,
+                            "Receiver found; waiting for the wireless device to answer.",
+                            true,
+                        )
+                        .of_kind(kind)
+                        .measured_on(ids.0, ids.1)
+                        .identified_as(device_id.clone(), "", ""),
+                    ),
                 }
             }
         }
-        fold_cable_into_receiver(&mut out);
-        out
     }
+    fold_cable_into_receiver(&mut out);
+    out
 }
 
 /// An F75 on its cable also enumerates as a BY Tech keyboard (258A:010C)

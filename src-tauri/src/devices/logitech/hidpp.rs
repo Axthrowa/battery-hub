@@ -3,16 +3,6 @@
 
 use super::*;
 
-pub(in crate::devices) fn drain(dev: &HidDevice) {
-    let mut buf = [0u8; 64];
-    for _ in 0..24 {
-        match dev.read_timeout(&mut buf, 5) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-    }
-}
-
 pub(in crate::devices) fn write_msg(dev: &HidDevice, data: &[u8]) -> bool {
     matches!(dev.write(data), Ok(sent) if sent > 0)
 }

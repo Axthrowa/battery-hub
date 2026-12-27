@@ -60,7 +60,8 @@ export function PollingTestModal({ open, onClose }: PollingTestModalProps) {
   useEffect(() => {
     if (!open || mode !== "keyboard") return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.repeat) return;
+      // These work the dialog itself: without them the keyboard could not leave it.
+      if (event.repeat || ["Escape", "Tab", "Enter"].includes(event.key)) return;
       event.preventDefault();
       const previous = lastKey.current;
       if (previous && previous.code !== event.code) keyGaps.current.push(event.timeStamp - previous.at);

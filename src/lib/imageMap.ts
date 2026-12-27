@@ -8,10 +8,10 @@ import type { AppStoreFile } from "./bridge";
  *
  * Two things need this — the small brand logo and the card's own backdrop —
  * and they need exactly the same handling: keyed by name so the picture
- * survives a reconnect and follows a rename, mirrored into localStorage so the
- * first frame after launch already has it, and written to a JSON store that is
- * only there under Tauri. Only the file and the key differ, so that is all the
- * caller passes.
+ * survives a reconnect and follows a rename, and written to a JSON store that
+ * is only there under Tauri. A copy goes into localStorage for the tray card,
+ * which may not open the store (capabilities/tray-card.json). Only the file and
+ * the key differ, so that is all the caller passes.
  */
 type ImageMap = Record<string, string>;
 
@@ -23,7 +23,24 @@ type StoreHandle = {
 
 /** Names arrive spelled differently by different readers; this is the key. */
 export function imageKey(name: string): string {
+  return name.toLowerCase().replace(/[^\p{Alphabetic}\p{N}]/gu, "");
+}
+
+/** The key up to 0.7.0, the same for names that differ only in letters outside a-z. */
+function oldImageKey(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+/** The picture kept for a name, under the old key as long as there is no newer one. */
+function pictureOf(map: ImageMap, name: string): string | undefined {
+  return map[imageKey(name)] ?? map[oldImageKey(name)];
+}
+
+function without(map: ImageMap, name: string): ImageMap {
+  const next = { ...map };
+  delete next[imageKey(name)];
+  delete next[oldImageKey(name)];
+  return next;
 }
 
 function readLocal(storeKey: string): ImageMap {
@@ -35,9 +52,20 @@ function readLocal(storeKey: string): ImageMap {
   }
 }
 
+/**
+ * localStorage takes about 5 million characters in all, and the settings and
+ * the cards of switched-off devices are in there too.
+ *
+ * shortcut: past this the tray card shows the products' own pictures; let it
+ * read the store when somebody chooses that many.
+ */
+const COPY_MAX = 3_000_000;
+
 function writeLocal(storeKey: string, map: ImageMap) {
   try {
-    localStorage.setItem(storeKey, JSON.stringify(map));
+    const copy = JSON.stringify(map);
+    if (copy.length > COPY_MAX) localStorage.removeItem(storeKey);
+    else localStorage.setItem(storeKey, copy);
   } catch {
     /* storage unavailable */
   }
@@ -58,8 +86,9 @@ export function useImageMap(storeFile: AppStoreFile, storeKey: string) {
       if (isTauri) {
         try {
           const store: StoreHandle = openAppStore(storeFile);
-          storeRef.current = store;
           const stored = await store.get<ImageMap>(storeKey);
+          // Only a store that was read can be written back.
+          storeRef.current = store;
           if (stored) loaded = stored;
         } catch (err) {
           console.error(`${storeFile} load failed`, err);
@@ -111,9 +140,8 @@ export function useImageMap(storeFile: AppStoreFile, storeKey: string) {
   /** Leave a picture the user already chose where it is. */
   const setImageIfAbsent = useCallback(
     async (name: string, dataUri: string) => {
-      const key = imageKey(name);
-      if (mapRef.current[key]) return false;
-      await persist({ ...mapRef.current, [key]: dataUri });
+      if (pictureOf(mapRef.current, name)) return false;
+      await persist({ ...mapRef.current, [imageKey(name)]: dataUri });
       return true;
     },
     [persist],
@@ -121,9 +149,7 @@ export function useImageMap(storeFile: AppStoreFile, storeKey: string) {
 
   const clearImage = useCallback(
     async (name: string) => {
-      const next = { ...mapRef.current };
-      delete next[imageKey(name)];
-      await persist(next);
+      await persist(without(mapRef.current, name));
     },
     [persist],
   );
@@ -131,17 +157,15 @@ export function useImageMap(storeFile: AppStoreFile, storeKey: string) {
   /** Keep the picture attached when a device is renamed. */
   const moveImage = useCallback(
     async (fromName: string, toName: string) => {
-      const from = imageKey(fromName);
+      const picture = pictureOf(mapRef.current, fromName);
       const to = imageKey(toName);
-      if (from === to || !mapRef.current[from]) return;
-      const next = { ...mapRef.current, [to]: mapRef.current[from] };
-      delete next[from];
-      await persist(next);
+      if (imageKey(fromName) === to || !picture) return;
+      await persist({ ...without(mapRef.current, fromName), [to]: picture });
     },
     [persist],
   );
 
-  const imageFor = useCallback((name: string) => map[imageKey(name)], [map]);
+  const imageFor = useCallback((name: string) => pictureOf(map, name), [map]);
 
   return { ready, imageFor, setImage, setImageIfAbsent, clearImage, moveImage };
 }

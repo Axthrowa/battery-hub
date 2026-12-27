@@ -640,6 +640,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       offline: settings.offline,
       trayIcons: settings.trayIcons,
       trayKeepOffline: settings.trayKeepOffline,
+      pinnedDevices: settings.pinnedDevices,
       webhookTrigger: settings.webhookTrigger,
       webhookEvents: settings.webhookEvents,
     });
@@ -669,6 +670,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     settings.offline,
     settings.trayIcons,
     settings.trayKeepOffline,
+    settings.pinnedDevices,
     settings.webhookTrigger,
     settings.webhookEvents,
   ]);
@@ -710,17 +712,15 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!ready || !OWNER) return;
-    void applyLocalization(settings.locale, {
-      show: t("trayShow"),
-      settings: t("traySettings"),
-      quit: t("trayQuit"),
-      empty: t("trayEmpty"),
-    });
-  }, [ready, settings.locale, t]);
+    void applyLocalization(settings.locale);
+  }, [ready, settings.locale]);
 
   const update = useCallback(
     async (patch: Partial<Settings>) => {
-      const next = sanitize({ ...settings, ...patch });
+      // From the latest settings, not this render's: a second change before the
+      // next render, or after an await, would write the first one's old value.
+      const next = sanitize({ ...settingsRef.current, ...patch });
+      settingsRef.current = next;
       const images = savesPictures(patch, imagesSaved.current);
       setSettings(next);
       writeLocal(next, images);
@@ -743,7 +743,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [settings],
+    [],
   );
 
   const flush = useCallback(async () => {

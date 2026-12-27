@@ -30,7 +30,7 @@ pub(crate) use fallback::{close, is_open, open, redraw};
 #[cfg(windows)]
 mod imp {
     use std::cell::RefCell;
-    use std::sync::atomic::{AtomicIsize, Ordering};
+    use std::sync::Mutex;
 
     use tauri::PhysicalPosition;
     use windows::core::w;
@@ -68,9 +68,16 @@ mod imp {
 
     use crate::hud::{self, Row, View};
     use crate::hud_art::{self, Art, BATTERY_ICON, PICTURE_H, PICTURE_W};
+    use crate::LockExt;
 
-    /// The window, or 0. Set by its thread, which owns it.
-    static HWND_NOW: AtomicIsize = AtomicIsize::new(0);
+    /// The window's handle, or one of the three states below.
+    static HWND_NOW: Mutex<isize> = Mutex::new(CLOSED);
+    const CLOSED: isize = 0;
+    /// Its thread is making the window. Never a handle to post to: to Windows
+    /// -1 means every window on the desktop, other programs' included.
+    const OPENING: isize = -1;
+    /// Switched off before the window was there; its thread puts it away.
+    const CANCELLED: isize = -2;
     const WM_REDRAW: u32 = WM_APP + 1;
     /// Not in the `windows` crate's WindowsAndMessaging module.
     const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -92,48 +99,75 @@ mod imp {
     const RADIUS: f32 = 12.0;
     const FONT_SIZE: f32 = 12.0;
 
-    fn hwnd() -> Option<HWND> {
-        match HWND_NOW.load(Ordering::Acquire) {
-            0 => None,
-            raw => Some(HWND(raw as *mut _)),
+    /// The window to post to, if it is there.
+    fn window_in(state: isize) -> Option<HWND> {
+        (!matches!(state, CLOSED | OPENING | CANCELLED)).then_some(HWND(state as *mut _))
+    }
+
+    /// Asks for the window. True when the caller has to start its thread; one
+    /// that was told to give up takes the window back up instead.
+    fn claim(state: &mut isize) -> bool {
+        let closed = *state == CLOSED;
+        if closed || *state == CANCELLED {
+            *state = OPENING;
         }
+        closed
+    }
+
+    /// The window is made. False when it was switched off meanwhile.
+    fn publish(state: &mut isize, window: isize) -> bool {
+        let wanted = *state == OPENING;
+        *state = if wanted { window } else { CLOSED };
+        wanted
+    }
+
+    /// Gives the window up, and returns it when it has to be told to close.
+    fn release(state: &mut isize) -> Option<HWND> {
+        let window = window_in(*state);
+        *state = if matches!(*state, OPENING | CANCELLED) { CANCELLED } else { CLOSED };
+        window
     }
 
     pub(crate) fn is_open() -> bool {
-        hwnd().is_some()
+        !matches!(*HWND_NOW.locked(), CLOSED | CANCELLED)
     }
 
+    /// Not while the window is being made: its first paint comes after.
     pub(crate) fn redraw() {
-        if let Some(window) = hwnd() {
+        let window = window_in(*HWND_NOW.locked());
+        if let Some(window) = window {
             // SAFETY: posting to a window handle is safe even if it has just closed.
             let _ = unsafe { PostMessageW(Some(window), WM_REDRAW, WPARAM(0), LPARAM(0)) };
         }
     }
 
     pub(crate) fn close() {
-        if let Some(window) = hwnd() {
+        let window = release(&mut HWND_NOW.locked());
+        if let Some(window) = window {
             // SAFETY: as above.
             let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }
     }
 
     pub(crate) fn open(place: PhysicalPosition<i32>) {
-        if is_open() {
-            return;
-        }
         // Claimed before the thread starts so two quick calls open one window.
-        if HWND_NOW.compare_exchange(0, -1, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        if !claim(&mut HWND_NOW.locked()) {
             return;
         }
-        std::thread::Builder::new()
-            .name("hud".into())
-            .spawn(move || {
-                if let Err(err) = run(place) {
-                    crate::devices::diagnostics::emit_line(&format!("[hud] could not open: {err}"));
-                }
-                HWND_NOW.store(0, Ordering::Release);
-            })
-            .ok();
+        let failed = |err: &dyn std::fmt::Display| {
+            *HWND_NOW.locked() = CLOSED;
+            crate::devices::diagnostics::emit_line(&format!("[hud] could not open: {err}"));
+        };
+        let thread = std::thread::Builder::new().name("hud".into()).spawn(move || {
+            // An error comes before the window is published, so it is this
+            // thread's own claim that `failed` drops.
+            if let Err(err) = run(place) {
+                failed(&err);
+            }
+        });
+        if let Err(err) = thread {
+            failed(&err);
+        }
     }
 
     /// Everything the window thread keeps between messages.
@@ -227,14 +261,18 @@ mod imp {
                     charging: false,
                 });
             });
-            HWND_NOW.store(window.0 as isize, Ordering::Release);
-            paint(window);
-            let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+            let wanted = publish(&mut HWND_NOW.locked(), window.0 as isize);
+            if wanted {
+                paint(window);
+                let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
 
-            let mut msg = MSG::default();
-            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            } else {
+                let _ = DestroyWindow(window);
             }
             PAINTER.with(|cell| cell.borrow_mut().take());
         }
@@ -620,13 +658,47 @@ mod imp {
                 LRESULT(0)
             }
             WM_DESTROY => {
-                HWND_NOW.store(0, Ordering::Release);
+                // Unless it was given up already, and maybe opened anew.
+                let mut now = HWND_NOW.locked();
+                if window_in(*now) == Some(window) {
+                    *now = CLOSED;
+                }
+                drop(now);
                 // SAFETY: ends this thread's message loop.
                 unsafe { PostQuitMessage(0) };
                 LRESULT(0)
             }
             // SAFETY: everything else gets the default handling.
             _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn only_a_window_that_is_there_is_posted_to() {
+            let mut state = CLOSED;
+            assert!(claim(&mut state));
+            assert!(!claim(&mut state), "two quick calls open one window");
+            assert!(window_in(state).is_none(), "-1 reaches every window on the desktop");
+            // Switched off before the window was there: nobody is told to close.
+            assert!(release(&mut state).is_none());
+            assert!(window_in(state).is_none());
+            assert!(!publish(&mut state, 77));
+            assert_eq!(state, CLOSED);
+            // Off and on again meanwhile: the thread that is there goes on.
+            assert!(claim(&mut state));
+            assert!(release(&mut state).is_none());
+            assert!(!claim(&mut state));
+            assert!(publish(&mut state, 77));
+            let window = window_in(state);
+            assert!(window.is_some());
+            // Closed once, and free to open again before the old one is gone.
+            assert_eq!(release(&mut state), window);
+            assert!(release(&mut state).is_none());
+            assert!(claim(&mut state));
         }
     }
 }

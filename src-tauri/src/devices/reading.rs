@@ -123,6 +123,10 @@ pub struct DeviceReading {
     /// The key its charge history and battery history are kept under, so the
     /// WebView can ask for them and set this device's own warning level.
     pub history_key: Option<String>,
+    /// The keys this device had in an older version, for the dashboard to move
+    /// its pictures and settings from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<crate::history::CardKeys>,
     /// The level this device warns below: its own, or its kind's default.
     pub low_threshold: Option<u8>,
     /// Hours of use per full charge over the last measured cycles, and the
@@ -184,6 +188,7 @@ impl DeviceReading {
             trust: Default::default(),
             battery_runtime_complete: false,
             history_key: None,
+            moved_from: None,
             low_threshold: None,
             hours_per_full: None,
             health_percent: None,
@@ -352,6 +357,7 @@ impl DeviceReading {
             trust: Default::default(),
             battery_runtime_complete: false,
             history_key: None,
+            moved_from: None,
             low_threshold: None,
             hours_per_full: None,
             health_percent: None,

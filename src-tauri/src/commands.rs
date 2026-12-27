@@ -11,11 +11,12 @@ use tauri_plugin_notification::NotificationExt;
 use crate::devices::discover::DeviceCandidate;
 use crate::devices::learned::LearnedDevice;
 use crate::devices::{BatteryReading, DeviceSnapshot, MouseChange, MouseConfig};
+use crate::history::{move_records, CardKeys};
 use crate::notify::{sound_file_path, with_sound, SoundKind, SOUND_FILE_MAX};
 use crate::poll::MIN_POLL_SECONDS;
 use crate::store::{flush_state, graceful_shutdown};
 use crate::tray::{
-    apply_tray, close_window_to_tray, hide_tray_card, listener_alive, show_main_window,
+    apply_tray_later, close_window_to_tray, hide_tray_card, listener_alive, show_main_window,
 };
 use crate::{
     devices, image_db, now_ms, updater, LockExt, Shared, EVENT_DEVICES, EVENT_OPEN_DEVICE_SETTINGS,
@@ -45,14 +46,28 @@ pub(crate) fn learned_devices() -> Vec<LearnedDevice> {
     devices::learned::all()
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Taught {
+    devices: Vec<LearnedDevice>,
+    /// The old and the new keys when this gave a device already in the list
+    /// another name: the dashboard moves its pictures and settings along.
+    renamed: Option<(CardKeys, CardKeys)>,
+}
+
 #[tauri::command]
-pub(crate) fn add_learned_device(
-    state: State<'_, Arc<Shared>>,
-    device: LearnedDevice,
-) -> Result<Vec<LearnedDevice>, String> {
-    let list = devices::learned::add(device)?;
+pub(crate) fn add_learned_device(app: AppHandle, state: State<'_, Arc<Shared>>, device: LearnedDevice) -> Result<Taught, String> {
+    let to = device.card_keys();
+    let from = devices::learned::all().iter().find(|known| known.id == device.id).map(LearnedDevice::card_keys);
+    let devices = devices::learned::add(device)?;
+    let renamed = from.filter(|from| *from != to).map(|from| (from, to));
+    if let Some((from, to)) = &renamed {
+        move_records(&state, from, to);
+        crate::history::flush_charge_history(&app, &state);
+        crate::samples::save(&app, &state, crate::now_ms(), true);
+    }
     state.nudge(true);
-    Ok(list)
+    Ok(Taught { devices, renamed })
 }
 
 #[tauri::command]
@@ -317,28 +332,21 @@ pub(crate) fn open_releases_page() {
 }
 
 #[tauri::command]
-pub(crate) fn apply_localization(
-    app: AppHandle,
-    state: State<'_, Arc<Shared>>,
-    locale: String,
-    show: String,
-    settings: String,
-    quit: String,
-    empty: String,
-) {
-    let _ = (show, settings, quit, empty);
+pub(crate) fn apply_localization(app: AppHandle, state: State<'_, Arc<Shared>>, locale: String) {
     *state.locale.locked() = locale;
     *state.last_tooltip.locked() = String::new();
     *state.last_tray_fingerprint.locked() = String::new();
-    apply_tray(&app, &state);
+    apply_tray_later(app, &state);
 }
 
 /// The alert choices from Settings, whenever they change: the tray raises
 /// these toasts itself, with the window closed or not.
 #[tauri::command]
-pub(crate) fn set_alert_settings(state: State<'_, Arc<Shared>>, settings: crate::notify::AlertSettings) {
+pub(crate) fn set_alert_settings(app: AppHandle, state: State<'_, Arc<Shared>>, settings: crate::notify::AlertSettings) {
     crate::net::set_offline(settings.offline);
     *state.alerts.locked() = settings;
+    // They decide which devices the tray shows.
+    apply_tray_later(app, &state);
 }
 
 /// One device's readings over the last `days` days (30 at most), oldest
@@ -485,7 +493,6 @@ pub(crate) async fn open_dashboard_settings(app: AppHandle) {
 static PENDING_DEVICE_SETTINGS: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// The HUD's picture: bring up the dashboard with that device's settings.
-#[tauri::command]
 pub(crate) async fn open_device_settings(app: AppHandle, id: String) {
     *PENDING_DEVICE_SETTINGS.locked() = Some(id);
     show_main_window(&app);

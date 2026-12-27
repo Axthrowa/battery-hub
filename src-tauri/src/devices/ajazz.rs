@@ -322,101 +322,99 @@ pub fn read_all() -> Vec<DeviceReading> {
         Ok(ranked) => ranked,
         Err(e) => return vec![DeviceReading::failed(Brand::ajazz(), PRODUCT_FALLBACK, "", e, false)],
     };
-    {
-        if ranked.is_empty() {
-            return vec![DeviceReading::failed(
-                Brand::ajazz(),
-                PRODUCT_FALLBACK,
-                "",
-                "No Ajazz 2.4 GHz receiver found.",
-                false,
-            )];
-        }
+    if ranked.is_empty() {
+        return vec![DeviceReading::failed(
+            Brand::ajazz(),
+            PRODUCT_FALLBACK,
+            "",
+            "No Ajazz 2.4 GHz receiver found.",
+            false,
+        )];
+    }
 
-        let mut out = Vec::new();
-        let mut poll = quiet::Poll::new(READER);
-        for (_, path, product, vid, pid) in &ranked {
-            if let Ok(dev) = hid::open(path) {
-                let battery = read_aj_series_battery(&dev, attempts_for((*vid, *pid)));
-                let mut answered = battery.is_some();
-                if let Some((percent, on_air)) = battery {
-                    let brand = Brand::identify(*vid, "Ajazz", product);
-                    let wired = cable_mouse(*pid);
-                    if wired || on_air {
-                        if !out.iter().any(|d: &DeviceReading| d.product == *product && d.ok) {
-                            let mut reading = DeviceReading::ok(
-                                brand,
-                                product,
-                                if wired { "USB" } else { "2.4 GHz" },
-                                percent,
-                                wired,
-                            )
+    let mut out = Vec::new();
+    let mut poll = quiet::Poll::new(READER);
+    for (_, path, product, vid, pid) in &ranked {
+        if let Ok(dev) = hid::open(path) {
+            let battery = read_aj_series_battery(&dev, attempts_for((*vid, *pid)));
+            let mut answered = battery.is_some();
+            if let Some((percent, on_air)) = battery {
+                let brand = Brand::identify(*vid, "Ajazz", product);
+                let wired = cable_mouse(*pid);
+                if wired || on_air {
+                    if !out.iter().any(|d: &DeviceReading| d.product == *product && d.ok) {
+                        let mut reading = DeviceReading::ok(
+                            brand,
+                            product,
+                            if wired { "USB" } else { "2.4 GHz" },
+                            percent,
+                            wired,
+                        )
+                        .ranked(crate::devices::RANK_VENDOR)
+                        .measured_on(*vid, *pid)
+                        .of_kind(crate::devices::DeviceKind::Mouse);
+                        reading.mouse_config = mouse_config(&dev, *pid);
+                        out.push(reading);
+                    }
+                } else if !out.iter().any(|d: &DeviceReading| d.product == *product) {
+                    out.push(
+                        DeviceReading::failed(
+                            brand,
+                            product,
+                            "2.4 GHz",
+                            "Receiver found, but the mouse is not on the 2.4 GHz link.",
+                            true,
+                        )
+                        .measured_on(*vid, *pid)
+                        .of_kind(crate::devices::DeviceKind::Mouse),
+                    );
+                }
+            } else if !looks_like_receiver(*pid, product)
+                && !out.iter().any(|d: &DeviceReading| d.product == *product)
+            {
+                // No battery poll answer: a wired mouse may still answer
+                // its settings directly, and deserves a card for them.
+                if let Some(config) = wired_config(&dev, *pid) {
+                    answered = true;
+                    let mut reading =
+                        DeviceReading::without_battery(Brand::identify(*vid, "Ajazz", product), product, "USB")
                             .ranked(crate::devices::RANK_VENDOR)
                             .measured_on(*vid, *pid)
                             .of_kind(crate::devices::DeviceKind::Mouse);
-                            reading.mouse_config = mouse_config(&dev, *pid);
-                            out.push(reading);
-                        }
-                    } else if !out.iter().any(|d: &DeviceReading| d.product == *product) {
-                        out.push(
-                            DeviceReading::failed(
-                                brand,
-                                product,
-                                "2.4 GHz",
-                                "Receiver found, but the mouse is not on the 2.4 GHz link.",
-                                true,
-                            )
-                            .measured_on(*vid, *pid)
-                            .of_kind(crate::devices::DeviceKind::Mouse),
-                        );
-                    }
-                } else if !looks_like_receiver(*pid, product)
-                    && !out.iter().any(|d: &DeviceReading| d.product == *product)
-                {
-                    // No battery poll answer: a wired mouse may still answer
-                    // its settings directly, and deserves a card for them.
-                    if let Some(config) = wired_config(&dev, *pid) {
-                        answered = true;
-                        let mut reading =
-                            DeviceReading::without_battery(Brand::identify(*vid, "Ajazz", product), product, "USB")
-                                .ranked(crate::devices::RANK_VENDOR)
-                                .measured_on(*vid, *pid)
-                                .of_kind(crate::devices::DeviceKind::Mouse);
-                        reading.mouse_config = Some(config);
-                        out.push(reading);
-                    }
+                    reading.mouse_config = Some(config);
+                    out.push(reading);
                 }
-                poll.note(*vid, *pid, answered);
             }
+            poll.note(*vid, *pid, answered);
         }
+    }
 
-        // The cable reading is the live cell. A dongle frame from the moment
-        // the mouse left the radio must not sit beside it as a second card.
-        if out.iter().any(|d| d.ok && cable_mouse(d.product_id)) {
-            out.retain(|d| cable_mouse(d.product_id) || d.ok);
-        }
+    // The cable reading is the live cell. A dongle frame from the moment
+    // the mouse left the radio must not sit beside it as a second card.
+    if out.iter().any(|d| d.ok && cable_mouse(d.product_id)) {
+        out.retain(|d| cable_mouse(d.product_id) || d.ok);
+    }
 
-        if out.is_empty() {
-            let label = ranked
-                .first()
-                .map(|(_, _, product, _, _)| product.clone())
-                .unwrap_or_else(|| PRODUCT_FALLBACK.to_string());
-            let (vid, pid) = ranked
-                .first()
-                .map(|(_, _, _, v, p)| (*v, *p))
-                .unwrap_or((0x3151, 0x5007));
-            vec![DeviceReading::failed(
-                Brand::identify(vid, "Ajazz", &label),
-                label,
-                "2.4 GHz",
-                "Receiver found but 0xF7/0x05 battery poll failed (is the mouse on?).",
-                true,
-            )
-            .measured_on(vid, pid)
-            .of_kind(crate::devices::DeviceKind::Mouse)]
-        } else {
-            out
-        }
+    if out.is_empty() {
+        let label = ranked
+            .first()
+            .map(|(_, _, product, _, _)| product.clone())
+            .unwrap_or_else(|| PRODUCT_FALLBACK.to_string());
+        let (vid, pid) = ranked
+            .first()
+            .map(|(_, _, _, v, p)| (*v, *p))
+            .unwrap_or((0x3151, 0x5007));
+        vec![DeviceReading::failed(
+            Brand::identify(vid, "Ajazz", &label),
+            label,
+            "2.4 GHz",
+            "Receiver found but 0xF7/0x05 battery poll failed (is the mouse on?).",
+            true,
+        )
+        .measured_on(vid, pid)
+        .of_kind(crate::devices::DeviceKind::Mouse)]
+    } else {
+        out
     }
 }
 

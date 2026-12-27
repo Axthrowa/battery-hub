@@ -16,6 +16,29 @@ fn a_listed_game_raises_the_rate_once_it_has_stayed_in_front() {
 }
 
 #[test]
+fn a_list_that_changes_while_a_game_starts_does_not_swap_its_rule() {
+    let mut rules = rules();
+    let mut phase = Phase::Desktop;
+    step(&mut phase, Input::Foreground { pid: 7, exe: "cod.exe" }, &rules, 0);
+    rules.insert(0, GameRule { exe: "new.exe".into(), ..rules[0].clone() });
+    let Action::Enter { rule: place, .. } = step(&mut phase, Input::Tick, &rules, ARM_MS) else { panic!("{phase:?}") };
+    assert_eq!(rules[place].exe, "TslGame.exe", "the place is another game's by now");
+    assert_eq!(front_rule(&rules, Some("COD.EXE")).unwrap().exe, "cod.exe");
+    rules.pop();
+    assert_eq!(front_rule(&rules, Some("cod.exe")), None, "taken off the list meanwhile");
+    assert_eq!(front_rule(&rules, None), None);
+}
+
+#[test]
+fn a_clock_set_back_does_not_keep_the_game_rate_or_hold_it_off() {
+    let rules = rules();
+    let mut phase = Phase::Arming { pid: 7, rule: 0, since: 3_600_000 };
+    assert_eq!(step(&mut phase, Input::Tick, &rules, 1_000), Action::Enter { pid: 7, rule: 0 });
+    let mut phase = Phase::Leaving { rule: 0, since: 3_600_000 };
+    assert_eq!(step(&mut phase, Input::Tick, &rules, 1_000), Action::Leave);
+}
+
+#[test]
 fn a_launcher_flash_does_not_raise_the_rate() {
     let rules = rules();
     let mut phase = Phase::Desktop;

@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { UnlistenFn } from "@tauri-apps/api/event";
+import type { CardKeys } from "./cardKeys";
 import type { GameProfiles, GameStatus } from "./gameProfile";
 
 export interface BatteryReading {
@@ -93,6 +94,8 @@ export interface DeviceReading {
   batteryRuntimeComplete?: boolean;
   /** The key the tray keeps this device's histories and warning level under. */
   historyKey?: string | null;
+  /** The keys this card had in an older version, for moving its pictures and settings. */
+  movedFrom?: CardKeys;
   /** The level this device warns below: its own, or its kind's default. */
   lowThreshold?: number | null;
   /** Hours of use per full charge lately, and the capacity that implies. Estimates. */
@@ -386,6 +389,8 @@ export interface AlertSettings {
   offline: boolean;
   trayIcons: TrayIcons;
   trayKeepOffline: boolean;
+  /** Card identities; "pinned" tray icons are drawn for these. */
+  pinnedDevices: string[];
   /** A smart-plug address told about charge events; see `webhook.rs`. */
   webhookTrigger: WebhookTrigger;
   webhookEvents: WebhookEvent[];
@@ -459,8 +464,6 @@ export const shareLearnedDevice = (id: string) => invoke<void>("share_learned_de
 /** Starts, moves or stops the server. Rejects with the reason (a port in use). */
 export const setApiConfig = (config: ApiConfig) => invoke<void>("set_api_config", { config });
 export type TrayIcons = "single" | "pinned" | "all";
-/** The history keys of the pinned devices, for their own tray icons. */
-export const setTrayDevices = (keys: string[]) => safeInvoke<void>("set_tray_devices", { keys });
 export const setAlertSettings = (settings: AlertSettings) =>
   safeInvoke<void>("set_alert_settings", { settings });
 
@@ -556,14 +559,14 @@ export interface LearnedDevice {
 
 export const scanDevices = () => safeInvoke<DeviceCandidate[]>("scan_devices");
 export const learnedDevices = () => safeInvoke<LearnedDevice[]>("learned_devices");
+/** `renamed`: the card's old and new keys, when a device in the list got another name. Rejects when it was not saved. */
 export const addLearnedDevice = (device: LearnedDevice) =>
-  safeInvoke<LearnedDevice[]>("add_learned_device", { device });
+  invoke<{ devices: LearnedDevice[]; renamed: [CardKeys, CardKeys] | null }>("add_learned_device", { device });
 export const removeLearnedDevice = (id: string) =>
   safeInvoke<LearnedDevice[]>("remove_learned_device", { id });
 
 export const showDashboard = () => safeInvoke<void>("show_dashboard");
 export const openDashboardSettings = () => safeInvoke<void>("open_dashboard_settings");
-export const openDeviceSettings = (id: string) => safeInvoke<void>("open_device_settings", { id });
 export const takePendingDeviceSettings = () => safeInvoke<string | null>("take_pending_device_settings");
 
 /** What G HUB says about a device's firmware (src-tauri/src/devices/ghub.rs). */
@@ -588,10 +591,7 @@ export const startFirmwareUpdate = (productId: number, name: string) =>
 export const openVendorApp = (brand: string) => invoke<void>("open_vendor_app", { brand });
 export const quitApp = () => safeInvoke<void>("quit_app");
 
-export const applyLocalization = (
-  locale: string,
-  labels: { show: string; settings: string; quit: string; empty: string },
-) => safeInvoke<void>("apply_localization", { locale, ...labels });
+export const applyLocalization = (locale: string) => safeInvoke<void>("apply_localization", { locale });
 
 export async function onEvent<T>(
   name: string,

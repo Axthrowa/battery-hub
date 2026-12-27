@@ -127,43 +127,41 @@ fn read_one(model: &Model, info: &DeviceInfo, dev: &HidDevice) -> Option<Outcome
 /// Read every connected device that matches one of `models`.
 pub fn read(models: &[Model]) -> Vec<DeviceReading> {
     let found = hid::infos(|info| models.iter().any(|m| matches(m, &Target::from(info))));
-    {
-        let mut out: Vec<DeviceReading> = Vec::new();
-        let mut poll = quiet::Poll::new("known");
-        for info in &found {
-            let Some(model) = models.iter().find(|m| matches(m, &Target::from(info))) else {
-                continue;
-            };
-            let pid = info.product_id();
-            if out.iter().any(|d| d.vendor_id == model.vendor_id && d.product_id == pid) {
-                continue;
-            }
-            let answer = poll.ask(model.vendor_id, pid, || hid::open(info.path()), |dev| read_one(model, info, &dev));
-            let reading = match answer {
-                Some(Outcome::Level { percent, charging }) => {
-                    DeviceReading::ok(Brand::new(model.brand), model.name, "2.4 GHz", percent.min(100), charging)
-                        .ranked(RANK_VENDOR)
-                }
-                Some(Outcome::Charging) => DeviceReading {
-                    charging: true,
-                    ..DeviceReading::without_battery(Brand::new(model.brand), model.name, "2.4 GHz")
-                }
-                .ranked(RANK_VENDOR),
-                Some(Outcome::Offline) => DeviceReading::failed(
-                    Brand::new(model.brand),
-                    model.name,
-                    "2.4 GHz",
-                    "The base station answered, but the headset is off.",
-                    true,
-                ),
-                // No decodable answer from this collection: another one of
-                // the same device may still match, so do not record it.
-                Some(Outcome::Unheard) | None => continue,
-            };
-            out.push(reading.measured_on(model.vendor_id, pid).of_kind(model.kind));
+    let mut out: Vec<DeviceReading> = Vec::new();
+    let mut poll = quiet::Poll::new("known");
+    for info in &found {
+        let Some(model) = models.iter().find(|m| matches(m, &Target::from(info))) else {
+            continue;
+        };
+        let pid = info.product_id();
+        if out.iter().any(|d| d.vendor_id == model.vendor_id && d.product_id == pid) {
+            continue;
         }
-        out
+        let answer = poll.ask(model.vendor_id, pid, || hid::open(info.path()), |dev| read_one(model, info, &dev));
+        let reading = match answer {
+            Some(Outcome::Level { percent, charging }) => {
+                DeviceReading::ok(Brand::new(model.brand), model.name, "2.4 GHz", percent.min(100), charging)
+                    .ranked(RANK_VENDOR)
+            }
+            Some(Outcome::Charging) => DeviceReading {
+                charging: true,
+                ..DeviceReading::without_battery(Brand::new(model.brand), model.name, "2.4 GHz")
+            }
+            .ranked(RANK_VENDOR),
+            Some(Outcome::Offline) => DeviceReading::failed(
+                Brand::new(model.brand),
+                model.name,
+                "2.4 GHz",
+                "The base station answered, but the headset is off.",
+                true,
+            ),
+            // No decodable answer from this collection: another one of
+            // the same device may still match, so do not record it.
+            Some(Outcome::Unheard) | None => continue,
+        };
+        out.push(reading.measured_on(model.vendor_id, pid).of_kind(model.kind));
     }
+    out
 }
 
 #[cfg(test)]

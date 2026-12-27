@@ -32,32 +32,31 @@ interface DeviceSettingsModalProps {
 }
 
 /** Sensor, report rate and analog buttons, as the mouse reported them. */
-function MouseSection({ config }: { config: MouseConfig }) {
+function MouseSection({ config: read }: { config: MouseConfig }) {
   const { t } = useTranslation();
-  const [stage, setStage] = useState<number | null>(null);
-  const [dpi, setDpi] = useState<number | null>(null);
-  const [rate, setRate] = useState<number | null>(null);
-  const [buttons, setButtons] = useState<AnalogButton[]>([]);
+  // What the mouse answered to the last change, until a poll reads it again.
+  const [answered, setAnswered] = useState<MouseConfig | null>(null);
+  useEffect(() => setAnswered(null), [read]);
+  const config = answered ?? read;
+  // Only what was chosen here: the mouse's own button, a game profile or the
+  // maker's app may change the rest while the window is open.
+  const [chosen, setChosen] = useState<{ stage?: number; dpi?: number; rate?: number }>({});
+  const [chosenButtons, setChosenButtons] = useState<Record<number, Partial<AnalogButton>>>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
-  // Start from what the mouse holds; a different mouse mounts a new section.
-  useEffect(() => {
-    setStage(config.stage ?? null);
-    setDpi(config.dpi ?? null);
-    setRate(config.pollingHz ?? null);
-    setButtons(config.buttons ?? []);
-    setMessage(null);
-  }, [config.target]);
+  const stage = chosen.stage ?? config.stage;
+  const ofStage = chosen.stage === undefined ? null : config.stages[chosen.stage] || null;
+  const dpi = chosen.dpi ?? ofStage ?? config.dpi;
+  const rate = chosen.rate ?? config.pollingHz;
+  const buttons = config.buttons.map((button, index) => ({ ...button, ...chosenButtons[index] }));
 
   const bounds = useMemo(() => dpiBounds(config.dpiRanges), [config]);
   const hasStages = config.stages.length > 0 && stage !== null;
 
-  const pickStage = (slot: number) => {
-    setStage(slot);
-    const value = config.stages[slot];
-    if (value) setDpi(value);
-  };
+  const pickStage = (slot: number) => setChosen({ rate: chosen.rate, stage: slot });
+  // A DPI belongs to the stage it was chosen on.
+  const setDpi = (value: number) => setChosen({ ...chosen, stage: stage ?? undefined, dpi: value });
 
   const change = sensorChange(config, { stage, dpi, rate });
   // One change per analog button, again only for what moved.
@@ -74,7 +73,7 @@ function MouseSection({ config }: { config: MouseConfig }) {
   const dirty = sensorDirty || buttonChanges.length > 0;
 
   const tune = (index: number, field: "actuation" | "rapidTrigger" | "haptics", value: number) =>
-    setButtons((current) => current.map((button, i) => (i === index ? { ...button, [field]: value } : button)));
+    setChosenButtons((current) => ({ ...current, [index]: { ...current[index], [field]: value } }));
 
   const apply = async (changes: MouseChange[]) => {
     setBusy(true);
@@ -85,10 +84,9 @@ function MouseSection({ config }: { config: MouseConfig }) {
         updated = await setMouseSetting(config.target, one);
       }
       if (!updated) return;
-      setStage(updated.stage ?? null);
-      setDpi(updated.dpi ?? null);
-      setRate(updated.pollingHz ?? null);
-      setButtons(updated.buttons);
+      setAnswered(updated);
+      setChosen({});
+      setChosenButtons({});
       setMessage({ ok: true, text: t("mouseApplied") });
     } catch (error) {
       setMessage({ ok: false, text: `${t("mouseFailed")} ${String(error)}` });
@@ -110,7 +108,7 @@ function MouseSection({ config }: { config: MouseConfig }) {
                 role="radio"
                 aria-checked={rate === hz}
                 className={rate === hz ? "is-active" : undefined}
-                onClick={() => setRate(hz)}
+                onClick={() => setChosen({ ...chosen, rate: hz })}
               >
                 {hz >= 1000 ? `${hz / 1000}K` : hz}
               </button>
@@ -164,7 +162,7 @@ function MouseSection({ config }: { config: MouseConfig }) {
               value={dpi}
               aria-label="DPI"
               onChange={(event) => setDpi(Number(event.target.value) || bounds.min)}
-              onBlur={() => setDpi(snapDpi(config.dpiRanges, dpi))}
+              onBlur={() => chosen.dpi !== undefined && setDpi(snapDpi(config.dpiRanges, dpi))}
             />
           </div>
         </section>
@@ -292,11 +290,6 @@ function ChoiceRow<T extends number>({
 }
 
 /**
- * What a Razer headset keeps in its own firmware, read when the window opens.
- * The headset is asked for every setting Synapse knows; only those it answered
- * are drawn.
- */
-/**
  * The firmware version, and updates through the vendor's own app: G HUB
  * reports and installs them for Logitech; other brands open their app.
  */
@@ -402,6 +395,11 @@ function FirmwareSection({ device, name }: { device: DeviceReading; name: string
   );
 }
 
+/**
+ * What a Razer headset keeps in its own firmware, read when the window opens.
+ * The headset is asked for every setting Synapse knows; only those it answered
+ * are drawn.
+ */
 function RazerHeadsetSection({ productId }: { productId: number }) {
   const { t } = useTranslation();
   const [held, setHeld] = useState<RazerHeadsetSettings | null>(null);

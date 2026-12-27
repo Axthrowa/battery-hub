@@ -18,7 +18,8 @@ const AUTO_REFRESH_THROTTLE_MS = 3000;
 
 /**
  * The tray process's readings as they arrive: the cached snapshot first, then
- * every event, never letting an older one replace a newer one. `refresh`
+ * every event. A cached answer never replaces something newer; an event always
+ * counts, since its time is an earlier one after the clock was set back. `refresh`
  * asks for a poll and stays busy until the snapshot that answers it lands.
  */
 export function useDeviceStream() {
@@ -30,7 +31,6 @@ export function useDeviceStream() {
   const refreshPendingRef = useRef<{
     id: number;
     startedAtMs: number;
-    previousDevicesAtMs: number;
   } | null>(null);
   const refreshIdRef = useRef(0);
   const lastAutoRefreshAtRef = useRef(0);
@@ -60,8 +60,8 @@ export function useDeviceStream() {
     }
   }, []);
 
-  const applyReading = useCallback((value: BatteryReading | null) => {
-    if (!value || value.updatedAtMs < latestReadingAtRef.current) return;
+  const applyReading = useCallback((value: BatteryReading | null, live = true) => {
+    if (!value || (!live && value.updatedAtMs < latestReadingAtRef.current)) return;
     latestReadingAtRef.current = value.updatedAtMs;
     setReading(value);
     // A battery event can belong to a scan already in flight when Refresh was
@@ -70,19 +70,13 @@ export function useDeviceStream() {
 
   const applyDevices = useCallback(
     (value: DeviceSnapshot | null, live = true) => {
-      if (!value || value.updatedAtMs < latestDevicesAtRef.current) return;
+      if (!value || (!live && value.updatedAtMs < latestDevicesAtRef.current)) return;
       latestDevicesAtRef.current = value.updatedAtMs;
       setDevices(value);
-      applyReading(value.primary);
+      applyReading(value.primary, live);
       if (live) {
         const pending = refreshPendingRef.current;
-        if (
-          !pending ||
-          (value.updatedAtMs >= pending.startedAtMs &&
-            value.updatedAtMs > pending.previousDevicesAtMs)
-        ) {
-          finishRefresh();
-        }
+        if (!pending || value.updatedAtMs >= pending.startedAtMs) finishRefresh();
       }
     },
     [applyReading, finishRefresh],
@@ -96,11 +90,7 @@ export function useDeviceStream() {
       lastAutoRefreshAtRef.current = now;
     }
     const id = ++refreshIdRef.current;
-    refreshPendingRef.current = {
-      id,
-      startedAtMs: now,
-      previousDevicesAtMs: latestDevicesAtRef.current,
-    };
+    refreshPendingRef.current = { id, startedAtMs: now };
     setRefreshing(true);
     setSearching(true);
     if (timeoutRef.current) window.clearTimeout(timeoutRef.current);
@@ -145,7 +135,7 @@ export function useDeviceStream() {
       if (cancelled) return;
       // Timestamps keep a slow cached response from replacing a newer event.
       if (cachedDevices) applyDevices(cachedDevices, false);
-      else applyReading(cached ?? null);
+      else applyReading(cached ?? null, false);
       if (isTauri) void refresh(true);
     })();
 
@@ -170,7 +160,7 @@ export function useDeviceStream() {
         else {
           const cached = await lastReading();
           if (!listenersReadyRef.current) return;
-          applyReading(cached);
+          applyReading(cached, false);
         }
         if (listenersReadyRef.current) void refresh(true);
       })();

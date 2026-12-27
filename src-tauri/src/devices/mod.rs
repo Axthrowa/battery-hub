@@ -63,15 +63,8 @@ pub use reading::{BatteryReading, DeviceReading, DeviceSnapshot, RANK_DESCRIPTOR
 pub use windows_battery::SYSTEM_BATTERY_ID;
 pub use write_gate::set_read_only;
 
+use crate::now_ms;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
 
 pub fn on_bluetooth_inventory_update(callback: impl Fn() + Send + Sync + 'static) {
     wireless_inventory::set_bluetooth_update_notifier(Arc::new(callback));

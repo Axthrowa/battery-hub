@@ -30,7 +30,7 @@ use tauri_plugin_notification::NotificationExt;
 use crate::api::{minutes_in_game, RateEstimate};
 use crate::devices::{self, DeviceReading, MouseChange, MouseConfig};
 use crate::notify::{can_alert_for, is_hidden};
-use crate::{now_ms, LockExt, Shared};
+use crate::{ms_since, now_ms, LockExt, Shared};
 
 pub(crate) const EVENT_GAME_PROFILE: &str = "game://profile";
 /// A launcher flashing the game's window for a moment is not a match.
@@ -250,7 +250,7 @@ pub(crate) fn step(phase: &mut Phase, input: Input, rules: &[GameRule], now: u64
             *phase = Phase::Desktop;
             Action::Nothing
         }
-        (Phase::Arming { pid, rule, since }, Input::Tick) if now.saturating_sub(since) >= ARM_MS => {
+        (Phase::Arming { pid, rule, since }, Input::Tick) if ms_since(since, now) >= ARM_MS => {
             *phase = Phase::Gaming { pid, rule };
             Action::Enter { pid, rule }
         }
@@ -279,7 +279,7 @@ pub(crate) fn step(phase: &mut Phase, input: Input, rules: &[GameRule], now: u64
             *phase = Phase::Gaming { pid, rule };
             Action::Enter { pid, rule }
         }
-        (Phase::Leaving { since, .. }, Input::Tick) if now.saturating_sub(since) >= LEAVE_MS => {
+        (Phase::Leaving { since, .. }, Input::Tick) if ms_since(since, now) >= LEAVE_MS => {
             *phase = Phase::Desktop;
             Action::Leave
         }

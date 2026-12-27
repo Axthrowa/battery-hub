@@ -9,7 +9,7 @@ use tauri::AppHandle;
 use tauri_plugin_store::StoreExt;
 
 use crate::charge::FULL_ENOUGH;
-use crate::devices::{DeviceReading, DeviceSnapshot};
+use crate::devices::{Brand, DeviceReading, DeviceSnapshot};
 use crate::notify::{can_alert_for, low_threshold};
 use crate::{LockExt, Shared};
 
@@ -122,7 +122,7 @@ pub(crate) fn fade_forecast(cycles: &[CycleRecord]) -> Option<u64> {
     }
     let points: Vec<(f64, f64)> = cycles
         .iter()
-        .map(|c| ((c.ended_ms - first) as f64, f64::from(c.hours_per_full())))
+        .map(|c| (c.ended_ms.saturating_sub(first) as f64, f64::from(c.hours_per_full())))
         .collect();
     let n = points.len() as f64;
     let mean_x = points.iter().map(|p| p.0).sum::<f64>() / n;
@@ -215,6 +215,11 @@ fn generic_product_name(name: &str) -> bool {
 }
 
 fn model_history_key(device: &DeviceReading) -> Option<String> {
+    model_key(device, char::is_alphanumeric)
+}
+
+/// `letter` says which characters of the name are part of the key.
+fn model_key(device: &DeviceReading, letter: fn(char) -> bool) -> Option<String> {
     let raw = if device.model.trim().is_empty() {
         device.product.as_str()
     } else {
@@ -223,11 +228,7 @@ fn model_history_key(device: &DeviceReading) -> Option<String> {
     if generic_product_name(raw) {
         return None;
     }
-    let name: String = raw
-        .to_ascii_lowercase()
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .collect();
+    let name = raw.chars().filter(|c| letter(*c)).collect::<String>().to_lowercase();
     if name.len() < 2 {
         return None;
     }
@@ -254,6 +255,40 @@ pub(crate) fn charge_history_key(device: &DeviceReading, snapshot: &[DeviceReadi
     } else {
         device_state_key(device)
     }
+}
+
+/// What a card's things are kept under: its pictures, pin and place by
+/// `identity`, its records and alert choices by `history_key`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CardKeys {
+    pub(crate) identity: String,
+    pub(crate) history_key: String,
+}
+
+/// The keys this device had up to 0.7.0, which left every letter outside a-z
+/// out of a name. `None` for a name without such letters.
+fn former_keys(device: &DeviceReading) -> Option<CardKeys> {
+    if device.model.is_ascii() && device.product.is_ascii() {
+        return None;
+    }
+    let mut old = DeviceReading { image: None, ..device.clone() };
+    if old.brand == Brand::generic() {
+        if let Some(brand) = Brand::cut_short(&old.product) {
+            old.brand_label = brand.label();
+        }
+    }
+    Some(CardKeys {
+        identity: crate::hud::identity(&old),
+        history_key: model_key(&old, |c| c.is_ascii_alphanumeric()).unwrap_or_else(|| device_state_key(&old)),
+    })
+}
+
+/// Carry what is kept under a device's old keys over to its new ones.
+pub(crate) fn move_records(shared: &Shared, from: &CardKeys, to: &CardKeys) {
+    adopt_endpoint_history(&mut shared.charge_history.locked(), &to.history_key, &from.history_key);
+    shared.samples.locked().rename(&from.history_key, &to.history_key);
+    shared.alerts.locked().rename(from, to);
 }
 
 /// Prefer this endpoint's own record. A brief second reading of the same model
@@ -530,7 +565,6 @@ pub(crate) fn apply_charge_history(
 ) {
     // The game in front, whose matches teach their own drain.
     let game = shared.game_status.locked().active.as_ref().map(|active| active.exe.clone());
-    let mut history = shared.charge_history.locked();
     let mut changed = false;
     let keys: Vec<(String, String)> = snapshot
         .devices
@@ -542,7 +576,16 @@ pub(crate) fn apply_charge_history(
             )
         })
         .collect();
+    for (device, (key, _)) in snapshot.devices.iter_mut().zip(&keys) {
+        // Not the key another device here goes by now.
+        let Some(from) = former_keys(device).filter(|from| !keys.iter().any(|(other, _)| *other == from.history_key)) else {
+            continue;
+        };
+        move_records(shared, &from, &CardKeys { identity: crate::hud::identity(device), history_key: key.clone() });
+        device.moved_from = Some(from);
+    }
 
+    let mut history = shared.charge_history.locked();
     for (device, (key, endpoint)) in snapshot.devices.iter_mut().zip(keys) {
         adopt_endpoint_history(&mut history, &key, &endpoint);
         device.low_threshold = Some(low_threshold(shared, device, &key));
@@ -599,7 +642,7 @@ const SAVE_EVERY_MS: u64 = 15 * 60 * 1000;
 static LAST_SAVE_MS: AtomicU64 = AtomicU64::new(0);
 
 fn save_due(last_save_ms: u64, now: u64) -> bool {
-    now.saturating_sub(last_save_ms) >= SAVE_EVERY_MS
+    crate::ms_since(last_save_ms, now) >= SAVE_EVERY_MS
 }
 
 /// Write the charge history now, at a clean quit.
@@ -618,6 +661,7 @@ mod tests {
         assert!(save_due(0, SAVE_EVERY_MS), "never saved yet");
         assert!(!save_due(1_000, 1_000 + SAVE_EVERY_MS - 1));
         assert!(save_due(1_000, 1_000 + SAVE_EVERY_MS));
+        assert!(save_due(3_600_000, 1_000), "the clock was set back since");
     }
 
     #[test]
@@ -653,6 +697,56 @@ mod tests {
         );
         assert_eq!(kept.full_at_ms, Some(5_000));
         assert_eq!(kept.last_percent, Some(100));
+    }
+
+    fn named(name: &str) -> DeviceReading {
+        DeviceReading::ok(devices::Brand::classify("", name), name, "2.4 GHz", 50, false).measured_on(0x1234, 0x5678)
+    }
+
+    #[test]
+    fn names_that_differ_only_outside_a_to_z_have_their_own_history() {
+        let key = |name: &str| charge_history_key(&named(name), &[]);
+        assert_eq!(key("Мышь 2.4G"), "model:device:мышь24g");
+        assert_eq!(key("Наушники 2.4G"), "model:device:наушники24g");
+        assert_eq!(key("Kulaklık 2"), "model:device:kulaklık2");
+        assert_eq!(key("Rampage X-1 Pro"), "model:rampage:rampagex1pro", "a plain name keeps its key");
+    }
+
+    #[test]
+    fn a_device_is_still_found_under_its_former_keys() {
+        let former = |name: &str| former_keys(&named(name)).map(|keys| (keys.identity, keys.history_key));
+        let pair = |identity: &str, key: &str| Some((identity.to_string(), key.to_string()));
+        assert_eq!(former("Kulaklık 2"), pair("Kulakl Kulaklık 2", "model:kulakl:kulaklk2"));
+        assert_eq!(former("Мышь 2.4G"), pair("Device Мышь 2.4G", "model:device:24g"));
+        assert_eq!(former("Наушники"), pair("Device Наушники", &device_state_key(&named("Наушники"))));
+        assert_eq!(former("Rampage X-1 Pro"), None);
+    }
+
+    #[test]
+    fn a_new_name_keeps_the_record_the_samples_and_the_alert_choices() {
+        let shared = Shared::new();
+        let keys = |identity: &str, key: &str| CardKeys { identity: identity.into(), history_key: key.into() };
+        let (from, to) = (keys("Device Old", "model:device:old"), keys("Device New", "model:device:new"));
+        let entry = ChargeHistoryEntry { full_at_ms: Some(7), ..Default::default() };
+        shared.charge_history.locked().insert(from.history_key.clone(), entry);
+        shared.samples.locked().record(&from.history_key, 60, false, 1_000);
+        {
+            let mut alerts = shared.alerts.locked();
+            alerts.device_thresholds.insert(from.history_key.clone(), 35);
+            alerts.device_sounds.insert(from.history_key.clone(), "silent".into());
+            alerts.muted_devices = vec!["model:x:other".into(), from.history_key.clone()];
+            alerts.hidden_devices.insert(from.identity.clone(), from.history_key.clone());
+            alerts.pinned_devices = vec![from.identity.clone()];
+        }
+        move_records(&shared, &from, &to);
+        assert_eq!(shared.charge_history.locked().get(&to.history_key).and_then(|entry| entry.full_at_ms), Some(7));
+        assert_eq!(shared.samples.locked().since(&to.history_key, 0).len(), 1);
+        let alerts = shared.alerts.locked();
+        assert_eq!(alerts.device_thresholds.get(&to.history_key), Some(&35));
+        assert_eq!(alerts.device_sounds.get(&to.history_key).map(String::as_str), Some("silent"));
+        assert_eq!(alerts.muted_devices, ["model:x:other", "model:device:new"]);
+        assert!(alerts.hides(&to.history_key) && !alerts.hides(&from.history_key));
+        assert_eq!(alerts.pinned_devices, ["Device New"]);
     }
 
     #[test]
@@ -830,6 +924,12 @@ mod tests {
         let aged = [cycle(0, 70.0), cycle(10, 70.0), cycle(30, 66.0), cycle(45, 60.0), cycle(60, 60.0)];
         let at = fade_forecast(&aged).expect("a falling trend");
         assert!(at > 60 * day && at < 120 * day, "{} days", at / day);
+        // One cycle dated before the first, by a clock that was wrong then: it
+        // counts as the first day's, not as one far in the future.
+        let mut mixed: Vec<CycleRecord> = aged.iter().map(|c| CycleRecord { ended_ms: c.ended_ms + day, ..*c }).collect();
+        mixed.insert(1, CycleRecord { ended_ms: day - 1, ..mixed[1] });
+        let at = fade_forecast(&mixed).expect("still a falling trend");
+        assert!(at > 60 * day && at < 160 * day, "{} days", at / day);
         // Not falling, or too short a record: nothing to say.
         let better = [cycle(0, 50.0), cycle(20, 50.0), cycle(40, 70.0), cycle(60, 70.0)];
         assert_eq!(fade_forecast(&better), None);

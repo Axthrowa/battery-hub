@@ -4,9 +4,14 @@
 //! match the model, or a host that is not the brand's, is dropped.
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 
+use std::cell::Cell;
+
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use reqwest::blocking::{RequestBuilder, Response};
 
 const MAX_BYTES: usize = 1_500_000;
+/// A search answer; the makers' are a few hundred kB at most.
+const MAX_JSON_BYTES: usize = 5_000_000;
 /// All of one picture's reading, close to the request timeout.
 const IMAGE_TOTAL: std::time::Duration = std::time::Duration::from_secs(12);
 
@@ -67,14 +72,65 @@ fn data_uri(bytes: &[u8]) -> Option<String> {
     Some(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 
+/// No answer, so whether there is a picture is still not known: offline mode,
+/// no network, or a site that is down.
+#[derive(Debug)]
+pub struct Unreached;
+
+/// A picture as a data URI, or `None` when the sites answered and have none.
+pub type Lookup = Result<Option<String>, Unreached>;
+
+/// The client of one lookup, which notes when a site gave no answer.
+struct Web {
+    client: reqwest::blocking::Client,
+    unreached: Cell<bool>,
+}
+
+impl Web {
+    fn new() -> Result<Self, Unreached> {
+        crate::net::allowed().map_err(|_| Unreached)?;
+        let client = client_builder().build().map_err(|_| Unreached)?;
+        Ok(Self { client, unreached: Cell::new(false) })
+    }
+
+    fn get(&self, url: impl reqwest::IntoUrl) -> RequestBuilder {
+        self.client.get(url)
+    }
+
+    /// The answer, if it is a good one.
+    fn send(&self, request: RequestBuilder) -> Option<Response> {
+        let response = request.send().ok();
+        let busy = |status: reqwest::StatusCode| status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS;
+        if response.as_ref().is_none_or(|response| busy(response.status())) {
+            self.unreached.set(true);
+        }
+        response.filter(|response| response.status().is_success())
+    }
+
+    fn json(&self, request: RequestBuilder) -> Option<serde_json::Value> {
+        let response = self.send(request)?;
+        let declared = response.content_length();
+        serde_json::from_slice(&read_capped(response, declared, MAX_JSON_BYTES, IMAGE_TOTAL).ok()?).ok()
+    }
+
+    /// What a lookup found. Nothing found counts only if every site answered.
+    fn outcome(&self, found: Option<String>) -> Lookup {
+        if found.is_none() && self.unreached.get() {
+            return Err(Unreached);
+        }
+        Ok(found)
+    }
+}
+
 /// One picture from an address the product database names, as a data URI.
 /// Only https, only when the network may be used, and no bigger than
 /// `MAX_BYTES`.
-pub fn download(url: &str) -> Option<String> {
+pub fn download(url: &str) -> Lookup {
     if !url.starts_with("https://") {
-        return None;
+        return Ok(None);
     }
-    download_image(&client()?, url)
+    let web = Web::new()?;
+    web.outcome(download_image(&web, url))
 }
 
 fn https_image(value: Option<&str>) -> Option<String> {
@@ -86,7 +142,7 @@ fn https_image(value: Option<&str>) -> Option<String> {
     }
 }
 
-fn commons_candidates(client: &reqwest::blocking::Client, query: &str) -> Vec<String> {
+fn commons_candidates(client: &Web, query: &str) -> Vec<String> {
     let Ok(url) = reqwest::Url::parse_with_params(
         "https://commons.wikimedia.org/w/api.php",
         &[
@@ -103,13 +159,7 @@ fn commons_candidates(client: &reqwest::blocking::Client, query: &str) -> Vec<St
     ) else {
         return Vec::new();
     };
-    let Ok(response) = client.get(url).send() else {
-        return Vec::new();
-    };
-    if !response.status().is_success() {
-        return Vec::new();
-    }
-    let Ok(body) = response.json::<serde_json::Value>() else {
+    let Some(body) = client.json(client.get(url)) else {
         return Vec::new();
     };
     let Some(pages) = body
@@ -147,7 +197,7 @@ fn commons_candidates(client: &reqwest::blocking::Client, query: &str) -> Vec<St
     urls
 }
 
-fn wikipedia_candidates(client: &reqwest::blocking::Client, query: &str) -> Vec<String> {
+fn wikipedia_candidates(client: &Web, query: &str) -> Vec<String> {
     let Ok(url) = reqwest::Url::parse_with_params(
         "https://en.wikipedia.org/w/api.php",
         &[
@@ -160,13 +210,7 @@ fn wikipedia_candidates(client: &reqwest::blocking::Client, query: &str) -> Vec<
     ) else {
         return Vec::new();
     };
-    let Ok(response) = client.get(url).send() else {
-        return Vec::new();
-    };
-    if !response.status().is_success() {
-        return Vec::new();
-    }
-    let Ok(body) = response.json::<serde_json::Value>() else {
+    let Some(body) = client.json(client.get(url)) else {
         return Vec::new();
     };
     let Some(hits) = body.pointer("/query/search").and_then(|value| value.as_array()) else {
@@ -182,7 +226,7 @@ fn wikipedia_candidates(client: &reqwest::blocking::Client, query: &str) -> Vec<
     urls
 }
 
-fn summary_thumbnail(client: &reqwest::blocking::Client, title: &str) -> Vec<String> {
+fn summary_thumbnail(client: &Web, title: &str) -> Vec<String> {
     let Ok(mut url) = reqwest::Url::parse("https://en.wikipedia.org/api/rest_v1/page/summary/x")
     else {
         return Vec::new();
@@ -195,13 +239,7 @@ fn summary_thumbnail(client: &reqwest::blocking::Client, title: &str) -> Vec<Str
         segments.pop();
         segments.push(title);
     }
-    let Ok(response) = client.get(url).send() else {
-        return Vec::new();
-    };
-    if !response.status().is_success() {
-        return Vec::new();
-    }
-    let Ok(body) = response.json::<serde_json::Value>() else {
+    let Some(body) = client.json(client.get(url)) else {
         return Vec::new();
     };
     if body.get("type").and_then(|value| value.as_str()) == Some("disambiguation") {
@@ -247,18 +285,10 @@ pub(crate) fn read_capped(mut source: impl std::io::Read, declared: Option<u64>,
     }
 }
 
-fn download_image(client: &reqwest::blocking::Client, url: &str) -> Option<String> {
-    let response = client.get(url).send().ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
+fn download_image(client: &Web, url: &str) -> Option<String> {
+    let response = client.send(client.get(url))?;
     let declared = response.content_length();
     data_uri(&read_capped(response, declared, MAX_BYTES, IMAGE_TOTAL).ok()?)
-}
-
-fn client() -> Option<reqwest::blocking::Client> {
-    crate::net::allowed().ok()?;
-    client_builder().build().ok()
 }
 
 fn client_builder() -> reqwest::blocking::ClientBuilder {
@@ -318,7 +348,7 @@ fn redirect_ok(previous: &[reqwest::Url], next: &reqwest::Url) -> bool {
     site_of(first).is_some_and(|site| under(&[&site]))
 }
 
-fn first_image(client: &reqwest::blocking::Client, urls: Vec<String>) -> Option<String> {
+fn first_image(client: &Web, urls: Vec<String>) -> Option<String> {
     for url in urls {
         if let Some(uri) = download_image(client, &url) {
             return Some(uri);
@@ -328,19 +358,16 @@ fn first_image(client: &reqwest::blocking::Client, urls: Vec<String>) -> Option<
 }
 
 fn model_tokens(model: &str) -> Vec<String> {
-    model
-        .to_ascii_lowercase()
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|word| !word.is_empty())
+    words(model)
+        .into_iter()
         .filter(|word| word.len() >= 2 || word.chars().all(|c| c.is_ascii_digit()))
         .filter(|word| {
             !matches!(
-                *word,
+                word.as_str(),
                 "device" | "mouse" | "keyboard" | "headset" | "speaker" | "gamepad" | "wireless"
                     | "bluetooth"
             )
         })
-        .map(str::to_string)
         .collect()
 }
 
@@ -363,11 +390,8 @@ fn host_allowed(url: &str, suffixes: &[&str]) -> bool {
     suffixes.iter().any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
 }
 
-fn read_text(response: reqwest::blocking::Response) -> Option<String> {
+fn read_text(response: Response) -> Option<String> {
     use std::io::Read;
-    if !response.status().is_success() {
-        return None;
-    }
     let mut bytes = Vec::new();
     let mut chunk = [0_u8; 8192];
     let mut response = response;
@@ -384,15 +408,15 @@ fn read_text(response: reqwest::blocking::Response) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-fn get_text(client: &reqwest::blocking::Client, url: &str, referer: Option<&str>) -> Option<String> {
+fn get_text(client: &Web, url: &str, referer: Option<&str>) -> Option<String> {
     let mut request = client.get(url);
     if let Some(referer) = referer {
         request = request.header(reqwest::header::REFERER, referer);
     }
-    read_text(request.send().ok()?)
+    read_text(client.send(request)?)
 }
 
-fn razer_image(client: &reqwest::blocking::Client, model: &str) -> Option<String> {
+fn razer_image(client: &Web, model: &str) -> Option<String> {
     let home = get_text(client, "https://www.razer.com/", None)?;
     let api_key = between(&home, "\"algoliaApiKey\":\"", '"')?;
     let app_id = between(&home, "\"algoliaApplicationId\":\"", '"')?;
@@ -401,15 +425,14 @@ fn razer_image(client: &reqwest::blocking::Client, model: &str) -> Option<String
     let endpoint = format!(
         "https://{app_id}-dsn.algolia.net/1/indexes/{site}AlgoliaProductIndex/query"
     );
-    let response = client
+    let search = client
+        .client
         .post(endpoint)
         .header(reqwest::header::REFERER, "https://www.razer.com/")
         .header("X-Algolia-Application-Id", app_id)
         .header("X-Algolia-API-Key", api_key)
-        .json(&serde_json::json!({ "query": model, "hitsPerPage": 8 }))
-        .send()
-        .ok()?;
-    let body: serde_json::Value = response.json().ok()?;
+        .json(&serde_json::json!({ "query": model, "hitsPerPage": 8 }));
+    let body = client.json(search)?;
     let hits = body.get("hits")?.as_array()?;
     let page = hits.iter().find_map(|hit| {
         let name = hit.get("Name_en_us")?.as_str()?;
@@ -452,7 +475,7 @@ fn logitech_asset_score(path: &str, tokens: &[String]) -> i32 {
     score
 }
 
-fn logitech_image(client: &reqwest::blocking::Client, model: &str) -> Option<String> {
+fn logitech_image(client: &Web, model: &str) -> Option<String> {
     let tokens = model_tokens(model);
     let sitemap = get_text(client, "https://www.logitechg.com/sitemap.xml", None)?;
     let mut pages: Vec<&str> = sitemap
@@ -487,7 +510,7 @@ fn logitech_image(client: &reqwest::blocking::Client, model: &str) -> Option<Str
     download_image(client, &image)
 }
 
-fn soundcore_image(client: &reqwest::blocking::Client, model: &str) -> Option<String> {
+fn soundcore_image(client: &Web, model: &str) -> Option<String> {
     let tokens = model_tokens(model);
     let url = reqwest::Url::parse_with_params("https://www.soundcore.com/search", &[("q", model)]).ok()?;
     let html = get_text(client, url.as_str(), Some("https://www.soundcore.com/"))?;
@@ -649,13 +672,13 @@ fn sized(url: &str) -> String {
     url.to_string()
 }
 
-fn shopify_image(client: &reqwest::blocking::Client, host: &str, model: &str, tokens: &[String]) -> Option<String> {
+fn shopify_image(client: &Web, host: &str, model: &str, tokens: &[String]) -> Option<String> {
     let url = reqwest::Url::parse_with_params(
         &format!("https://{host}/search/suggest.json"),
         &[("q", model), ("resources[type]", "product"), ("resources[limit]", "10")],
     )
     .ok()?;
-    let body: serde_json::Value = client.get(url).send().ok()?.json().ok()?;
+    let body = client.json(client.get(url))?;
     let products = body.pointer("/resources/results/products")?.as_array()?;
     let (_, image) = products
         .iter()
@@ -731,7 +754,7 @@ fn gallery_image(html: &str, marker: &str, image_hosts: &[&str], tokens: &[Strin
 }
 
 fn sitemap_image(
-    client: &reqwest::blocking::Client,
+    client: &Web,
     sitemap: &str,
     page_path: &str,
     image_hosts: &[&str],
@@ -757,7 +780,7 @@ fn sitemap_image(
     download_image(client, &sized(&image))
 }
 
-fn catalog_image(client: &reqwest::blocking::Client, brand: &str, model: &str) -> Option<String> {
+fn catalog_image(client: &Web, brand: &str, model: &str) -> Option<String> {
     let key = brand_key(brand);
     let (_, catalog) = CATALOGS.iter().find(|(name, _)| *name == key)?;
     let tokens = distinguishing_tokens(brand, model);
@@ -778,15 +801,17 @@ fn between<'a>(text: &'a str, start: &str, end: char) -> Option<&'a str> {
     Some(&rest[..stop])
 }
 
-pub fn lookup(brand: &str, model: &str) -> Option<String> {
-    searchable_query(brand, model)?;
-    let client = client()?;
-    match brand.trim().to_ascii_lowercase().as_str() {
+pub fn lookup(brand: &str, model: &str) -> Lookup {
+    if searchable_query(brand, model).is_none() {
+        return Ok(None);
+    }
+    let client = Web::new()?;
+    client.outcome(match brand.trim().to_ascii_lowercase().as_str() {
         "razer" => razer_image(&client, model),
         "logitech" | "logitech g" => logitech_image(&client, model),
         "soundcore" | "anker" => soundcore_image(&client, model),
         _ => catalog_image(&client, brand, model),
-    }
+    })
 }
 
 fn logo_query(brand: &str) -> Option<String> {
@@ -795,12 +820,14 @@ fn logo_query(brand: &str) -> Option<String> {
 }
 
 /// A mark for a brand that is not in the bundled logo set.
-pub fn lookup_logo(brand: &str) -> Option<String> {
-    let query = logo_query(brand)?;
-    let client = client()?;
+pub fn lookup_logo(brand: &str) -> Lookup {
+    let Some(query) = logo_query(brand) else {
+        return Ok(None);
+    };
+    let client = Web::new()?;
     let mut urls = commons_candidates(&client, &query);
     urls.extend(wikipedia_candidates(&client, &query));
-    first_image(&client, urls)
+    client.outcome(first_image(&client, urls))
 }
 
 #[cfg(test)]
@@ -947,6 +974,31 @@ mod tests {
     }
 
     #[test]
+    fn a_site_that_gives_no_answer_is_not_a_site_without_a_picture() {
+        use std::io::{Read, Write};
+        // One answer per address; nothing listens once it is given.
+        let answers = |status: &'static str| {
+            let site = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/", site.local_addr().unwrap());
+            std::thread::spawn(move || {
+                let (mut stream, _) = site.accept().unwrap();
+                let _ = stream.read(&mut [0; 1024]);
+                let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            });
+            url
+        };
+        let ask = |url: &str| {
+            let web = Web { client: client_builder().no_proxy().build().unwrap(), unreached: Cell::new(false) };
+            web.outcome(download_image(&web, url))
+        };
+        assert!(matches!(ask(&answers("404 Not Found")), Ok(None)));
+        assert!(ask(&answers("503 Service Unavailable")).is_err());
+        assert!(ask(&answers("429 Too Many Requests")).is_err());
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        assert!(ask(&format!("http://{closed}/")).is_err());
+    }
+
+    #[test]
     fn a_picture_address_on_http_is_read_as_https() {
         let page = |url: &str| format!(r#"<meta property="og:image" content="{url}"/>"#);
         assert_eq!(og_image(&page("http://a.ctfassets.net/x.png")).as_deref(), Some("https://a.ctfassets.net/x.png"));
@@ -1077,7 +1129,7 @@ mod tests {
             ("Turtle Beach", "Stealth Pro"),
             ("Corsair", "Corsair Wireless Headset"),
         ] {
-            let found = lookup(brand, model);
+            let found = lookup(brand, model).ok().flatten();
             println!("{brand:12} {model:32} {}", found.as_deref().map_or("-".into(), |u| format!("{} bytes", u.len())));
         }
     }

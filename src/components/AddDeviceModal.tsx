@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useDialog } from "../hooks/useDialog";
 import { BrandLogo } from "./BrandLogo";
 import type { CandidateValue, DeviceCandidate, DeviceReading, LearnedDevice } from "../lib/bridge";
+import type { CardKeys } from "../lib/cardKeys";
 import {
   addLearnedDevice,
   deviceReportCanSend,
@@ -22,7 +23,8 @@ interface AddDeviceModalProps {
   logoFor: (name: string) => string | undefined;
   onPickLogo: (name: string) => Promise<void>;
   onClearLogo: (name: string) => Promise<void>;
-  onRenameLogo: (fromName: string, toName: string) => Promise<void>;
+  /** `keys`: the card's old and new ones, when the name changed them. */
+  onRename: (fromName: string, toName: string, keys: [CardKeys, CardKeys] | null) => Promise<void>;
 }
 
 function deviceKey(candidate: DeviceCandidate, value: CandidateValue) {
@@ -66,7 +68,7 @@ export function AddDeviceModal({
   logoFor,
   onPickLogo,
   onClearLogo,
-  onRenameLogo,
+  onRename,
 }: AddDeviceModalProps) {
   const { t } = useTranslation();
   const [scanning, setScanning] = useState(false);
@@ -83,6 +85,8 @@ export function AddDeviceModal({
   // after the exact text that would be sent has been shown and accepted.
   const [canShare, setCanShare] = useState(false);
   const [sharing, setSharing] = useState<{ id: string; preview: string } | null>(null);
+  /** Why the candidate or the taught device with this id was not saved. */
+  const [saveError, setSaveError] = useState<{ id: string; text: string } | null>(null);
   const [shareResult, setShareResult] = useState<{ id: string; ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
@@ -148,9 +152,21 @@ export function AddDeviceModal({
     }
   };
 
+  const save = useCallback(async (id: string, device: LearnedDevice) => {
+    setSaveError(null);
+    try {
+      const saved = await addLearnedDevice(device);
+      setAdded(saved.devices);
+      return saved;
+    } catch (error) {
+      setSaveError({ id, text: t("deviceSaveFailed", { error: String(error) }) });
+      return null;
+    }
+  }, [t]);
+
   const add = useCallback(
     async (candidate: DeviceCandidate, value: CandidateValue) => {
-      const list = await addLearnedDevice({
+      const saved = await save(candidate.id, {
         id: deviceKey(candidate, value),
         name: (names[candidate.id] ?? candidate.name).trim() || candidate.name,
         vendorId: candidate.vendorId,
@@ -162,24 +178,24 @@ export function AddDeviceModal({
         byteOffset: value.byteOffset,
         maxValue: 100,
       });
-      if (list) setAdded(list);
+      if (!saved) return;
       setCandidates((current) =>
         current.map((item) => (item.id === candidate.id ? { ...item, added: true } : item)),
       );
       void requestRefresh();
     },
-    [names],
+    [names, save],
   );
 
   const rename = useCallback(async (device: LearnedDevice, name: string) => {
     const trimmed = name.trim();
     if (!trimmed || trimmed === device.name) return;
     // The backend upserts by id, so re-adding with a new name renames it.
-    const list = await addLearnedDevice({ ...device, name: trimmed });
-    if (list) setAdded(list);
-    await onRenameLogo(device.name, trimmed);
+    const saved = await save(device.id, { ...device, name: trimmed });
+    if (!saved) return;
+    await onRename(device.name, trimmed, saved.renamed);
     void requestRefresh();
-  }, [onRenameLogo]);
+  }, [onRename, save]);
 
   const drop = useCallback(async (id: string) => {
     const list = await removeLearnedDevice(id);
@@ -366,6 +382,9 @@ export function AddDeviceModal({
                 >
                   {candidate.added ? t("alreadyAdded") : t("add")}
                 </button>
+                {saveError?.id === candidate.id ? (
+                  <p className="mt-2 text-xs text-red-400" role="alert">{saveError.text}</p>
+                ) : null}
               </section>
             );
           })}
@@ -417,6 +436,9 @@ export function AddDeviceModal({
                   </button>
                 </div>
               ))}
+              {added.some((device) => device.id === saveError?.id) ? (
+                <p className="mt-2 text-xs text-red-400" role="alert">{saveError?.text}</p>
+              ) : null}
               {sharing ? (
                 <div className="mt-2 rounded-lg border border-accent/30 bg-black/20 p-2.5" role="group" aria-label={t("shareTitle")}>
                   <p className="text-xs text-neutral-200">{t("shareTitle")}</p>
