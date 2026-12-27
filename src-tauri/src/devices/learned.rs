@@ -15,10 +15,12 @@ use crate::now_ms;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 const STORE_FILE: &str = "devices.json";
 const REPORT_MAX: usize = 64;
+const MAX_TAUGHT: usize = 128;
 /// A state of charge moves. Nothing says how fast, so the window is generous:
 /// a keyboard resting at 92% through a working day is ordinary. A vendor report
 /// that has not changed one bit in six hours of polling is not a measurement —
@@ -166,7 +168,7 @@ fn load_from_disk() -> Vec<LearnedDevice> {
     };
     let mut devices: Vec<LearnedDevice> = serde_json::from_str(&raw).unwrap_or_default();
     devices.retain(|device| device.validate().is_ok());
-    devices.truncate(128);
+    devices.truncate(MAX_TAUGHT);
     devices
 }
 
@@ -215,10 +217,31 @@ fn set_remote_logged(devices: Vec<LearnedDevice>, log: impl Fn(&str)) {
 }
 
 /// Adding the same location twice just updates the name.
-pub fn add(mut device: LearnedDevice) -> Result<Vec<LearnedDevice>, String> {
-    device.validate()?;
+pub fn add(device: LearnedDevice) -> Result<Vec<LearnedDevice>, String> {
+    add_all(vec![device])
+}
+
+/// Adds all of them, or none when one is refused.
+pub(crate) fn add_all(devices: Vec<LearnedDevice>) -> Result<Vec<LearnedDevice>, String> {
     let mut list = cache().lock().map_err(|_| "device list is poisoned")?;
-    let mut next = list.clone();
+    if !devices.is_empty() {
+        let next = with_added(&list, devices)?;
+        save_to_disk(&next)?;
+        *list = next;
+    }
+    Ok(list.clone())
+}
+
+fn with_added(list: &[LearnedDevice], devices: Vec<LearnedDevice>) -> Result<Vec<LearnedDevice>, String> {
+    let mut next = list.to_vec();
+    for device in devices {
+        put(&mut next, device)?;
+    }
+    Ok(next)
+}
+
+fn put(next: &mut Vec<LearnedDevice>, mut device: LearnedDevice) -> Result<(), String> {
+    device.validate()?;
     match next.iter_mut().find(|existing| existing.id == device.id) {
         Some(existing) => {
             // Telemetry evidence belongs to the hardware observations, never
@@ -229,7 +252,7 @@ pub fn add(mut device: LearnedDevice) -> Result<Vec<LearnedDevice>, String> {
             *existing = device;
         }
         None => {
-            if next.len() >= 128 {
+            if next.len() >= MAX_TAUGHT {
                 return Err("Too many taught devices".into());
             }
             device.last_payload = None;
@@ -238,9 +261,7 @@ pub fn add(mut device: LearnedDevice) -> Result<Vec<LearnedDevice>, String> {
             next.push(device);
         }
     }
-    save_to_disk(&next)?;
-    *list = next.clone();
-    Ok(next)
+    Ok(())
 }
 
 pub fn remove(id: &str) -> Result<Vec<LearnedDevice>, String> {
@@ -284,7 +305,11 @@ fn note_observation(id: &str, payload: &[u8]) -> bool {
         .map_or(0, |since| now.saturating_sub(since));
     let verified = device.polls < STALE_AFTER_POLLS || unchanged_for < STALE_AFTER_MS;
 
-    if changed {
+    // A live report changes at nearly every poll. A written one that is hours
+    // old does no harm: the next read differs from it, and that is a change too.
+    static WRITTEN_MS: AtomicU64 = AtomicU64::new(0);
+    if changed && crate::store::records_due(WRITTEN_MS.load(Ordering::Relaxed), now) {
+        WRITTEN_MS.store(now, Ordering::Relaxed);
         let snapshot = list.clone();
         drop(list);
         let _ = save_to_disk(&snapshot);
@@ -471,6 +496,24 @@ mod tests {
         assert_eq!((old.identity.as_str(), old.history_key.as_str()), ("Rampage Rampage Desk", "model:rampage:rampagedesk"));
         let new = keys("Masa Klavyesi");
         assert_eq!((new.identity.as_str(), new.history_key.as_str()), ("Masa Masa Klavyesi", "model:masa:masaklavyesi"));
+    }
+
+    #[test]
+    fn devices_are_added_all_or_none() {
+        let at = |offset: usize| LearnedDevice {
+            id: LearnedDevice::key(0x1234, 0x5678, 0xff00, 1, offset),
+            byte_offset: offset,
+            ..sample()
+        };
+        let known = LearnedDevice { last_change_ms: Some(7), ..at(2) };
+        let renamed = LearnedDevice { name: "New name".into(), ..at(2) };
+        let list = with_added(&[known], vec![renamed, at(3)]).unwrap();
+        assert_eq!((list.len(), list[0].name.as_str(), list[0].last_change_ms), (2, "New name", Some(7)));
+
+        let product = |id: u16| LearnedDevice { id: LearnedDevice::key(0x1234, id, 0xff00, 1, 2), product_id: id, ..sample() };
+        let full: Vec<_> = (0..MAX_TAUGHT as u16).map(product).collect();
+        assert!(with_added(&full, vec![product(0)]).is_ok(), "one already there needs no room");
+        assert!(with_added(&full, vec![product(9_000)]).is_err());
     }
 
     #[test]

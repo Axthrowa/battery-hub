@@ -8,7 +8,7 @@ import { useBatteryHistory } from "../hooks/useBatteryHistory";
 import { deviceRatedHours, exportCsv, levelNumber, longHistory, lowThresholdOf, systemSounds, type DeviceKind, type DeviceReading, type HistoryMonth } from "../lib/bridge";
 import { formatRuntime, remainingEstimate } from "../lib/chargeStats";
 import { levelRange } from "../lib/history";
-import { levelColor } from "./BatteryRing";
+import { levelColor } from "../lib/batteryLevel";
 import { BatteryChart } from "./BatteryTrend";
 import { CHART_STYLES } from "../i18n/resources";
 import { TrustBadge } from "./TrustBadge";

@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager};
 use tauri_plugin_notification::NotificationExt;
@@ -547,10 +548,16 @@ fn quiet_now(shared: &Shared) -> bool {
     in_quiet_hours(alerts.quiet_from, alerts.quiet_to, minutes)
 }
 
-/// Snooze: alert toasts wait until this time (ms since the epoch); a device
-/// about to stop still gets the small silent warning games get.
+/// What is left of a snooze. Not by the wall clock: setting that back would
+/// keep the alerts away for longer than was asked.
+fn snooze_left(until: Option<Instant>, now: Instant) -> Option<Duration> {
+    until?.checked_duration_since(now).filter(|left| !left.is_zero())
+}
+
+/// Snooze: alert toasts wait; a device about to stop still gets the small
+/// silent warning games get.
 pub(crate) fn snoozed(shared: &Shared) -> bool {
-    shared.snooze_until.load(Ordering::Relaxed) > now_ms()
+    snooze_left(*shared.snooze_until.locked(), Instant::now()).is_some()
 }
 
 /// Alerts wait: a full-screen game, or a snooze.
@@ -561,15 +568,16 @@ pub(crate) fn held(shared: &Shared) -> bool {
 /// `minutes` from now, at most a day; 0 ends the snooze. Returns the end.
 #[tauri::command]
 pub(crate) fn snooze_alerts(state: tauri::State<'_, std::sync::Arc<Shared>>, minutes: u32) -> u64 {
-    let until = if minutes == 0 { 0 } else { now_ms() + u64::from(minutes.min(24 * 60)) * 60_000 };
-    state.snooze_until.store(until, Ordering::Relaxed);
-    until
+    let length = Duration::from_secs(u64::from(minutes.min(24 * 60)) * 60);
+    *state.snooze_until.locked() = (minutes > 0).then(|| Instant::now() + length);
+    snoozed_until(state)
 }
 
+/// When the snooze ends by the clock as it is now (ms since the epoch), or 0.
 #[tauri::command]
 pub(crate) fn snoozed_until(state: tauri::State<'_, std::sync::Arc<Shared>>) -> u64 {
-    let until = state.snooze_until.load(Ordering::Relaxed);
-    if until > now_ms() { until } else { 0 }
+    let left = snooze_left(*state.snooze_until.locked(), Instant::now());
+    left.map_or(0, |left| now_ms() + left.as_millis() as u64)
 }
 
 /// Give a toast its sound, whichever kind is in force.
@@ -908,6 +916,16 @@ pub(crate) fn announce_update(app: &AppHandle, update: &updater::UpdateInfo) -> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_snooze_ends_by_itself() {
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let until = Some(now + Duration::from_secs(60));
+        assert_eq!(super::snooze_left(until, now + Duration::from_secs(20)), Some(Duration::from_secs(40)));
+        assert_eq!(super::snooze_left(until, now + Duration::from_secs(60)), None);
+        assert_eq!(super::snooze_left(None, now), None);
+    }
+
     #[test]
     fn quiet_hours_run_over_midnight() {
         use super::in_quiet_hours as q;

@@ -5,6 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
 use tauri_plugin_store::StoreExt;
@@ -22,6 +23,25 @@ const LOGOS_STORE_FILE: &str = "logos.json";
 const CARD_IMAGES_STORE_FILE: &str = "card-images.json";
 const BACKGROUNDS_STORE_FILE: &str = "backgrounds.json";
 const APP_STORE_MAX_BYTES: usize = 16 * 1024 * 1024;
+/// The settings are written once they have been left alone this long: a slider
+/// or a colour picker changes them many times a second.
+const SETTINGS_REST: Duration = Duration::from_secs(1);
+
+/// What every poll adds to (history, learned bytes) is written this often at
+/// most, and on exit, so the app all but leaves the disk alone. A crash or a
+/// power cut loses what came after the last write.
+const RECORDS_EVERY_MS: u64 = 6 * 60 * 60 * 1000;
+
+pub(crate) fn records_due(last_write_ms: u64, now_ms: u64) -> bool {
+    crate::ms_since(last_write_ms, now_ms) >= RECORDS_EVERY_MS
+}
+
+/// Opened before anything else opens it: the first to open a store sets how it saves.
+pub(crate) fn open_settings(app: &AppHandle) {
+    if let Err(err) = app.store_builder(SETTINGS_STORE_FILE).auto_save(SETTINGS_REST).build() {
+        devices::diagnostics::emit_line(&format!("[store] settings unavailable: {err}"));
+    }
+}
 
 /// The folder of the files the store plugin does not keep, made if missing.
 pub(crate) fn data_folder() -> Option<PathBuf> {
@@ -119,7 +139,10 @@ pub(crate) fn app_store_set(
     }
     let store = app.store(&file).map_err(|err| err.to_string())?;
     store.set(&key, value);
-    store.save().map_err(|err| err.to_string())?;
+    // The settings save themselves, see `SETTINGS_REST`.
+    if file != SETTINGS_STORE_FILE {
+        store.save().map_err(|err| err.to_string())?;
+    }
     crate::hud::store_changed(&app, &file);
     Ok(())
 }
@@ -374,9 +397,15 @@ pub(crate) fn flush_state(app: &AppHandle, reason: &str) -> bool {
     });
 
     store_write(app, SESSION_KEY, payload);
+    // An update ends the process without the plugin's own save at exit.
+    if let Err(err) = app.store(SETTINGS_STORE_FILE).and_then(|settings| settings.save()) {
+        devices::diagnostics::emit_line(&format!("[store] settings not saved: {err}"));
+    }
     crate::samples::save(app, &shared, now_ms(), true);
     crate::history::flush_charge_history(app, &shared);
+    devices::autolearn::flush();
     crate::hud::save_position(app);
+    devices::diagnostics::flush();
     // A quit mid-match must not leave the mouse at the game's rate. Last,
     // because it can wait on a busy mouse while Windows is shutting down.
     crate::game_profile::restore_now(app, &shared);
@@ -400,6 +429,14 @@ mod tests {
         assert!(!allowed_app_store("session.json", "lastSession"));
         assert!(!allowed_app_store("../../other.json", "settings"));
         assert!(!allowed_app_store("settings.json", "other"));
+    }
+
+    #[test]
+    fn records_are_written_a_few_times_a_day() {
+        assert!(records_due(0, RECORDS_EVERY_MS), "never written yet");
+        assert!(!records_due(1_000, 1_000 + 5 * 3_600_000));
+        assert!(records_due(1_000, 1_000 + RECORDS_EVERY_MS));
+        assert!(records_due(3_600_000, 1_000), "the clock was set back since");
     }
 
     #[test]

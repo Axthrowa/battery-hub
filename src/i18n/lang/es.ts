@@ -112,6 +112,7 @@ const es: Record<keyof typeof tr, string> = {
   gameActive: "{{game}} · {{rate}} Hz",
   gameShort: "{{device}}: quedan {{minutes}} min, partida ~{{match}} min",
   gameExeInvalid: "Solo un nombre de archivo .exe (sin ruta).",
+  gameListFull: "La lista está llena: {{max}} programas como máximo. Quite uno primero.",
   done: "Listo",
   assistant: "Asistente",
   assistantIntro: "Cuánto se puede creer cada nivel y qué se hace con los dispositivos que no se pueden leer.",

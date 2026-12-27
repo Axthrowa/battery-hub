@@ -26,8 +26,8 @@ export function saveRemembered(memory: Map<string, DeviceReading>) {
 }
 
 /** A fresh reading only moves the "last seen" time; storing that on every
- * poll rewrote the whole list every few seconds. */
-const SAVE_INTERVAL_MS = 60_000;
+ * poll rewrote the whole list every few seconds. Closing the window writes it too. */
+const SAVE_INTERVAL_MS = 60 * 60_000;
 let lastSavedAtMs = 0;
 
 /** Live cards first, then remembered ones that are no longer reported. */

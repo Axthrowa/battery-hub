@@ -62,8 +62,8 @@ export interface GameStatus {
 export const RATE_CHOICES = STANDARD_RATES.filter((hz) => hz >= 500);
 export const DPI_MIN = 50;
 export const DPI_MAX = 50_000;
-const MAX_RULES = 40;
-const MAX_IGNORED = 100;
+export const MAX_RULES = 40;
+export const MAX_IGNORED = 100;
 
 const rule = (exe: string, label: string, matchMinutes: number): GameRule => ({
   exe,
@@ -141,20 +141,22 @@ export function sanitizeGameProfiles(value: unknown): GameProfiles {
   };
 }
 
-/** A new rule for a program, unless it is already listed. A detected game
+/** A new rule for a program, unless it is already listed or the list is full. A detected game
  *  starts from the automatic profile. */
 export function withRule(profiles: GameProfiles, exe: string, fromAuto = false): GameProfiles {
+  if (profiles.rules.length >= MAX_RULES) return profiles;
   if (!validExe(exe) || profiles.rules.some((r) => r.exe.toLowerCase() === exe.toLowerCase())) return profiles;
   const added = rule(exe, exe.replace(/\.exe$/i, ""), 30);
   if (fromAuto) {
     added.rateHz = profiles.autoRateHz;
     added.dpi = profiles.autoDpi;
   }
-  return { ...profiles, rules: [...profiles.rules, added].slice(0, MAX_RULES) };
+  return { ...profiles, rules: [...profiles.rules, added] };
 }
 
-/** Mark a program as not a game, so detection leaves it alone. */
+/** Mark a program as not a game, so detection leaves it alone; a full list stays as it is. */
 export function withIgnored(profiles: GameProfiles, exe: string): GameProfiles {
+  if (profiles.ignored.length >= MAX_IGNORED) return profiles;
   if (!validExe(exe) || profiles.ignored.some((e) => e.toLowerCase() === exe.toLowerCase())) return profiles;
-  return { ...profiles, ignored: [...profiles.ignored, exe].slice(0, MAX_IGNORED) };
+  return { ...profiles, ignored: [...profiles.ignored, exe] };
 }

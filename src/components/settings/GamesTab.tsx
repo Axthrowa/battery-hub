@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSettings } from "../../context/SettingsContext";
 import { forgetDetectedGame } from "../../lib/bridge";
-import { DPI_MAX, DPI_MIN, RATE_CHOICES, dpiOrNull, validExe, withIgnored, withRule } from "../../lib/gameProfile";
+import { DPI_MAX, DPI_MIN, MAX_IGNORED, MAX_RULES, RATE_CHOICES, dpiOrNull, validExe, withIgnored, withRule } from "../../lib/gameProfile";
 import { STANDARD_RATES } from "../../lib/pollingRate";
 import type { GameProfiles, GameRule } from "../../lib/gameProfile";
 import { useGameStatus } from "../../hooks/useGameStatus";
@@ -82,19 +82,28 @@ export function GamesTab() {
   const status = useGameStatus();
   const profiles = settings.gameProfiles;
   const [draft, setDraft] = useState("");
-  const [invalid, setInvalid] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
 
   const save = (next: GameProfiles) => void update({ gameProfiles: next });
   const patch = (index: number, change: Partial<GameRule>) =>
     save({ ...profiles, rules: profiles.rules.map((rule, at) => (at === index ? { ...rule, ...change } : rule)) });
-  const remove = (index: number) => save({ ...profiles, rules: profiles.rules.filter((_, at) => at !== index) });
+  const remove = (index: number) => {
+    setProblem(null);
+    save({ ...profiles, rules: profiles.rules.filter((_, at) => at !== index) });
+  };
+  /** Whether a list has room for one more; says so when it has not. */
+  const room = (list: unknown[], max: number) => {
+    setProblem(list.length < max ? null : t("gameListFull", { max }));
+    return list.length < max;
+  };
   const add = (exe: string) => {
     const name = exe.trim();
     if (!validExe(name)) {
-      setInvalid(true);
+      setProblem(t("gameExeInvalid"));
       return;
     }
-    setInvalid(false);
+    if (!listed(name) && !room(profiles.rules, MAX_RULES)) return;
+    setProblem(null);
     setDraft("");
     save(withRule(profiles, name));
   };
@@ -158,7 +167,9 @@ export function GamesTab() {
                     <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-neutral-200">{exe}</span>
                     <button
                       type="button"
-                      onClick={() => save(withRule(profiles, exe, true))}
+                      onClick={() => {
+                        if (room(profiles.rules, MAX_RULES)) save(withRule(profiles, exe, true));
+                      }}
                       className="rounded-lg border border-accent/40 px-2 py-0.5 text-xs text-accent transition hover:border-accent"
                     >
                       {t("gameCustomize")}
@@ -166,6 +177,7 @@ export function GamesTab() {
                     <button
                       type="button"
                       onClick={() => {
+                        if (!room(profiles.ignored, MAX_IGNORED)) return;
                         save(withIgnored(profiles, exe));
                         void forgetDetectedGame(exe);
                       }}
@@ -260,9 +272,9 @@ export function GamesTab() {
           </button>
         ) : null}
       </form>
-      {invalid ? (
+      {problem ? (
         <p className="mt-1 text-xs text-red-400" role="status">
-          {t("gameExeInvalid")}
+          {problem}
         </p>
       ) : null}
       {profiles.ignored.length ? (
@@ -273,7 +285,10 @@ export function GamesTab() {
               key={exe}
               type="button"
               title={t("gameUnignore")}
-              onClick={() => save({ ...profiles, ignored: profiles.ignored.filter((e) => e !== exe) })}
+              onClick={() => {
+                setProblem(null);
+                save({ ...profiles, ignored: profiles.ignored.filter((e) => e !== exe) });
+              }}
               className="rounded-full border border-white/10 px-2 py-0.5 font-mono text-[11px] transition hover:border-white/25"
             >
               {exe} ✕

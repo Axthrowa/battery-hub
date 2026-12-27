@@ -1,6 +1,7 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import { describe, expect, it } from "vitest";
-import { DEFAULT_GAME_PROFILES, sanitizeGameProfiles, validExe, withRule } from "./gameProfile";
+import { DEFAULT_GAME_PROFILES, sanitizeGameProfiles, MAX_IGNORED, MAX_RULES, validExe, withIgnored, withRule } from "./gameProfile";
+import type { GameProfiles } from "./gameProfile";
 
 describe("game profiles", () => {
   it("starts off, with the common competitive games listed", () => {
@@ -30,5 +31,15 @@ describe("game profiles", () => {
     expect(once).toBe(DEFAULT_GAME_PROFILES);
     const added = withRule(DEFAULT_GAME_PROFILES, "Overwatch.exe");
     expect(added.rules[added.rules.length - 1]).toEqual({ exe: "Overwatch.exe", label: "Overwatch", rateHz: 4000, dpi: null, matchMinutes: 30 });
+  });
+
+  it("leaves a full list as it is", () => {
+    const names = (count: number) => Array.from({ length: count }, (_, at) => `game${at}.exe`);
+    let full = { ...DEFAULT_GAME_PROFILES, rules: [], ignored: [] } as GameProfiles;
+    for (const exe of names(MAX_RULES)) full = withRule(full, exe);
+    for (const exe of names(MAX_IGNORED)) full = withIgnored(full, exe);
+    expect([full.rules.length, full.ignored.length]).toEqual([MAX_RULES, MAX_IGNORED]);
+    expect(withRule(full, "new.exe")).toBe(full);
+    expect(withIgnored(full, "new.exe")).toBe(full);
   });
 });

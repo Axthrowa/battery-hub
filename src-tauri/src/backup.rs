@@ -264,6 +264,28 @@ pub(crate) fn export_backup(app: AppHandle) -> Result<String, String> {
     Ok(path)
 }
 
+/// Does every write and then `last`. When one fails, the writes begun are
+/// undone, so an import never leaves half of a backup here.
+fn all_or_none<W>(
+    writes: &[W],
+    mut write: impl FnMut(&W) -> Result<(), String>,
+    undo: impl FnMut(&W),
+    last: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let mut begun = 0;
+    let outcome = writes
+        .iter()
+        .try_for_each(|item| {
+            begun += 1;
+            write(item)
+        })
+        .and_then(|()| last());
+    if outcome.is_err() {
+        writes[..begun].iter().rev().for_each(undo);
+    }
+    outcome
+}
+
 /// Restores a backup's contents, laid over what is here, except the `KEPT` settings and the
 /// `GAME_SWITCHES`; the caller reloads the window afterwards.
 /// Taught devices are added to the ones already here, each checked as if
@@ -271,21 +293,38 @@ pub(crate) fn export_backup(app: AppHandle) -> Result<String, String> {
 #[tauri::command]
 pub(crate) fn import_backup(app: AppHandle, state: State<'_, Arc<Shared>>, content: String) -> Result<(), String> {
     let parsed = parse(&content)?;
+    let mut writes = Vec::new();
     for (file, key, value) in parsed.stores {
+        let old = app.store(file).map_err(|e| e.to_string())?.get(key);
+        let here = old.as_ref().unwrap_or(&Value::Null);
+        let new = if key == "settings" { merged(here, value) } else { merged_images(key, here, &value) };
+        writes.push((file, key, old, new));
+    }
+    let put = |file: &str, key: &str, value: Option<&Value>| {
         let store = app.store(file).map_err(|e| e.to_string())?;
-        let value = if key == "settings" {
-            merged(&store.get(key).unwrap_or(Value::Null), value)
-        } else {
-            merged_images(key, &store.get(key).unwrap_or(Value::Null), &value)
-        };
-        store.set(key, value);
-        store.save().map_err(|e| e.to_string())?;
-        // The HUD keeps its own copy of the settings and the card pictures.
+        match value {
+            Some(value) => store.set(key, value.clone()),
+            None => {
+                store.delete(key);
+            }
+        }
+        store.save().map_err(|e| e.to_string())
+    };
+    let outcome = all_or_none(
+        &writes,
+        |(file, key, _, new)| put(file, key, Some(new)),
+        |(file, key, old, _)| {
+            if let Err(err) = put(file, key, old.as_ref()) {
+                crate::devices::diagnostics::emit_line(&format!("[backup] {file} not put back: {err}"));
+            }
+        },
+        || learned::add_all(parsed.devices).map(|_| ()),
+    );
+    // The HUD keeps its own copy of the settings and the card pictures.
+    for (file, ..) in &writes {
         crate::hud::store_changed(&app, file);
     }
-    for device in parsed.devices {
-        learned::add(device)?;
-    }
+    outcome?;
     crate::store::load_settings_from_store(&app, &state);
     // The window only sends what it has loaded, which is no change by then.
     state.game_signal(crate::game_profile::Signal::Settings);
@@ -294,7 +333,7 @@ pub(crate) fn import_backup(app: AppHandle, state: State<'_, Arc<Shared>>, conte
 
 #[cfg(test)]
 mod tests {
-    use super::{merged, merged_images, new_images, parse, summary, KEPT};
+    use super::{all_or_none, merged, merged_images, new_images, parse, summary, KEPT};
     use serde_json::{json, Value};
 
     /// No pictures stored here.
@@ -319,6 +358,25 @@ mod tests {
         assert_eq!(out["deviceReadOnly"], true);
         assert!(out.get("experimentalDevices").is_none() && out.get("apiEnabled").is_none());
         assert_eq!(out["theme"], "light");
+    }
+
+    #[test]
+    fn an_import_that_fails_half_way_changes_nothing() {
+        let files = std::cell::RefCell::new([1, 2, 3]);
+        let run = |fails: usize, last: Result<(), String>| {
+            let write = |at: &usize| {
+                // A failed write may have changed its file already.
+                files.borrow_mut()[*at] += 10;
+                if *at == fails { Err("disk full".to_string()) } else { Ok(()) }
+            };
+            all_or_none(&[0, 1, 2], write, |at| files.borrow_mut()[*at] -= 10, || last)
+        };
+        assert!(run(1, Ok(())).is_err());
+        assert_eq!(*files.borrow(), [1, 2, 3]);
+        assert!(run(9, Err("too many devices".into())).is_err());
+        assert_eq!(*files.borrow(), [1, 2, 3]);
+        assert!(run(9, Ok(())).is_ok());
+        assert_eq!(*files.borrow(), [11, 12, 13]);
     }
 
     #[test]

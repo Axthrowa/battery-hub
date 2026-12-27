@@ -110,6 +110,7 @@ const tr = {
   gameActive: "{{game}} · {{rate}} Hz",
   gameShort: "{{device}}: {{minutes}} dk kaldı, maç ~{{match}} dk",
   gameExeInvalid: "Yalnızca .exe dosya adı (yol olmadan).",
+  gameListFull: "Liste dolu: en fazla {{max}} program. Önce birini kaldırın.",
   done: "Bitti",
   assistant: "Yardımcı",
   assistantIntro: "Her cihazın pil seviyesine ne kadar güvenildiğini ve okunamayan cihazlar için ne yapıldığını gösterir.",
