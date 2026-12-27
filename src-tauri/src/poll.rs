@@ -70,13 +70,16 @@ fn is_logitech(device: &DeviceReading) -> bool {
 /// lower and goes by another id, which would look like a charge that finished
 /// or a second low battery.
 ///
-/// Windows may name a Bluetooth device without its maker. One that would merge
-/// with a Logitech that was `here` is that device.
 fn mark_unasked(snapshot: &mut DeviceSnapshot, here: &[DeviceReading]) {
     for device in &mut snapshot.devices {
-        device.unasked = is_logitech(device)
-            || (device.vendor_id == 0 && here.iter().any(|known| devices::same_device(known, device)));
+        device.unasked |= stands_in(device, here);
     }
+}
+
+/// Windows may name a Bluetooth device without its maker. One that would merge
+/// with a Logitech that was `here` is that device.
+fn stands_in(device: &DeviceReading, here: &[DeviceReading]) -> bool {
+    is_logitech(device) || (device.vendor_id == 0 && here.iter().any(|known| devices::same_device(known, device)))
 }
 
 /// The snapshot for whoever acts on a device coming or leaving. While Logitech
@@ -86,8 +89,8 @@ fn mark_unasked(snapshot: &mut DeviceSnapshot, here: &[DeviceReading]) {
 fn still_here(here: &mut Vec<DeviceReading>, snapshot: &DeviceSnapshot, paused: bool) -> DeviceSnapshot {
     let mut out = snapshot.clone();
     if paused {
-        out.devices.retain(|device| !(device.ok && device.unasked));
-        out.online.retain(|device| !device.unasked);
+        out.devices.retain(|device| !(device.ok && stands_in(device, here)));
+        out.online.retain(|device| !stands_in(device, here));
         out.devices.extend(here.iter().cloned());
         out.online.extend(here.iter().cloned());
     } else {
@@ -207,7 +210,7 @@ pub(crate) fn poll_loop(app: AppHandle, shared: Arc<Shared>) {
         // only stop speaking up.
         let shown = crate::notify::shown(&shared, &snapshot);
         if !charging_only {
-            notify_low_battery(&app, &shared, &crate::notify::alerting(&shared, &shown));
+            notify_low_battery(&app, &shared, &shown);
         }
         crate::samples::apply(&app, &shared, &snapshot, now_ms());
         if !charging_only && crate::store::stored_flag(&app, "autoLearnDevices", true) {
@@ -474,6 +477,19 @@ mod tests {
         };
         assert!(marked(windows.clone()));
         assert!(!marked(headset("MX Anywhere 3S", "Bluetooth")));
+    }
+
+    #[test]
+    fn what_another_maker_s_late_reader_said_last_stays_through_an_update() {
+        let razer = DeviceReading { unasked: true, ..headset("Razer BlackShark", "2.4 GHz") };
+        let mut told = Told::default();
+        told.poll(false, &[own(), razer.clone()]);
+        for _ in 0..3 {
+            assert_eq!(told.poll(true, std::slice::from_ref(&razer)), (0, 0, 0), "it did not leave");
+        }
+        let mut snapshot = snapshot_of(vec![razer]);
+        mark_unasked(&mut snapshot, &[]);
+        assert!(!can_alert_for(&snapshot.devices[0]), "and is still only remembered");
     }
 
     #[test]

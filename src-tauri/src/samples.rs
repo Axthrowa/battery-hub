@@ -142,7 +142,7 @@ impl SampleLog {
             Some(last) => {
                 last.1 != percent
                     || last.charging() != charging
-                    || now_ms.saturating_sub(last.ms()) >= HEARTBEAT_MS
+                    || crate::ms_since(last.ms(), now_ms) >= HEARTBEAT_MS
             }
         };
         if due {
@@ -165,6 +165,26 @@ impl SampleLog {
 
     pub(crate) fn all(&self) -> &HashMap<String, Vec<Sample>> {
         &self.devices
+    }
+
+    /// Put a device's record under its new key, with what is already there.
+    pub(crate) fn rename(&mut self, from: &str, to: &str) {
+        if from == to {
+            return;
+        }
+        if let Some(mut old) = self.devices.remove(from) {
+            let list = self.devices.entry(to.to_string()).or_default();
+            list.append(&mut old);
+            list.sort_by_key(|sample| sample.0);
+            self.dirty = true;
+        }
+        if let Some(mut old) = self.days.remove(from) {
+            let list = self.days.entry(to.to_string()).or_default();
+            list.append(&mut old);
+            list.sort_by_key(|day| day.0);
+            list.dedup_by_key(|day| day.0);
+            self.dirty = true;
+        }
     }
 
     fn note_day(&mut self, key: &str, day: i64, percent: u8, health: Option<u8>) {
@@ -296,7 +316,7 @@ pub(crate) fn load(app: &AppHandle, shared: &Shared, now_ms: u64) {
 /// Write the history if it changed, now or once `SAVE_EVERY_MS` has passed.
 pub(crate) fn save(app: &AppHandle, shared: &Shared, now_ms: u64, force: bool) {
     let mut log = shared.samples.locked();
-    if !log.dirty || (!force && now_ms.saturating_sub(log.saved_ms) < SAVE_EVERY_MS) {
+    if !log.dirty || (!force && crate::ms_since(log.saved_ms, now_ms) < SAVE_EVERY_MS) {
         return;
     }
     let Ok(value) = serde_json::to_value(&log.devices) else {
@@ -512,6 +532,22 @@ mod tests {
         commit_save(&mut log, 20, true);
         assert!(log.dirty);
         assert_eq!(log.saved_ms, 20);
+    }
+
+    #[test]
+    fn a_renamed_device_keeps_its_samples_in_order() {
+        let mut log = SampleLog::default();
+        log.record("old", 60, false, 1_000);
+        log.record("new", 50, false, 9_000);
+        log.record("old", 55, false, 5_000);
+        log.note_day("old", 739_000, 60, None);
+        log.rename("old", "new");
+        let levels: Vec<u8> = log.since("new", 0).iter().map(|sample| sample.1).collect();
+        assert_eq!(levels, [60, 55, 50]);
+        assert!(log.since("old", 0).is_empty());
+        assert_eq!(log.months("new").len(), 1);
+        log.rename("new", "new");
+        assert_eq!(log.since("new", 0).len(), 3);
     }
 
     #[test]

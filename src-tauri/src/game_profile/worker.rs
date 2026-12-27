@@ -94,6 +94,12 @@ pub(crate) fn effective_rules(settings: &GameProfileSettings, detected: &[String
     rules
 }
 
+/// The rule of the game in front. By name, not by the place `step` found it at:
+/// the list may have changed in the seconds since the game came to the front.
+pub(crate) fn front_rule(rules: &[GameRule], front: Option<&str>) -> Option<GameRule> {
+    rules.get(rule_for(rules, front?)?).cloned()
+}
+
 /// Whether to try the saved restores now: a setting may be what had them
 /// refused. Not with every poll: by then they could overwrite what the user
 /// has set in G HUB or Synapse meanwhile.
@@ -180,9 +186,13 @@ fn run(app: AppHandle, shared: Arc<Shared>, rx: Receiver<Signal>, exits: Sender<
             Some(Signal::Settings) | None => Input::Tick,
         };
         match step(&mut phase, input, &rules, now_ms()) {
-            Action::Enter { pid, rule } => {
+            Action::Enter { pid, .. } => {
+                let front = shared.game_status.locked().last_foreground.clone();
+                let Some(rule) = front_rule(&rules, front.as_deref()) else {
+                    phase = Phase::Desktop;
+                    continue;
+                };
                 watch_exit(pid, exits.clone());
-                let rule = rules[rule].clone();
                 let carried = running.take().map(|game| game.before);
                 running = Some(enter(&app, &shared, rule, carried));
             }

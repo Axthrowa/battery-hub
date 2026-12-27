@@ -71,7 +71,6 @@ const APP_COMMANDS: &[&str] = &[
     "lookup_brand_logo",
     "show_dashboard",
     "open_dashboard_settings",
-    "open_device_settings",
     "take_pending_device_settings",
     "firmware_status",
     "start_firmware_update",
@@ -102,7 +101,6 @@ const APP_COMMANDS: &[&str] = &[
     "game_profile_status",
     "forget_detected_game",
     "set_hud",
-    "set_tray_devices",
 ];
 
 /// The charge thresholds live in `charge-rules.json` so that

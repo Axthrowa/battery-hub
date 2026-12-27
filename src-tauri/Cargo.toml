@@ -1,6 +1,6 @@
 [package]
 name = "battery-hub"
-version = "0.7.0"
+version = "0.7.1"
 description = "Battery Hub — multi-brand wireless battery monitor (Razer, Logitech, Ajazz, Soundcore)"
 authors = ["AxthrowA"]
 publish = false
@@ -39,7 +39,7 @@ tauri-plugin-updater = { version = "2.12", default-features = false, features = 
 tauri-plugin-global-shortcut = "2"
 # Local time for the evening charge reminder and the CSV export.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "native-tls", "json", "charset", "multipart", "form"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "native-tls", "json", "form"] }
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -91,8 +91,8 @@ windows-collections = "0.2"
 windows-numerics = "0.2"
 # The COM interface macro (IPolicyConfig in audio.rs) names this crate directly.
 windows-core = "0.61"
-# The WebView2 interfaces wry already uses, to ask the HUD's WebView for less
-# memory. They are on windows-core 0.62, so that version comes in renamed.
+# The WebView2 interfaces wry already uses, to ask the tray card's WebView for
+# less memory. They are on windows-core 0.62, so that version comes in renamed.
 webview2-com = "0.39.1"
 windows-core-62 = { package = "windows-core", version = "0.62" }
 

@@ -113,7 +113,7 @@ struct Shared {
     /// Endpoint keys that already fired a charge-complete toast.
     full_charge_notified: Mutex<HashSet<String>>,
     /// Completions waiting briefly for Windows notifications to be enabled.
-    full_charge_pending: Mutex<HashMap<String, u64>>,
+    full_charge_pending: Mutex<HashMap<String, notify::FullWait>>,
     /// Highest level each endpoint reached on the cable, and when it got there.
     charge_watch: Mutex<HashMap<String, ChargeWatch>>,
     /// Last valid level in the immediately preceding completed snapshot. This
@@ -242,6 +242,12 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// How long ago `then` was. A clock set back since makes it long ago, so that a
+/// wait ends instead of lasting until the clock has caught up.
+fn ms_since(then: u64, now: u64) -> u64 {
+    now.checked_sub(then).unwrap_or(u64::MAX)
+}
+
 /// True only for the launch the device-arrival task makes (see
 /// `scripts/device-trigger`). That instance exists to watch one receiver and is
 /// meant to exit with it, because a scheduled task starts it again on the next
@@ -252,7 +258,6 @@ fn launched_for_dongle() -> bool {
     std::env::args().any(|arg| arg == ARG_REQUIRE_DONGLE)
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// wry's own WebView2 defaults (no mini menu, no SmartScreen, autoplay for
 /// alert sounds), spelled out because passing any arguments replaces them.
 /// Then less memory and disk: every window (dashboard, HUD, tray card) shares
@@ -280,6 +285,8 @@ fn with_browser_args(mut context: tauri::Context) -> tauri::Context {
 }
 
 pub fn run() {
+    devices::diagnostics::log_panics();
+
     // `--json`: print every device's state once and exit, for scripts.
     if std::env::args().any(|arg| arg == ARG_JSON) {
         std::process::exit(cli::print_json());
@@ -372,7 +379,6 @@ pub fn run() {
             commands::lookup_brand_logo,
             commands::show_dashboard,
             commands::open_dashboard_settings,
-            commands::open_device_settings,
             commands::take_pending_device_settings,
             firmware::firmware_status,
             firmware::start_firmware_update,
@@ -402,8 +408,7 @@ pub fn run() {
             commands::set_game_profiles,
             commands::game_profile_status,
             commands::forget_detected_game,
-            hud::set_hud,
-            tray::set_tray_devices
+            hud::set_hud
         ])
         .on_window_event(|window, event| {
             if window.label() == TRAY_CARD_LABEL {
@@ -453,6 +458,11 @@ pub fn run() {
             // Asked for before the first line of this start is logged: the log
             // starts anew with this install's first salt.
             let _ = public_id::first_salt();
+
+            // Before the first of them is opened.
+            if let Ok(folder) = app.path().app_data_dir() {
+                store::guard_files(&folder);
+            }
 
             #[cfg(desktop)]
             {

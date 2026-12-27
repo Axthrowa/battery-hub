@@ -153,23 +153,28 @@ pub(crate) fn export_csv(app: AppHandle, state: State<'_, Arc<Shared>>, key: Opt
     let only = key.as_deref();
     let history_text = history_csv(state.samples.locked().all(), &names, only);
     let charges_text = charges_csv(&state.charge_history.locked(), &names, only);
+    let history_path = to_desktop(&app, "battery-hub-history", "csv", &history_text)?;
+    let charges_path = to_desktop(&app, "battery-hub-charges", "csv", &charges_text)?;
+    show_in_explorer(&history_path);
+    Ok(vec![history_path, charges_path])
+}
+
+/// Write `<name>-<seconds>.<ending>` to the desktop, or to Documents without
+/// one, and return its path.
+pub(crate) fn to_desktop(app: &AppHandle, name: &str, ending: &str, text: &str) -> Result<String, String> {
     let dir = app
         .path()
         .desktop_dir()
         .or_else(|_| app.path().document_dir())
         .map_err(|e| e.to_string())?;
-    let stamp = now_ms() / 1000;
-    let history_path = dir.join(format!("battery-hub-history-{stamp}.csv"));
-    let charges_path = dir.join(format!("battery-hub-charges-{stamp}.csv"));
-    std::fs::write(&history_path, history_text).map_err(|e| e.to_string())?;
-    std::fs::write(&charges_path, charges_text).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{name}-{}.{ending}", now_ms() / 1000));
+    crate::store::write_whole(&path, text.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(path.display().to_string())
+}
+
+pub(crate) fn show_in_explorer(path: &str) {
     #[cfg(windows)]
-    {
-        let _ = crate::trust::explorer()
-            .arg(format!("/select,{}", history_path.display()))
-            .spawn();
-    }
-    Ok(vec![history_path.display().to_string(), charges_path.display().to_string()])
+    let _ = crate::trust::explorer().arg(format!("/select,{path}")).spawn();
 }
 
 #[cfg(test)]

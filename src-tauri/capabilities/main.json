@@ -82,7 +82,6 @@
     "allow-set-game-profiles",
     "allow-game-profile-status",
     "allow-forget-detected-game",
-    "allow-set-hud",
-    "allow-set-tray-devices"
+    "allow-set-hud"
   ]
 }

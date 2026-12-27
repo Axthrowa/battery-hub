@@ -37,13 +37,6 @@ static LAST_BURST_MS: AtomicU64 = AtomicU64::new(0);
 /// A HID interface came or went since the last follow-up poll.
 static HID_CHANGED: AtomicBool = AtomicBool::new(false);
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
-
 /// Whether the notification is about a HID interface, the only kind that is
 /// asked less often when it stays silent.
 ///
@@ -79,7 +72,7 @@ unsafe extern "system" fn on_change(
     // Always ask for a poll; the flag it sets is idempotent. Only the first
     // notification of a burst schedules the follow-up.
     poll();
-    let now = now_ms();
+    let now = crate::now_ms();
     let last = LAST_BURST_MS.swap(now, Ordering::AcqRel);
     if now.saturating_sub(last) > BURST_MS {
         std::thread::spawn(|| {

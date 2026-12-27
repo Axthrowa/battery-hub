@@ -10,11 +10,12 @@
 use super::hid;
 use super::{Brand, DeviceReading};
 use hidapi::DeviceInfo;
+use crate::history::{charge_history_key, CardKeys};
+use crate::now_ms;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const STORE_FILE: &str = "devices.json";
 const REPORT_MAX: usize = 64;
@@ -107,6 +108,16 @@ impl LearnedDevice {
         Ok(())
     }
 
+    /// What the card this device makes is kept under; its name decides that.
+    pub(crate) fn card_keys(&self) -> CardKeys {
+        let kind = super::DeviceKind::infer(self.usage_page, self.usage.unwrap_or(0), &self.name);
+        let mut card = DeviceReading::failed(Brand::identify(self.vendor_id, "", &self.name), self.name.clone(), "", "", false)
+            .measured_on(self.vendor_id, self.product_id)
+            .of_kind(kind);
+        super::catalog::enrich(&mut card);
+        CardKeys { identity: crate::hud::identity(&card), history_key: charge_history_key(&card, &[]) }
+    }
+
     /// Every collection the taught byte could live in.
     fn matches(&self, info: &DeviceInfo) -> bool {
         info.vendor_id() == self.vendor_id
@@ -134,20 +145,8 @@ impl LearnedDevice {
     }
 }
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
-
 fn store_path() -> Option<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .or_else(|| std::env::var_os("APPDATA"))
-        .map(PathBuf::from)?;
-    let dir = base.join("Battery Hub");
-    let _ = fs::create_dir_all(&dir);
-    Some(dir.join(STORE_FILE))
+    Some(crate::store::data_folder()?.join(STORE_FILE))
 }
 
 fn cache() -> &'static Mutex<Vec<LearnedDevice>> {
@@ -174,7 +173,7 @@ fn load_from_disk() -> Vec<LearnedDevice> {
 fn save_to_disk(devices: &[LearnedDevice]) -> Result<(), String> {
     let path = store_path().ok_or("No writable app data directory.")?;
     let json = serde_json::to_string_pretty(devices).map_err(|e| e.to_string())?;
-    fs::write(&path, json).map_err(|e| e.to_string())
+    crate::store::write_whole(&path, json.as_bytes()).map_err(|e| e.to_string())
 }
 
 pub fn all() -> Vec<LearnedDevice> {
@@ -463,6 +462,15 @@ mod tests {
         assert_eq!(kept, [0xff02]);
         assert_eq!(lines.borrow().len(), 1, "one line, not one per entry");
         assert!(lines.borrow()[0].contains('2'));
+    }
+
+    #[test]
+    fn a_new_name_gives_a_taught_device_other_keys() {
+        let keys = |name: &str| LearnedDevice { name: name.into(), ..sample() }.card_keys();
+        let old = keys("Rampage Desk");
+        assert_eq!((old.identity.as_str(), old.history_key.as_str()), ("Rampage Rampage Desk", "model:rampage:rampagedesk"));
+        let new = keys("Masa Klavyesi");
+        assert_eq!((new.identity.as_str(), new.history_key.as_str()), ("Masa Masa Klavyesi", "model:masa:masaklavyesi"));
     }
 
     #[test]

@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -127,10 +127,15 @@ fn publish_packet(topic: &str, payload: &[u8]) -> Vec<u8> {
 
 /// A topic- and id-safe form of the API's device id.
 fn object_id(id: &str) -> String {
-    let mut out: String = id
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
-        .collect();
+    let mut out = String::new();
+    for c in id.chars() {
+        match c {
+            _ if c.is_ascii_alphanumeric() => out.push(c.to_ascii_lowercase()),
+            // Its number, so that "Мышь" and "Плей" are not the same four underscores.
+            _ if c.is_alphanumeric() => out.push_str(&format!("{:x}", u32::from(c))),
+            _ => out.push('_'),
+        }
+    }
     out.truncate(96);
     out
 }
@@ -239,6 +244,19 @@ fn messages(state: &PublicState) -> Vec<Message> {
 trait Stream: Read + Write {}
 impl<T: Read + Write> Stream for T {}
 
+/// The first address that answers: a name often has an IPv6 one too, and the
+/// broker may listen on the other only.
+fn connect(addresses: impl Iterator<Item = SocketAddr>) -> Result<TcpStream, String> {
+    let mut failed = "The broker address does not resolve.".to_string();
+    for address in addresses {
+        match TcpStream::connect_timeout(&address, TIMEOUT) {
+            Ok(tcp) => return Ok(tcp),
+            Err(err) => failed = err.to_string(),
+        }
+    }
+    Err(failed)
+}
+
 fn open(broker: &Broker) -> Result<Box<dyn Stream>, String> {
     if !valid_host(&broker.host) {
         return Err("The broker address is not a host name or IP address.".into());
@@ -247,12 +265,7 @@ fn open(broker: &Broker) -> Result<Box<dyn Stream>, String> {
         return Err("Without TLS only a broker on this network is allowed.".into());
     }
     crate::net::allowed()?;
-    let address = (broker.host.as_str(), broker.port)
-        .to_socket_addrs()
-        .map_err(|e| e.to_string())?
-        .next()
-        .ok_or("The broker address does not resolve.")?;
-    let tcp = TcpStream::connect_timeout(&address, TIMEOUT).map_err(|e| e.to_string())?;
+    let tcp = connect((broker.host.as_str(), broker.port).to_socket_addrs().map_err(|e| e.to_string())?)?;
     let _ = tcp.set_read_timeout(Some(TIMEOUT));
     let _ = tcp.set_write_timeout(Some(TIMEOUT));
     if !broker.tls {
@@ -382,6 +395,16 @@ mod tests {
     }
 
     #[test]
+    fn a_broker_on_the_second_address_is_reached() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let broker = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let open = broker.local_addr().unwrap();
+        assert_eq!(connect([closed, open].into_iter()).unwrap().peer_addr().unwrap(), open);
+        assert!(connect([closed].into_iter()).is_err());
+        assert!(connect(std::iter::empty()).is_err());
+    }
+
+    #[test]
     fn packets_follow_mqtt_3_1_1() {
         let mut len = Vec::new();
         remaining_length(321, &mut len);
@@ -425,6 +448,13 @@ mod tests {
         assert_eq!(out[0].0, "homeassistant/sensor/battery_hub_model_logitech_pro_x/battery/config");
         assert_eq!(out[2].0, "battery-hub/model_logitech_pro_x/state");
         assert_eq!(String::from_utf8(out[2].1.clone()).unwrap(), r#"{"charging":false,"percent":null}"#);
+    }
+
+    #[test]
+    fn names_in_other_letters_get_topics_of_their_own() {
+        assert_eq!(object_id("model:logitech:PRO X"), "model_logitech_pro_x");
+        assert_ne!(object_id("model:device:мышь"), object_id("model:device:плей"));
+        assert!(object_id("model:device:kulaklık2").is_ascii());
     }
 
     #[test]

@@ -175,10 +175,7 @@ impl Learner {
 }
 
 fn store_path() -> Option<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .or_else(|| std::env::var_os("APPDATA"))
-        .map(PathBuf::from)?;
-    Some(base.join("Battery Hub").join(STORE_FILE))
+    Some(crate::store::data_folder()?.join(STORE_FILE))
 }
 
 fn load() -> Learner {
@@ -199,11 +196,8 @@ fn save(learner: &Learner) {
     let Some(path) = store_path() else {
         return;
     };
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
     if let Ok(json) = serde_json::to_vec(learner) {
-        let _ = std::fs::write(path, json);
+        let _ = crate::store::write_whole(&path, &json);
     }
 }
 
@@ -341,7 +335,7 @@ pub fn observe(snapshot: &DeviceSnapshot, now_ms: u64) {
         if learner
             .last_sampled
             .get(&id)
-            .is_some_and(|at| now_ms.saturating_sub(*at) < SAMPLE_EVERY_MS)
+            .is_some_and(|at| crate::ms_since(*at, now_ms) < SAMPLE_EVERY_MS)
         {
             continue;
         }

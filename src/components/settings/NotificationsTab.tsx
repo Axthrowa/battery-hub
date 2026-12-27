@@ -103,7 +103,6 @@ function QuietSection({ visible }: { visible: boolean }) {
   );
 }
 
-/** Settings → Alerts → Home Assistant over MQTT (src-tauri/src/mqtt.rs). */
 /** One switch per device that has a history key: its toasts and phone alerts. */
 function DeviceAlertsSection() {
   const { t } = useTranslation();
@@ -150,6 +149,7 @@ function DeviceAlertsSection() {
   );
 }
 
+/** Settings → Alerts → Home Assistant over MQTT (src-tauri/src/mqtt.rs). */
 function MqttSection() {
   const { t } = useTranslation();
   const { settings, update } = useSettings();

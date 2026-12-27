@@ -11,7 +11,7 @@ use tauri_plugin_notification::NotificationExt;
 
 use crate::charge::{full_can_rearm, full_pending_is_recent};
 use crate::devices::{DeviceKind, DeviceReading, DeviceSnapshot};
-use crate::history::{charge_history_key, device_state_key};
+use crate::history::{charge_history_key, device_state_key, CardKeys};
 use crate::{devices, now_ms, updater, LockExt, Shared};
 
 /// Confirm a low level on a second completed poll before alerting.
@@ -74,6 +74,8 @@ pub(crate) struct AlertSettings {
     pub(crate) webhook_events: Vec<String>,
     /// "single", "pinned" or "all" (see `tray::device_icons`).
     pub(crate) tray_icons: String,
+    /// Card identities (`hud::identity`) of the pinned devices.
+    pub(crate) pinned_devices: Vec<String>,
     /// Keep a device's icon while it is disconnected.
     pub(crate) tray_keep_offline: bool,
     /// A sound per device, by history key: a Windows sound name (see
@@ -104,6 +106,25 @@ impl AlertSettings {
     pub(crate) fn mutes(&self, history_key: &str) -> bool {
         !history_key.is_empty() && self.muted_devices.iter().any(|key| key == history_key)
     }
+
+    /// Carry a device's own choices over to its new keys. The dashboard does the
+    /// same to the stored ones (`src/lib/cardKeys.ts`), but it may not be open.
+    pub(crate) fn rename(&mut self, from: &CardKeys, to: &CardKeys) {
+        if let Some(level) = self.device_thresholds.remove(&from.history_key) {
+            self.device_thresholds.entry(to.history_key.clone()).or_insert(level);
+        }
+        if let Some(sound) = self.device_sounds.remove(&from.history_key) {
+            self.device_sounds.entry(to.history_key.clone()).or_insert(sound);
+        }
+        for key in self.muted_devices.iter_mut().chain(self.hidden_devices.values_mut()) {
+            if *key == from.history_key {
+                key.clone_from(&to.history_key);
+            }
+        }
+        for card in self.pinned_devices.iter_mut().filter(|card| **card == from.identity) {
+            card.clone_from(&to.identity);
+        }
+    }
 }
 
 /// Whether the user hid this device. Uses the key the history pass gave it,
@@ -129,14 +150,6 @@ pub(crate) fn is_muted(shared: &Shared, device: &DeviceReading, snapshot: &[Devi
         Some(key) => alerts.mutes(key),
         None => alerts.mutes(&charge_history_key(device, snapshot)),
     }
-}
-
-/// The devices that may raise a toast: shown, and not muted.
-pub(crate) fn alerting(shared: &Shared, shown: &DeviceSnapshot) -> DeviceSnapshot {
-    let mut alerting = shown.clone();
-    alerting.devices.retain(|device| !is_muted(shared, device, &shown.devices));
-    alerting.online.retain(|device| !is_muted(shared, device, &shown.devices));
-    alerting
 }
 
 /// The snapshot as the tray shows it: without the devices the user hid.
@@ -166,6 +179,7 @@ impl Default for AlertSettings {
             offline: false,
             webhook_events: Vec::new(),
             tray_icons: "single".into(),
+            pinned_devices: Vec::new(),
             tray_keep_offline: false,
             webhook_trigger: "off".into(),
             device_sounds: HashMap::new(),
@@ -221,6 +235,26 @@ pub(crate) struct LowBatteryAlert {
     /// This discharge's low warning went to the phone. Kept apart from the
     /// toast, which is retried while Windows hides it; the phone is not.
     pushed: bool,
+    /// This discharge's webhook was sent. Apart from the rest, since a mute, a
+    /// game or a snooze holds back the toast and the phone, not the webhook.
+    hooked: bool,
+}
+
+/// What one reading of a device sets off.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct LowSteps {
+    webhook: bool,
+    /// The small silent warning a game or a snooze still lets through.
+    critical: bool,
+    /// The ordinary warning, on this PC and on the phone.
+    warn: bool,
+}
+
+/// A "fully charged" that has not been shown yet.
+pub(crate) struct FullWait {
+    since_ms: u64,
+    /// The phone was told; only the toast is still to come.
+    pushed: bool,
 }
 
 /// The one level that interrupts a game: a device this low is about to stop.
@@ -266,31 +300,54 @@ fn in_game_low(alert: &mut LowBatteryAlert, percent: u8) -> bool {
     }
 }
 
-/// A failed read must not re-arm an already delivered warning. Only a valid
-/// reading above the threshold proves that the battery recovered.
-fn low_battery_due(alert: &mut LowBatteryAlert, reading: Option<u8>, threshold: u8) -> bool {
+/// Notes a reading; true while enough of them in a row were low. A failed read
+/// must not re-arm an already delivered warning. Only a valid reading above
+/// the threshold proves that the battery recovered.
+fn confirm_low(alert: &mut LowBatteryAlert, reading: Option<u8>, threshold: u8) -> bool {
     match reading {
         Some(percent) if percent >= threshold => {
-            alert.consecutive = 0;
-            alert.notified = false;
-            alert.critical = false;
-            alert.pushed = false;
+            *alert = LowBatteryAlert::default();
             false
         }
         Some(_) => {
             alert.consecutive = alert.consecutive.saturating_add(1);
-            if alert.consecutive >= LOW_BATTERY_CONFIRMATIONS && !alert.notified {
-                alert.notified = true;
-                true
-            } else {
-                false
-            }
+            alert.consecutive >= LOW_BATTERY_CONFIRMATIONS
         }
         None => {
             alert.consecutive = 0;
             false
         }
     }
+}
+
+/// `held` is a game or a snooze: the ordinary warning waits for its end, and
+/// only a device about to stop gets a word in.
+fn low_steps(alert: &mut LowBatteryAlert, reading: Option<u8>, threshold: u8, muted: bool, held: bool) -> LowSteps {
+    let confirmed = confirm_low(alert, reading, threshold);
+    let mut steps = LowSteps { webhook: confirmed && !std::mem::replace(&mut alert.hooked, true), ..Default::default() };
+    if muted {
+        return steps;
+    }
+    if held {
+        steps.critical = reading.is_some_and(|level| level < threshold && in_game_low(alert, level));
+    } else {
+        steps.warn = confirmed && !std::mem::replace(&mut alert.notified, true);
+    }
+    steps
+}
+
+/// What a finished charge that is still to be announced does now: `None` when
+/// this charge already was, otherwise whether the phone is told. That happens
+/// once, whatever Windows does with the toast.
+fn full_push(key: &str, wait: &mut FullWait, notified: &mut HashSet<String>) -> Option<bool> {
+    if wait.pushed {
+        return Some(false);
+    }
+    if !notified.insert(key.to_string()) {
+        return None;
+    }
+    wait.pushed = true;
+    Some(true)
 }
 
 /// Receivers have no battery of their own; generic receiver labels are also
@@ -372,12 +429,7 @@ pub(crate) fn register_toast_identity(app: &AppHandle) {
 }
 
 pub(crate) fn sound_file_path(kind: SoundKind) -> Option<std::path::PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .or_else(|| std::env::var_os("APPDATA"))
-        .map(std::path::PathBuf::from)?;
-    let dir = base.join("Battery Hub");
-    let _ = std::fs::create_dir_all(&dir);
-    Some(dir.join(kind.file_name()))
+    Some(crate::store::data_folder()?.join(kind.file_name()))
 }
 
 /// Play a chosen sound file, if there is one, and say whether it was played.
@@ -599,7 +651,7 @@ pub(crate) fn notify_low_battery(app: &AppHandle, shared: &Shared, snapshot: &De
         .iter()
         .map(|device| low_threshold(shared, device, &charge_history_key(device, &snapshot.devices)))
         .collect();
-    let in_game = held(shared);
+    let held = held(shared);
     let mut alerts = shared.low_battery_alerts.locked();
     let mut seen = HashSet::new();
     for (device, threshold) in snapshot.devices.iter().zip(thresholds) {
@@ -607,33 +659,25 @@ pub(crate) fn notify_low_battery(app: &AppHandle, shared: &Shared, snapshot: &De
         seen.insert(key.clone());
         let percent = alert_level(device);
         let alert = alerts.entry(key.clone()).or_default();
-        if in_game {
-            // The ordinary warning waits for the game to end; only a device
-            // about to stop gets a word in, small and silent.
-            let low = percent.filter(|level| *level < threshold);
-            if let Some(level) = low {
-                if in_game_low(alert, level) {
-                    show_critical(app, shared, device, level);
-                }
-            }
-            if low.is_some() {
-                alert.consecutive = alert.consecutive.saturating_add(1);
-            }
-            continue;
-        }
-        if !low_battery_due(alert, percent, threshold) {
-            continue;
-        }
+        let steps = low_steps(alert, percent, threshold, is_muted(shared, device, &snapshot.devices), held);
         let Some(percent) = percent else {
             continue;
         };
+        if steps.webhook {
+            crate::webhook::fire(shared, crate::webhook::ChargeEvent::Low, device);
+        }
+        if steps.critical {
+            show_critical(app, shared, device, percent);
+        }
+        if !steps.warn {
+            continue;
+        }
         let approximate = device.level_text().is_some_and(|text| text.starts_with('~'));
         let product = device.display_name();
         let (title, body) = lang.low(&product, &lang.level(percent, approximate));
         if !alert.pushed {
             alert.pushed = true;
             crate::push::send(shared, crate::push::PushEvent::Low, title, &body);
-            crate::webhook::fire(shared, crate::webhook::ChargeEvent::Low, device);
         }
         if notification_status(app.clone()) == "disabled" {
             // Windows accepted-but-hidden toasts must not consume the one
@@ -662,7 +706,7 @@ pub(crate) fn notify_low_battery(app: &AppHandle, shared: &Shared, snapshot: &De
     }
     for (key, alert) in alerts.iter_mut() {
         if !seen.contains(key) {
-            low_battery_due(alert, None, 0);
+            confirm_low(alert, None, 0);
         }
     }
 }
@@ -707,6 +751,7 @@ pub(crate) fn notify_full_charge(
     finished: &[String],
 ) {
     let lang = crate::i18n::Lang::of(&shared.locale.locked());
+    let held = held(shared);
     let mut notified = shared.full_charge_notified.locked();
     let mut pending = shared.full_charge_pending.locked();
     let now = now_ms();
@@ -721,12 +766,17 @@ pub(crate) fn notify_full_charge(
         if draining {
             notified.remove(&key);
         }
+        if held && device.percent.is_some_and(|level| level >= crate::charge::FULL_ENOUGH) {
+            if let Some(wait) = pending.get_mut(&key) {
+                wait.since_ms = now;
+            }
+        }
     }
 
     for key in finished {
-        pending.entry(key.clone()).or_insert(now);
+        pending.entry(key.clone()).or_insert(FullWait { since_ms: now, pushed: false });
     }
-    pending.retain(|_, since| full_pending_is_recent(*since, now));
+    pending.retain(|_, wait| full_pending_is_recent(wait.since_ms, now));
     if !shared.alerts.locked().notify_full {
         // Switched off: this charge is handled, not merely postponed until
         // the switch comes back on.
@@ -735,11 +785,12 @@ pub(crate) fn notify_full_charge(
         }
         return;
     }
-    // A game holds the toast back; the pending entry keeps it for a while.
-    if pending.is_empty() || held(shared) || notification_status(app.clone()) == "disabled" {
+    // A game holds the news back; the pending entry keeps it for a while.
+    if pending.is_empty() || held {
         return;
     }
 
+    let toasts = notification_status(app.clone()) != "disabled";
     for key in pending.keys().cloned().collect::<Vec<_>>() {
         let Some(device) = snapshot
             .devices
@@ -748,12 +799,18 @@ pub(crate) fn notify_full_charge(
         else {
             continue;
         };
-        if !notified.insert(key.clone()) {
+        let Some(push) = pending.get_mut(&key).and_then(|wait| full_push(&key, wait, &mut notified)) else {
             pending.remove(&key);
             continue;
-        }
+        };
         let product = device.display_name();
         let (title, body) = lang.full(&product);
+        if push {
+            crate::push::send(shared, crate::push::PushEvent::Full, title, &body);
+        }
+        if !toasts {
+            continue;
+        }
         let toast = with_sound(
             shared,
             app.notification().builder().title(title).body(&body),
@@ -764,12 +821,9 @@ pub(crate) fn notify_full_charge(
             Ok(()) => {
                 pending.remove(&key);
                 devices::diagnostics::emit_line(&format!("[notify] sent: {body}"));
-                crate::push::send(shared, crate::push::PushEvent::Full, title, &body);
             }
-            Err(err) => {
-                devices::diagnostics::emit_line(&format!("[notify] FAILED: {body} — {err}"));
-                notified.remove(&key);
-            }
+            // Still pending, so the next poll tries the toast again.
+            Err(err) => devices::diagnostics::emit_line(&format!("[notify] FAILED: {body} — {err}")),
         }
     }
 }
@@ -867,6 +921,39 @@ mod tests {
 
     use super::*;
 
+    fn low_battery_due(alert: &mut LowBatteryAlert, reading: Option<u8>, threshold: u8) -> bool {
+        low_steps(alert, reading, threshold, false, false).warn
+    }
+
+    #[test]
+    fn a_mute_or_a_game_does_not_hold_back_the_low_webhook() {
+        let webhook = LowSteps { webhook: true, ..Default::default() };
+        for (muted, held) in [(true, false), (false, true), (true, true)] {
+            let mut alert = LowBatteryAlert::default();
+            assert_eq!(low_steps(&mut alert, Some(15), 20, muted, held), LowSteps::default(), "one reading proves nothing");
+            assert_eq!(low_steps(&mut alert, Some(15), 20, muted, held), webhook);
+            assert_eq!(low_steps(&mut alert, Some(14), 20, muted, held), LowSteps::default(), "once per discharge");
+            // Unmuted, or the game is over: the warning that waited, no second webhook.
+            assert_eq!(low_steps(&mut alert, Some(14), 20, false, false), LowSteps { warn: true, ..Default::default() });
+            // Charged and low again.
+            low_steps(&mut alert, Some(90), 20, muted, held);
+            low_steps(&mut alert, Some(15), 20, muted, held);
+            assert_eq!(low_steps(&mut alert, Some(15), 20, muted, held), webhook);
+        }
+        let mut alert = LowBatteryAlert::default();
+        assert!(!low_steps(&mut alert, Some(3), 20, true, true).critical, "a muted device says nothing in a game either");
+    }
+
+    #[test]
+    fn the_phone_hears_of_a_full_charge_once_whatever_windows_does() {
+        let mut notified = HashSet::new();
+        let mut wait = FullWait { since_ms: 0, pushed: false };
+        assert_eq!(full_push("mouse", &mut wait, &mut notified), Some(true));
+        assert_eq!(full_push("mouse", &mut wait, &mut notified), Some(false), "Windows hid the toast: only that is retried");
+        let mut again = FullWait { since_ms: 1, pushed: false };
+        assert_eq!(full_push("mouse", &mut again, &mut notified), None, "the same charge finished twice");
+    }
+
     #[test]
     fn low_battery_requires_two_consecutive_readings_and_real_recovery() {
         let mut alert = LowBatteryAlert::default();
@@ -954,6 +1041,9 @@ mod tests {
 
     #[test]
     fn muted_devices_are_matched_by_history_key() {
+        // The tray draws these at login, before any window has opened.
+        let pins: AlertSettings = serde_json::from_str(r#"{"pinnedDevices":["Razer BlackShark"]}"#).unwrap();
+        assert_eq!(pins.pinned_devices, ["Razer BlackShark"]);
         let set: AlertSettings = serde_json::from_str(r#"{"mutedDevices":["model:yxt:mouse"]}"#).unwrap();
         assert!(set.mutes("model:yxt:mouse"));
         assert!(!set.mutes("model:yxt:other"));

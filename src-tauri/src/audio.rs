@@ -118,11 +118,58 @@ pub(crate) struct AudioSwitch {
 }
 
 impl AudioSwitch {
-    /// Note which headsets answer now. Returns the key of a headset that has
-    /// just come on, and the keys of those now gone long enough to count as off.
-    pub(crate) fn observe(&mut self, answering: &[String]) -> (Option<String>, Vec<String>) {
+    /// One poll: what to do about the sound, given the headsets that answer
+    /// (history key, name, brand). `outputs` is only asked when one came or went.
+    fn step(&mut self, headsets: &[(String, String, String)], outputs: impl FnOnce() -> Result<Vec<Output>, String>) -> Option<Action> {
+        let keys: Vec<String> = headsets.iter().map(|(key, _, _)| key.clone()).collect();
+        for (key, name, brand) in headsets {
+            self.seen.insert(key.clone(), (name.clone(), brand.clone()));
+        }
+        let (arrived, gone) = self.observe(&keys);
+        if arrived.is_empty() && gone.is_empty() {
+            return None;
+        }
+        let outputs = match outputs() {
+            Ok(found) => found,
+            Err(err) => {
+                devices::diagnostics::emit_line(&format!("[audio] outputs unavailable: {err}"));
+                // Both are reported again at the next poll.
+                self.on.retain(|key| !arrived.contains(key));
+                self.on.extend(gone);
+                return None;
+            }
+        };
+        let current = outputs.iter().find(|o| o.default).map(|o| o.id.clone()).unwrap_or_default();
+        let output_of = |audio: &AudioSwitch, key: &str| {
+            let (name, brand) = audio.seen.get(key)?;
+            audio
+                .settings
+                .overrides
+                .get(key)
+                .filter(|id| outputs.iter().any(|o| &o.id == *id))
+                .cloned()
+                .or_else(|| match_output(name, brand, &outputs).map(|o| o.id.clone()))
+        };
+        let mut found = None;
+        for key in arrived {
+            match output_of(self, &key) {
+                Some(output) => found = found.or(Some((key, output))),
+                // Windows makes a Bluetooth headset's output a moment after the
+                // headset answers: it counts as just come on until there is one.
+                None => {
+                    self.on.remove(&key);
+                }
+            }
+        }
+        let left: Vec<String> = gone.iter().filter_map(|key| output_of(self, key)).collect();
+        self.decide(found, &gone, &left, &current, &outputs)
+    }
+
+    /// Note which headsets answer now. Returns the keys of those that have
+    /// just come on, and of those now gone long enough to count as off.
+    pub(crate) fn observe(&mut self, answering: &[String]) -> (Vec<String>, Vec<String>) {
         let now: HashSet<String> = answering.iter().cloned().collect();
-        let arrived = answering.iter().find(|key| !self.on.contains(*key)).cloned();
+        let arrived = answering.iter().filter(|key| !self.on.contains(*key)).cloned().collect();
         for key in &self.on {
             if !now.contains(key) {
                 *self.missing.entry(key.clone()).or_default() += 1;
@@ -300,8 +347,7 @@ fn set_default(_id: &str) -> Result<(), String> {
 }
 
 /// After each poll: switch to a headset that has just come on, or give the
-/// output back once it has gone. Windows is only asked when one of those
-/// happens, so a quiet poll costs nothing.
+/// output back once it has gone.
 pub(crate) fn apply(shared: &Shared, snapshot: &DeviceSnapshot) {
     let mut audio = shared.audio.locked();
     if !audio.settings.enabled {
@@ -316,35 +362,7 @@ pub(crate) fn apply(shared: &Shared, snapshot: &DeviceSnapshot) {
             (charge_history_key(d, &snapshot.devices), name, d.brand_label.clone())
         })
         .collect();
-    let keys: Vec<String> = headsets.iter().map(|(key, _, _)| key.clone()).collect();
-    for (key, name, brand) in &headsets {
-        audio.seen.insert(key.clone(), (name.clone(), brand.clone()));
-    }
-    let (arrived, gone) = audio.observe(&keys);
-    if arrived.is_none() && gone.is_empty() {
-        return;
-    }
-    let outputs = match outputs() {
-        Ok(found) => found,
-        Err(err) => {
-            devices::diagnostics::emit_line(&format!("[audio] outputs unavailable: {err}"));
-            return;
-        }
-    };
-    let current = outputs.iter().find(|o| o.default).map(|o| o.id.clone()).unwrap_or_default();
-    let output_of = |audio: &AudioSwitch, key: &str| {
-        let (name, brand) = audio.seen.get(key)?;
-        audio
-            .settings
-            .overrides
-            .get(key)
-            .filter(|id| outputs.iter().any(|o| &o.id == *id))
-            .cloned()
-            .or_else(|| match_output(name, brand, &outputs).map(|o| o.id.clone()))
-    };
-    let arrived = arrived.and_then(|key| Some((key.clone(), output_of(&audio, &key)?)));
-    let left: Vec<String> = gone.iter().filter_map(|key| output_of(&audio, key)).collect();
-    if let Some(action) = audio.decide(arrived, &gone, &left, &current, &outputs) {
+    if let Some(action) = audio.step(&headsets, outputs) {
         let (id, what) = match &action {
             Action::SwitchTo { output, .. } => (output.clone(), "headset"),
             Action::Restore { output } if audio.settings.fallback.as_ref() == Some(output) => (output.clone(), "chosen output"),
@@ -394,21 +412,45 @@ mod tests {
         let key = "model:razer:blackshark".to_string();
 
         let (arrived, gone) = audio.observe(std::slice::from_ref(&key));
-        assert_eq!(arrived.as_deref(), Some(key.as_str()));
+        assert_eq!(arrived, std::slice::from_ref(&key));
         let action = audio.decide(Some((key.clone(), "hs".into())), &gone, &[], "spk", &outputs);
         assert_eq!(action, Some(Action::SwitchTo { key: key.clone(), output: "hs".into() }));
 
         // Still on: nothing new, even if the user moved the output elsewhere.
-        assert_eq!(audio.observe(std::slice::from_ref(&key)), (None, vec![]));
+        assert_eq!(audio.observe(std::slice::from_ref(&key)), (vec![], vec![]));
 
         // One missed poll is a hiccup; two mean it is off.
-        assert_eq!(audio.observe(&[]), (None, vec![]));
+        assert_eq!(audio.observe(&[]), (vec![], vec![]));
         let (arrived, gone) = audio.observe(&[]);
-        assert!(arrived.is_none());
+        assert!(arrived.is_empty());
         assert_eq!(gone, vec![key.clone()]);
         assert_eq!(audio.decide(None, &gone, &["hs".into()], "hs", &outputs), Some(Action::Restore { output: "spk".into() }));
         // Reported once, not on every later poll.
-        assert_eq!(audio.observe(&[]), (None, vec![]));
+        assert_eq!(audio.observe(&[]), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_headset_whose_output_comes_late_still_gets_the_sound() {
+        let headset = |key: &str, name: &str| (key.to_string(), name.to_string(), String::new());
+        let (late, unknown) = (headset("k", "Studio Buds"), headset("u", "Wireless Headset"));
+        let speakers = output("spk", "Speakers", true);
+        let buds = output("hs", "Headphones (Studio Buds)", false);
+        let mut audio = AudioSwitch::default();
+        let mut poll = |headsets: &[(String, String, String)], outputs| audio.step(headsets, move || outputs);
+
+        assert_eq!(poll(&[unknown.clone(), late.clone()], Ok(vec![speakers.clone()])), None, "no output yet");
+        assert_eq!(poll(&[unknown.clone(), late.clone()], Err("busy".into())), None);
+        let switch = Some(Action::SwitchTo { key: "k".into(), output: "hs".into() });
+        let both = || Ok(vec![speakers.clone(), buds.clone()]);
+        assert_eq!(poll(&[unknown.clone(), late.clone()], both()), switch, "also behind one that has none");
+        // Switched once: the user may move the sound elsewhere after that.
+        assert_eq!(poll(&[unknown.clone(), late], both()), None);
+
+        // Gone while Windows did not answer: given back at the next poll.
+        let playing = || Ok(vec![output("spk", "Speakers", false), output("hs", "Headphones (Studio Buds)", true)]);
+        assert_eq!(poll(&[], playing()), None);
+        assert_eq!(poll(&[], Err("busy".into())), None);
+        assert_eq!(poll(&[], playing()), Some(Action::Restore { output: "spk".into() }));
     }
 
     #[test]
@@ -436,7 +478,7 @@ mod tests {
         // was made, but its going off still moves the sound to the speaker.
         let outputs = [output("spk", "Speakers", false), output("hs", "Headset", true), speaker.clone()];
         let (arrived, gone) = audio.observe(std::slice::from_ref(&key));
-        assert_eq!(audio.decide(arrived.map(|k| (k, "hs".into())), &gone, &[], "hs", &outputs), None);
+        assert_eq!(audio.decide(arrived.first().map(|k| (k.clone(), "hs".into())), &gone, &[], "hs", &outputs), None);
         audio.observe(&[]);
         let (_, gone) = audio.observe(&[]);
         assert_eq!(audio.decide(None, &gone, &["hs".into()], "hs", &outputs), Some(Action::Restore { output: "sc".into() }));

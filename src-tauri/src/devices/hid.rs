@@ -110,6 +110,17 @@ fn fill(buf: &mut [u8], from: &[u8]) -> usize {
     n
 }
 
+/// Drops what is already queued, so that the next reply read is ours.
+pub(super) fn drain(dev: &HidDevice) {
+    let mut buf = [0u8; 65];
+    for _ in 0..24 {
+        match dev.read_timeout(&mut buf, 5) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+}
+
 impl From<hidapi::HidDevice> for HidDevice {
     fn from(inner: hidapi::HidDevice) -> Self {
         let (tag, path) = inner

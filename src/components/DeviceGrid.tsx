@@ -151,10 +151,6 @@ export function DeviceGrid({
           const clearImageKey = stableCardImage
             ? artwork
             : legacyKeys.find((key) => cardImageFor(key)) ?? artwork;
-          // A level that misbehaves says why; a taught byte gone still keeps its own hint.
-          const doubts = (device.doubts ?? []).flatMap((doubt) =>
-            doubt === "jump" ? [t("doubtJump")] : doubt === "sourcesDisagree" ? [t("doubtSourcesDisagree")] : [],
-          );
           const samples = device.historyKey ? history[device.historyKey] : undefined;
           const range = samples ? levelRange(samples, Date.now() - TREND_DAYS * 86_400_000) : null;
           // Only while it is running on its own battery, and only from its own measured use.
@@ -166,52 +162,25 @@ export function DeviceGrid({
               id={artwork}
               device={device}
               index={index}
-              chargingLabel={t("charging")}
-              fullLabel={t("fullyCharged")}
-              offlineLabel={t("offline")}
               onForget={!device.ok && !device.present ? () => onForget(artwork) : undefined}
-              forgetLabel={t("forgetDevice")}
               pinned={pinned.includes(artwork)}
               onTogglePin={() => onTogglePin(artwork)}
-              pinLabel={t("pinDevice")}
-              unpinLabel={t("unpinDevice")}
               onHide={() => onHide(artwork, device.historyKey)}
-              hideLabel={t("hideDevice")}
-              detectedLabel={t("detected")}
-              identifiedByHardwareLabel={t("identifiedByHardware")}
-              identifiedByNameLabel={t("identifiedByName")}
-              locale={settings.locale}
               logo={logo}
               onPickLogo={() => onPickLogo(artwork)}
               onClearLogo={() => void clearLogo(clearLogoKey)}
-              pickLogoLabel={t("pickLogo")}
-              clearLogoLabel={t("removeLogo")}
-              unverifiedLabel={doubts.length ? t("doubtful") : t("unverified")}
-              unverifiedHint={doubts.length ? doubts.join(" · ") : t("unverifiedHint")}
               image={cardImage}
               onPickImage={(frame) => onPickCardImage(artwork, frame)}
               onClearImage={() => {
                 forgetAutoImage(clearImageKey);
                 void clearCardImage(clearImageKey);
               }}
-              pickImageLabel={t("cardImage")}
-              clearImageLabel={t("removeCardImage")}
               colours={colours[artwork]}
               onPickColour={(colour) => {
                 markAutoImage(artwork, colour.name);
                 void setCardImage(artwork, colour.image);
               }}
-              colourLabel={t("cardColour")}
-              batteryLevelLabel={t("batteryLevel")}
-              updatedLabel={t("updatedAt")}
-              lowBatteryLabel={t("lowBatteryCount")}
-              healthyLabel={t("batteryNormal")}
-              fullAtLabel={t("fullAt")}
-              statsLabel={t("stats")}
               onOpenSettings={device.ok && hasDeviceSettings(device) ? () => onOpenSettings(artwork) : undefined}
-              settingsLabel={t("deviceSettings")}
-              firmwareLabel={t("firmware")}
-              noBatteryLabel={t("noBattery")}
               history={samples}
               trendLabel={range ? t("trendLabel", { days: TREND_DAYS, min: range[0], max: range[1] }) : undefined}
               remainingText={remaining != null ? t("estimatedLeft", { time: formatDuration(remaining, units) }) : null}

@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 
-use crate::{devices, now_ms, LockExt, Shared};
+use crate::{devices, ms_since, now_ms, LockExt, Shared};
 
 /// The report the window is showing, and whether it holds paired names.
 static PREVIEW: Mutex<Option<(bool, Value)>> = Mutex::new(None);
@@ -52,20 +52,9 @@ pub(crate) fn create_device_report(
 ) -> Result<String, String> {
     let report = if previewed { take_preview(&PREVIEW, names)? } else { build_report(&state, names) };
     let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
-    let dir = app
-        .path()
-        .desktop_dir()
-        .or_else(|_| app.path().document_dir())
-        .map_err(|e| e.to_string())?;
-    let path = dir.join(format!("battery-hub-device-report-{}.json", now_ms() / 1000));
-    std::fs::write(&path, text).map_err(|e| e.to_string())?;
-    #[cfg(windows)]
-    {
-        let _ = crate::trust::explorer()
-            .arg(format!("/select,{}", path.display()))
-            .spawn();
-    }
-    Ok(path.display().to_string())
+    let path = crate::export::to_desktop(&app, "battery-hub-device-report", "json", &text)?;
+    crate::export::show_in_explorer(&path);
+    Ok(path)
 }
 
 /// What became of a report: where its copy was saved, and whether it reached
@@ -173,7 +162,7 @@ pub(crate) async fn share_learned_device(id: String) -> Result<(), String> {
     let relay = report_relay().ok_or("This build cannot send to the catalogue.")?;
     let now = now_ms();
     let last = LAST_SHARE_MS.load(Ordering::Relaxed);
-    if last != 0 && now.saturating_sub(last) < SHARE_COOLDOWN_MS {
+    if last != 0 && ms_since(last, now) < SHARE_COOLDOWN_MS {
         return Err("One was just shared; try again in a minute.".into());
     }
     let body = serde_json::to_vec(&learned_share(&learned_by_id(&id)?, env!("CARGO_PKG_VERSION"))).map_err(|e| e.to_string())?;
@@ -201,20 +190,13 @@ fn relay_error(status: u16) -> String {
 pub(crate) async fn send_device_report(app: AppHandle, names: bool) -> Result<ReportOutcome, String> {
     let report = take_preview(&PREVIEW, names)?;
     let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
-    let dir = app
-        .path()
-        .desktop_dir()
-        .or_else(|_| app.path().document_dir())
-        .map_err(|e| e.to_string())?;
-    let path = dir.join(format!("battery-hub-device-report-{}.json", now_ms() / 1000));
-    std::fs::write(&path, &text).map_err(|e| e.to_string())?;
-    let path_text = path.display().to_string();
+    let path_text = crate::export::to_desktop(&app, "battery-hub-device-report", "json", &text)?;
     let Some(relay) = report_relay() else {
         return Ok(ReportOutcome { path: path_text, sent: false, error: None });
     };
     let now = now_ms();
     let last = LAST_REPORT_SENT_MS.load(Ordering::Relaxed);
-    if last != 0 && now.saturating_sub(last) < REPORT_COOLDOWN_MS {
+    if last != 0 && ms_since(last, now) < REPORT_COOLDOWN_MS {
         return Ok(ReportOutcome {
             path: path_text,
             sent: false,

@@ -51,16 +51,10 @@ describe("inside Tauri", () => {
     invoke.mockResolvedValue(undefined);
     await bridge.setPollSeconds(30);
     await bridge.setAutoUpdateCheck(false);
-    await bridge.applyLocalization("en", { show: "Show", settings: "Settings", quit: "Quit", empty: "None" });
+    await bridge.applyLocalization("en");
     expect(invoke).toHaveBeenNthCalledWith(1, "set_poll_seconds", { seconds: 30 });
     expect(invoke).toHaveBeenNthCalledWith(2, "set_auto_update_check", { enabled: false });
-    expect(invoke).toHaveBeenNthCalledWith(3, "apply_localization", {
-      locale: "en",
-      show: "Show",
-      settings: "Settings",
-      quit: "Quit",
-      empty: "None",
-    });
+    expect(invoke).toHaveBeenNthCalledWith(3, "apply_localization", { locale: "en" });
   });
 
   it("swallows a failing background command but lets a user action reject", async () => {

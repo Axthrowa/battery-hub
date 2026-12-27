@@ -520,6 +520,12 @@ fn two_aula_receivers_with_the_same_model_keep_separate_cards() {
     assert_eq!(merged.len(), 2);
 }
 
+/// The F75 has one id on its cable and another on its receiver.
+#[cfg(windows)]
+fn is_local_aula(device: &DeviceReading) -> bool {
+    [(0x258A, 0x010C), (0x3554, 0xFA09)].contains(&(device.vendor_id, device.product_id))
+}
+
 #[cfg(windows)]
 #[test]
 #[ignore = "requires the local AJ159 receiver and Aula keyboard"]
@@ -548,7 +554,7 @@ fn local_ajazz_and_aula_render_as_one_mouse_and_a_keyboard() {
     let aula = snapshot
         .devices
         .iter()
-        .find(|device| (device.vendor_id, device.product_id) == (0x258A, 0x010C))
+        .find(|device| is_local_aula(device))
         .expect("local Aula keyboard was not found");
     assert_eq!(aula.kind, DeviceKind::Keyboard);
 }
@@ -561,8 +567,8 @@ fn local_interim_snapshots_keep_one_card_per_receiver() {
     eprintln!("previous:");
     for device in &previous.devices {
         eprintln!(
-            "  {} {:04x}:{:04x} id={} ok={}",
-            device.product, device.vendor_id, device.product_id, device.device_id, device.ok
+            "  {} {:04x}:{:04x} id={} ok={} percent={:?} charging={:?}",
+            device.product, device.vendor_id, device.product_id, device.device_id, device.ok, device.percent, device.charging
         );
     }
     read_all_with_partial(true, |partial| {
@@ -584,11 +590,7 @@ fn local_interim_snapshots_keep_one_card_per_receiver() {
             .filter(|device| (device.vendor_id, device.product_id) == (0x3151, 0x5007))
             .count();
         assert_eq!(ajazz, 1, "AJ159 has duplicate interim cards");
-        let aula = shown
-            .devices
-            .iter()
-            .filter(|device| (device.vendor_id, device.product_id) == (0x258A, 0x010C))
-            .count();
-        assert_eq!(aula, 1, "Aula has duplicate interim cards");
+        let aula = shown.devices.iter().filter(|device| is_local_aula(device)).count();
+        assert_eq!(aula, 1, "Aula does not have exactly one interim card");
     });
 }

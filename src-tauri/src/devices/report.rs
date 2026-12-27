@@ -81,7 +81,7 @@ fn seen(snapshot: Option<&DeviceSnapshot>, names: bool, taught: &[String]) -> Ve
         .filter_map(|device| {
             let mut value = serde_json::to_value(device).ok()?;
             if let Some(map) = value.as_object_mut() {
-                for key in ["deviceId", "image", "catalogImage", "catalogLogo"] {
+                for key in ["deviceId", "image", "catalogImage", "catalogLogo", "movedFrom"] {
                     map.remove(key);
                 }
                 let key = device.history_key.as_deref().map(crate::public_id::public_key_of);
@@ -289,8 +289,11 @@ mod tests {
             DeviceReading { product: "Bluetooth 00:11:22:33:44:55".into(), ..usb.clone() },
             usb.clone(),
             // An unknown maker: the brand is the first word of the name.
-            DeviceReading::ok(Brand::classify("", "Ada's Buds"), "Ada's Buds", "Bluetooth", 60, false)
-                .identified_as("bluetooth:0a0b0c0d0e0f", "Ada", "Ada's Buds"),
+            DeviceReading {
+                moved_from: Some(crate::history::CardKeys { identity: "Ada Ada's Buds".into(), history_key: "model:ada:adasbuds".into() }),
+                ..DeviceReading::ok(Brand::classify("", "Ada's Buds"), "Ada's Buds", "Bluetooth", 60, false)
+                    .identified_as("bluetooth:0a0b0c0d0e0f", "Ada", "Ada's Buds")
+            },
             DeviceReading::taught(Brand::classify("", "Ada's Desk"), "Ada's Desk", "2.4 GHz", 50, true),
             // The typed name on a reading another source won.
             DeviceReading { model: "ada's keys".into(), history_key: Some("model:logitech:adaskeys".into()), ..usb },

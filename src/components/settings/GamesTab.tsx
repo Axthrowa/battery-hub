@@ -210,10 +210,15 @@ export function GamesTab() {
               aria-label={`${rule.label} — ${t("gameMatchMinutes")}`}
               title={t("gameMatchMinutes")}
               className={`${FIELD} w-14 text-right tabular-nums`}
-              value={rule.matchMinutes}
-              onChange={(event) => {
+              key={rule.matchMinutes}
+              defaultValue={rule.matchMinutes}
+              onBlur={(event) => {
                 const minutes = Math.round(Number(event.target.value));
-                if (minutes >= 1 && minutes <= 240) patch(index, { matchMinutes: minutes });
+                if (minutes >= 1 && minutes <= 240 && minutes !== rule.matchMinutes) patch(index, { matchMinutes: minutes });
+                else event.target.value = String(rule.matchMinutes);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") event.currentTarget.blur();
               }}
             />
             <button

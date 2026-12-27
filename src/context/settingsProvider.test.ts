@@ -15,8 +15,8 @@ import { SettingsProvider, useSettings } from "./SettingsContext";
 
 const writes = () => invoke.mock.calls.filter(([command]) => command === "app_store_set");
 
-/** Opens the settings over a store that answers with `read`, then changes one. */
-async function change(read: () => Promise<unknown>) {
+/** Opens the settings over a store that answers with `read`, then runs `use`. */
+async function open(read: () => Promise<unknown>, use: (context: () => ReturnType<typeof useSettings>) => Promise<void>) {
   invoke.mockImplementation((command: string) => (command === "app_store_get" ? read() : Promise.resolve(null)));
   let context!: ReturnType<typeof useSettings>;
   const Probe = () => {
@@ -29,10 +29,15 @@ async function change(read: () => Promise<unknown>) {
     await act(async () => {});
     expect(context.ready).toBe(true);
   });
-  await act(async () => context.update({ deviceColumns: 1 }));
-  expect(context.settings.deviceColumns).toBe(1);
+  await use(() => context);
   await act(async () => root.unmount());
 }
+
+const change = (read: () => Promise<unknown>) =>
+  open(read, async (context) => {
+    await act(async () => context().update({ deviceColumns: 1 }));
+    expect(context().settings.deviceColumns).toBe(1);
+  });
 
 beforeEach(() => {
   invoke.mockReset();
@@ -44,6 +49,18 @@ it("writes a change to a store that was read", async () => {
   await change(async () => null);
   expect(writes()).toHaveLength(1);
   expect(writes()[0][1]).toMatchObject({ file: "settings.json", value: { deviceColumns: 1 } });
+});
+
+it("keeps both of two changes made before the next render", async () => {
+  await open(async () => null, async (context) => {
+    const { update } = context();
+    await act(async () => {
+      void update({ deviceColumns: 1 });
+      await update({ hudEnabled: true });
+    });
+    expect(context().settings).toMatchObject({ deviceColumns: 1, hudEnabled: true });
+  });
+  expect(writes()[1][1]).toMatchObject({ value: { deviceColumns: 1, hudEnabled: true } });
 });
 
 it("writes nothing over a store that could not be read", async () => {

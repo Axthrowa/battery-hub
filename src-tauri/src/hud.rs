@@ -140,7 +140,7 @@ pub(crate) fn identity(device: &DeviceReading) -> String {
 
 /// The card-picture key for a name (`src/lib/imageMap.ts`).
 pub(crate) fn image_key(name: &str) -> String {
-    name.to_lowercase().chars().filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit()).collect()
+    name.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
 /// The devices the HUD draws, in the dashboard's order. `Cycle` keeps them
@@ -272,10 +272,17 @@ fn source_art(app: &AppHandle, source: &str) -> Option<Arc<Art>> {
     art
 }
 
+/// The picture stored for a card, under the key used up to 0.7.0 (a-z and
+/// digits only) as long as there is no newer one.
+fn card_picture<'a>(cards: &'a Cards, name: &str) -> Option<&'a str> {
+    let old = || name.to_lowercase().chars().filter(char::is_ascii_alphanumeric).collect::<String>();
+    cards.get(&image_key(name)).or_else(|| cards.get(&old())).map(String::as_str)
+}
+
 /// The picture the web HUD showed: the device's own cutout, the catalogue
 /// cutout, any card photo, then Windows' thumbnail for an unknown kind.
 fn art_for(app: &AppHandle, device: &DeviceReading, cards: &Cards) -> Option<Arc<Art>> {
-    let card = cards.get(&image_key(&identity(device))).map(String::as_str);
+    let card = card_picture(cards, &identity(device));
     if let Some(art) = card.filter(|uri| cutout(uri)).and_then(|uri| source_art(app, uri)) {
         return Some(art);
     }
@@ -495,6 +502,15 @@ mod tests {
             reading.vendor_app = fields.get("vendorApp").and_then(Value::as_bool).unwrap_or(false);
             assert_eq!(has_settings(&reading), case["has"].as_bool().unwrap(), "{fields}");
         }
+    }
+
+    #[test]
+    fn a_picture_stored_under_the_old_key_is_still_found() {
+        let name = "Rampage Çakır Kulaklık";
+        let mut cards = Cards::from([("rampageakrkulaklk".to_owned(), "old".to_owned())]);
+        assert_eq!(card_picture(&cards, name), Some("old"));
+        cards.insert("rampageçakırkulaklık".to_owned(), "new".to_owned());
+        assert_eq!(card_picture(&cards, name), Some("new"));
     }
 
     #[test]

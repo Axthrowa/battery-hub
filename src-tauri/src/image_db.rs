@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::images::Lookup;
+use crate::now_ms;
 
 const PRODUCT_MAX_SIDE: u32 = 800;
 const LOGO_MAX_SIDE: u32 = 256;
@@ -76,10 +78,6 @@ impl Index {
 /// Index reads and writes from the logo and product lookups do not interleave.
 static LOCK: Mutex<()> = Mutex::new(());
 
-fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
-}
-
 fn slug(text: &str) -> String {
     let mut out = String::new();
     for c in text.trim().chars() {
@@ -100,8 +98,7 @@ fn key(kind: Kind, brand: &str, model: &str) -> String {
 }
 
 fn default_root() -> Option<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("APPDATA"))?;
-    Some(PathBuf::from(base).join("Battery Hub").join("images"))
+    Some(crate::store::data_folder()?.join("images"))
 }
 
 fn load(root: &Path) -> Index {
@@ -113,10 +110,7 @@ fn load(root: &Path) -> Index {
 
 fn save(root: &Path, index: &Index) {
     let Ok(json) = serde_json::to_vec_pretty(index) else { return };
-    let tmp = root.join("index.json.tmp");
-    if std::fs::write(&tmp, json).is_ok() {
-        let _ = std::fs::rename(&tmp, root.join("index.json"));
-    }
+    let _ = crate::store::write_whole(&root.join("index.json"), &json);
 }
 
 const MAX_DECODE_SIDE: u32 = 4096;
@@ -215,6 +209,10 @@ fn cut_out(picture: image::DynamicImage) -> image::DynamicImage {
             bottom = bottom.max(y);
         }
     }
+    // What the fill left was see-through already.
+    if left > right {
+        return picture;
+    }
     let left = left.saturating_sub(TRIM_PADDING);
     let top = top.saturating_sub(TRIM_PADDING);
     let right = (right + TRIM_PADDING).min(width - 1);
@@ -276,12 +274,13 @@ fn uri_bytes(uri: &str) -> Option<Vec<u8>> {
 }
 
 /// The stored picture, or `fetch` asked once and its answer stored as PNG.
+/// No answer is not stored: the sites are asked again the next time.
 fn get_or_fetch(
     root: &Path,
     kind: Kind,
     brand: &str,
     model: &str,
-    fetch: impl FnOnce() -> Option<String>,
+    fetch: impl FnOnce() -> Lookup,
 ) -> Option<String> {
     let id = key(kind, brand, model);
     if id.is_empty() || id.ends_with('/') {
@@ -302,13 +301,14 @@ fn get_or_fetch(
                 return Some(png_uri(&png));
             }
         }
-        if index.misses.get(&id).is_some_and(|&when| now_ms().saturating_sub(when) < RETRY_MISS_AFTER_MS) {
+        if index.misses.get(&id).is_some_and(|&when| crate::ms_since(when, now_ms()) < RETRY_MISS_AFTER_MS) {
             return None;
         }
     }
 
     // The network is asked without holding the lock.
     let png = fetch()
+        .ok()?
         .and_then(|uri| uri_bytes(&uri))
         .and_then(|bytes| to_png(&bytes, kind.max_side()))
         .map(|png| if kind == Kind::Product { clean_png(&png).unwrap_or(png) } else { png });
@@ -651,6 +651,12 @@ mod tests {
             .unwrap()
             .to_rgba8();
         assert_eq!(kept.get_pixel(0, 0).0[3], 255);
+        // A white frame around nothing: there is nothing to trim to.
+        let frame = image::RgbaImage::from_fn(50, 50, |x, y| {
+            let edge = x == 0 || y == 0 || x == 49 || y == 49;
+            image::Rgba([255, 255, 255, if edge { 255 } else { 0 }])
+        });
+        assert_eq!(cut_out(image::DynamicImage::ImageRgba8(frame.clone())).to_rgba8(), frame);
     }
 
     #[test]
@@ -671,7 +677,7 @@ mod tests {
             },
         );
         save(&root, &index);
-        assert!(get_or_fetch(&root, Kind::Product, "Acme", "Mouse", || None).is_some());
+        assert!(get_or_fetch(&root, Kind::Product, "Acme", "Mouse", || Ok(None)).is_some());
         assert!(load(&root).products["acme/mouse"].cleaned);
         let stored = image::load_from_memory(&std::fs::read(root.join(file)).unwrap()).unwrap();
         assert_eq!(stored.width(), 40 + 2 * TRIM_PADDING);
@@ -684,13 +690,13 @@ mod tests {
         let calls = Cell::new(0);
         let fetch = || {
             calls.set(calls.get() + 1);
-            Some(format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg(1000, 1000))))
+            Ok(Some(format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg(1000, 1000)))))
         };
         let first = get_or_fetch(&root, Kind::Product, "SteelSeries", "Arctis Nova 7", fetch).unwrap();
         assert!(first.starts_with("data:image/png;base64,"));
         let again = get_or_fetch(&root, Kind::Product, "steelseries", "ARCTIS  nova 7", || {
             calls.set(calls.get() + 1);
-            None
+            Ok(None)
         });
         assert_eq!(again.as_deref(), Some(first.as_str()), "same key, read from disk");
         assert_eq!(calls.get(), 1);
@@ -707,8 +713,10 @@ mod tests {
         let calls = Cell::new(0);
         let none = || {
             calls.set(calls.get() + 1);
-            None
+            Ok(None)
         };
+        // Without a network nothing is known, so nothing is remembered.
+        assert!(get_or_fetch(&root, Kind::Logo, "NuPhy", "", || Err(crate::images::Unreached)).is_none());
         assert!(get_or_fetch(&root, Kind::Logo, "NuPhy", "", none).is_none());
         assert!(get_or_fetch(&root, Kind::Logo, "NuPhy", "", none).is_none());
         assert_eq!(calls.get(), 1);

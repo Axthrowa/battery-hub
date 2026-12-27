@@ -5,10 +5,10 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindowBuilder, Window};
+use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder, Window};
 
 use crate::devices::{DeviceReading, DeviceSnapshot};
 use crate::{tray_battery, LockExt, Shared};
@@ -281,14 +281,13 @@ pub(crate) struct DeviceIcon {
     pub(crate) level: Option<(u8, tray_battery::Tone, bool)>,
 }
 
-/// History keys of the pinned devices, sent by the dashboard.
-static PINNED_KEYS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// The device icons in the tray now: tray id and what they were drawn from.
 static DEVICE_ICONS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 const DEVICE_ICON_PREFIX: &str = "battery-hub-device:";
 /// Windows hides icons past a handful anyway; more is clutter.
 const MAX_DEVICE_ICONS: usize = 8;
 
+/// `pinned` holds card identities (`hud::identity`), as the settings do.
 pub(crate) fn device_icons(mode: &str, keep_offline: bool, pinned: &[String], snapshot: &DeviceSnapshot) -> Vec<DeviceIcon> {
     if mode != "pinned" && mode != "all" {
         return Vec::new();
@@ -299,7 +298,7 @@ pub(crate) fn device_icons(mode: &str, keep_offline: bool, pinned: &[String], sn
             .history_key
             .clone()
             .unwrap_or_else(|| crate::history::charge_history_key(device, &snapshot.devices));
-        if out.iter().any(|icon| icon.key == key) || (mode == "pinned" && !pinned.contains(&key)) {
+        if out.iter().any(|icon| icon.key == key) || (mode == "pinned" && !pinned.contains(&crate::hud::identity(device))) {
             continue;
         }
         let online = snapshot
@@ -329,25 +328,13 @@ pub(crate) fn device_icons(mode: &str, keep_offline: bool, pinned: &[String], sn
     out
 }
 
-/// The dashboard tells the tray which devices are pinned (by history key).
-#[tauri::command]
-pub(crate) fn set_tray_devices(app: AppHandle, state: State<'_, std::sync::Arc<Shared>>, keys: Vec<String>) {
-    *PINNED_KEYS.locked() = keys.into_iter().filter(|key| key.len() <= 200).take(64).collect();
-    let snapshot = state.last_snapshot.locked().clone().map(|snapshot| crate::notify::shown(&state, &snapshot));
-    if let Some(snapshot) = snapshot {
-        apply_device_icons(&app, &state, &snapshot);
-    }
-}
-
-fn apply_device_icons(app: &AppHandle, shared: &Shared, snapshot: &DeviceSnapshot) {
-    let (mode, keep) = {
+fn apply_device_icons(app: &AppHandle, shared: &Shared, snapshot: &DeviceSnapshot, current: &mut Vec<(String, String)>) {
+    let (mode, keep, pinned) = {
         let alerts = shared.alerts.locked();
-        (alerts.tray_icons.clone(), alerts.tray_keep_offline)
+        (alerts.tray_icons.clone(), alerts.tray_keep_offline, alerts.pinned_devices.clone())
     };
-    let pinned = PINNED_KEYS.locked().clone();
     let size = tray_battery::shell_icon_size();
     let wanted = device_icons(&mode, keep, &pinned, snapshot);
-    let mut current = DEVICE_ICONS.locked();
     let mut next = Vec::with_capacity(wanted.len());
     for icon in &wanted {
         let id = format!("{DEVICE_ICON_PREFIX}{}", icon.key);
@@ -386,14 +373,25 @@ fn apply_device_icons(app: &AppHandle, shared: &Shared, snapshot: &DeviceSnapsho
     *current = next;
 }
 
+/// `apply_tray` for commands, which run on the main thread. Drawing holds
+/// `DEVICE_ICONS` while Tauri waits for the main thread, so a main thread that
+/// waited for that lock would freeze the app for good.
+pub(crate) fn apply_tray_later(app: AppHandle, shared: &Arc<Shared>) {
+    let shared = Arc::clone(shared);
+    std::thread::spawn(move || apply_tray(&app, &shared));
+}
+
+/// Never on the main thread; see `apply_tray_later`.
 pub(crate) fn apply_tray(app: &AppHandle, shared: &Shared) {
+    // Held to the end, so of two redraws at once the last one draws the newest state.
+    let mut icons = DEVICE_ICONS.locked();
     let snapshot = shared
         .last_snapshot
         .locked()
         .clone()
         .map(|snapshot| crate::notify::shown(shared, &snapshot));
     if let Some(snapshot) = &snapshot {
-        apply_device_icons(app, shared, snapshot);
+        apply_device_icons(app, shared, snapshot, &mut icons);
         crate::hud::show_devices(app, &snapshot.devices);
     }
     let locale = shared.locale.locked().clone();
@@ -487,7 +485,7 @@ mod tests {
         let all = device_icons("all", false, &[], &snapshot);
         assert_eq!(all.len(), 2);
         assert_eq!(all[0].level.map(|(p, t, _)| (p, t)), Some((15, tray_battery::Tone::Low)), "15 < 20 for a mouse");
-        let pinned = device_icons("pinned", false, &["model:razer:blackshark".into()], &snapshot);
+        let pinned = device_icons("pinned", false, &["Razer BlackShark".into()], &snapshot);
         assert_eq!(pinned.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["model:razer:blackshark"]);
 
         // Disconnected: gone, unless kept (then drawn without a number).

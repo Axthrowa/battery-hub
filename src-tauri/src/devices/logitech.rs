@@ -14,7 +14,7 @@ use super::mouse::{self, MouseChange, MouseConfig, NO_ONBOARD_MODE};
 use super::mouse::AnalogChange;
 use super::{write_gate, Brand, DeviceReading};
 use hidapi::DeviceInfo;
-use super::hid::HidDevice;
+use super::hid::{drain, HidDevice};
 use super::target::Target;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -160,7 +160,7 @@ fn pid_allowed(pid: u16) -> bool {
 }
 
 mod hidpp;
-pub(super) use hidpp::{drain, read_answer_as, unified_battery_direct, write_msg};
+pub(super) use hidpp::{read_answer_as, unified_battery_direct, write_msg};
 use hidpp::*;
 
 /// Last real level per receiver slot.
@@ -803,36 +803,34 @@ pub fn read_all() -> Vec<DeviceReading> {
     let mut out = Vec::new();
     // Each receiver is opened and probed outside the shared HID lock; its
     // HID++ timeouts must not hold up the other readers.
-    {
-        for (_, path, product, vid, pid) in &ranked {
-            let key = path.to_bytes().to_vec();
-            let now = Instant::now();
-            let (indices, full) = {
-                let cache = probe_memory().lock().unwrap_or_else(|e| e.into_inner());
-                probe_plan(cache.get(&key), now, all_device_indices(product))
-            };
-            if indices.is_empty() {
-                continue;
+    for (_, path, product, vid, pid) in &ranked {
+        let key = path.to_bytes().to_vec();
+        let now = Instant::now();
+        let (indices, full) = {
+            let cache = probe_memory().lock().unwrap_or_else(|e| e.into_inner());
+            probe_plan(cache.get(&key), now, all_device_indices(product))
+        };
+        if indices.is_empty() {
+            continue;
+        }
+        if let Ok(dev) = hid::open(path) {
+            let (found, answered) = probe_devices(&dev, product, *vid, *pid, &indices);
+            if full {
+                let mut cache = probe_memory().lock().unwrap_or_else(|e| e.into_inner());
+                cache.insert(
+                    key,
+                    ProbeMemory {
+                        indices: answered,
+                        last_full: now,
+                    },
+                );
             }
-            if let Ok(dev) = hid::open(path) {
-                let (found, answered) = probe_devices(&dev, product, *vid, *pid, &indices);
-                if full {
-                    let mut cache = probe_memory().lock().unwrap_or_else(|e| e.into_inner());
-                    cache.insert(
-                        key,
-                        ProbeMemory {
-                            indices: answered,
-                            last_full: now,
-                        },
-                    );
-                }
-                for d in found {
-                    if !out
-                        .iter()
-                        .any(|existing: &DeviceReading| existing.product == d.product)
-                    {
-                        out.push(d);
-                    }
+            for d in found {
+                if !out
+                    .iter()
+                    .any(|existing: &DeviceReading| existing.product == d.product)
+                {
+                    out.push(d);
                 }
             }
         }
