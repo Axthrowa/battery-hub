@@ -93,7 +93,7 @@
 }
 :root[data-ui="studio"] .device-state-pill { max-width: 100%; border: 0; background: transparent; padding: 0; }
 :root[data-ui="studio"] .device-battery-reading { flex-direction: row-reverse; gap: 5px; }
-:root[data-ui="studio"] .battery-glyph { width: 43px; height: 26px; }
+:root[data-ui="studio"] .battery-glyph { width: 46px; }
 :root[data-ui="studio"] .device-meta { grid-column: 1 / -1; grid-row: 2; }
 :root[data-ui="studio"] .device-trend,
 :root[data-ui="compact"] .device-trend { grid-column: 1 / -1; grid-row: 2; }
@@ -176,7 +176,7 @@
 :root[data-ui="compact"] .device-number { font-size: 24px; }
 :root[data-ui="compact"] .device-state-pill { max-width: 100%; overflow: hidden; padding: 0; border: 0; background: transparent; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 :root[data-ui="compact"] .device-battery-reading { flex-direction: row-reverse; gap: 4px; margin-top: 0; }
-:root[data-ui="compact"] .battery-glyph { width: 31px; height: 19px; }
+:root[data-ui="compact"] .battery-glyph { width: 34px; }
 :root[data-ui="compact"] .device-meta { grid-column: 1 / -1; grid-row: 2; min-height: 17px; margin-top: 3px; }
 :root[data-ui="compact"] .device-image-button { width: 18px; height: 18px; }
 :root[data-ui="compact"] .app-bottom { padding-top: 8px; }
@@ -222,7 +222,7 @@
 :root[data-ui="mosaic"] .device-level-main { width: 100%; }
 :root[data-ui="mosaic"] .device-level-caption { font-size: 9px; }
 :root[data-ui="mosaic"] .device-battery-reading { width: 100%; justify-content: space-between; gap: 5px; margin-top: 2px; }
-:root[data-ui="mosaic"] .battery-glyph { width: 54px; height: 31px; }
+:root[data-ui="mosaic"] .battery-glyph { width: 58px; }
 :root[data-ui="mosaic"] .device-number { font-size: 29px; }
 :root[data-ui="mosaic"] .device-state-pill { max-width: 100%; padding: 3px 6px; font-size: 9px; }
 :root[data-ui="mosaic"] .device-state-pill svg { width: 12px; height: 12px; }
