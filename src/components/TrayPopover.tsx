@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { brandAccent } from "./BrandLogo";
-import { levelColor } from "./BatteryRing";
+import { levelColor } from "../lib/batteryLevel";
 import { DeviceArtwork } from "./DeviceArtwork";
 import {
   EVENT_DEVICES,

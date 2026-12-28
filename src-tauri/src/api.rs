@@ -38,8 +38,9 @@ const MAX_HEAD_BYTES: usize = 8 * 1024;
 const MAX_CONNECTIONS: usize = 16;
 /// A client that sends or takes nothing for this long is dropped.
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
-/// A quiet socket is pinged this often, so a dead client is noticed.
-const PING_EVERY: Duration = Duration::from_secs(30);
+/// A quiet socket is pinged this often, so a client that
+/// left gives its place back: what it sent is only read after a send.
+const PING_EVERY: Duration = Duration::from_secs(5);
 
 // --- the public shape --------------------------------------------------------
 

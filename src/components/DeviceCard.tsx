@@ -10,7 +10,7 @@ import { TransportIcon } from "./TransportIcon";
 import { TrustBadge } from "./TrustBadge";
 import { keepsCardBackground } from "../lib/images";
 import { BrandLogo, brandAccent } from "./BrandLogo";
-import { levelColor } from "./BatteryRing";
+import { levelColor } from "../lib/batteryLevel";
 import { DeviceArtwork } from "./DeviceArtwork";
 import { BatteryGlyph } from "./BatteryGlyph";
 import { useSettings } from "../context/SettingsContext";

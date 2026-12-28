@@ -112,6 +112,7 @@ const de: Record<keyof typeof tr, string> = {
   gameActive: "{{game}} · {{rate}} Hz",
   gameShort: "{{device}}: noch {{minutes}} Min., Match ~{{match}} Min.",
   gameExeInvalid: "Nur ein .exe-Dateiname (ohne Pfad).",
+  gameListFull: "Die Liste ist voll: höchstens {{max}} Programme. Entfernen Sie zuerst eines.",
   done: "Fertig",
   assistant: "Assistent",
   assistantIntro: "Wie weit jedem Akkustand zu trauen ist und was für Geräte getan wird, die nicht gelesen werden können.",

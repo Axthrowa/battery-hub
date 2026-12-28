@@ -1,6 +1,7 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 import type { CSSProperties } from "react";
 import icon from "../../src-tauri/icons/128x128.png";
+import { levelTone } from "../lib/batteryLevel";
 
 interface BatteryGlyphProps {
   percent: number | null;
@@ -18,7 +19,7 @@ export function BatteryGlyph({ percent, online, charging, label }: BatteryGlyphP
       className="battery-glyph"
       role="img"
       aria-label={`${label}: ${level === null ? "—" : `${level}%`}`}
-      data-tone={level === null ? undefined : level >= 50 ? "good" : level >= 20 ? "fair" : "poor"}
+      data-tone={level === null ? undefined : levelTone(level)}
       data-charging={moving ? "" : undefined}
       // A nearly full battery climbs from 60%, or nothing would be seen to move (`charge_frame` in hud_art.rs).
       style={{ "--level": level ?? 0, "--from": Math.min(level ?? 0, 60) } as CSSProperties}

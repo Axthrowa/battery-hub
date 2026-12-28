@@ -103,8 +103,8 @@ struct Shared {
     /// Whether toasts are allowed to make a sound. Off leaves them visible but
     /// silent — Windows plays nothing at all when a toast names no sound.
     notify_sound: AtomicBool,
-    /// Alerts are snoozed until then, ms since the epoch; see `notify::snoozed`.
-    snooze_until: AtomicU64,
+    /// Alerts are snoozed until then; see `notify::snoozed`.
+    snooze_until: Mutex<Option<Instant>>,
     /// Per-endpoint low-battery confirmation and toast state.
     low_battery_alerts: Mutex<HashMap<String, LowBatteryAlert>>,
     /// When each device last gave a reading, by model; decides whether its
@@ -169,7 +169,7 @@ impl Shared {
             exit_with_radio: AtomicBool::new(launched_for_dongle()),
             shutting_down: AtomicBool::new(false),
             notify_sound: AtomicBool::new(true),
-            snooze_until: AtomicU64::new(0),
+            snooze_until: Mutex::new(None),
             low_battery_alerts: Mutex::new(HashMap::new()),
             last_seen_ms: Mutex::new(HashMap::new()),
             full_charge_notified: Mutex::new(HashSet::new()),
@@ -463,6 +463,7 @@ pub fn run() {
             if let Ok(folder) = app.path().app_data_dir() {
                 store::guard_files(&folder);
             }
+            store::open_settings(app.handle());
 
             #[cfg(desktop)]
             {
@@ -589,6 +590,7 @@ pub fn run() {
             }
             RunEvent::Exit => {
                 flush_state(app, "process-exit");
+                devices::diagnostics::flush();
             }
             _ => {}
         });

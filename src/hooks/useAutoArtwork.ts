@@ -20,6 +20,7 @@ import {
   rememberImageMiss,
   type DeviceColour,
 } from "../lib/deviceImage";
+import { ColourAsks } from "../lib/colourAsks";
 import { deviceIdentity } from "../lib/identity";
 import type { useCardImages } from "../lib/images";
 import type { useLogos } from "../lib/logos";
@@ -43,17 +44,17 @@ export function useAutoArtwork(
   const { cardImagesReady, cardImageFor, setCardImage, setCardImageIfAbsent, moveCardImage } =
     cardImages;
 
-  // The colours each model comes in, asked once per card.
+  // The colours each model comes in.
   const [colours, setColours] = useState<Record<string, DeviceColour[]>>({});
-  const askedColours = useRef(new Set<string>());
+  const askedColours = useRef(new ColourAsks());
   useEffect(() => {
     if (!isTauri && !import.meta.env.DEV) return;
     for (const device of visibleDevices(devices)) {
       const key = deviceIdentity(device);
       const model = (device.model || device.product).trim();
-      if (!key || model.length < 3 || askedColours.current.has(key)) continue;
-      askedColours.current.add(key);
-      void lookupDeviceColours(device.brandLabel, model).then((found) => {
+      if (!key || model.length < 3 || !askedColours.current.due(key, Date.now())) continue;
+      void lookupDeviceColours(device.brandLabel, model).then(({ colours: found, complete }) => {
+        if (!complete) askedColours.current.failed(key, Date.now());
         if (found.length > 1) setColours((known) => ({ ...known, [key]: found }));
       });
     }
@@ -80,10 +81,10 @@ export function useAutoArtwork(
         if (imageMissed(attempt) || imageLookupBusy(attempt)) continue;
         markImageLookup(attempt);
         const colour = stale ? autoImage(key)?.colour : undefined;
-        const uri = colour
-          ? (await lookupDeviceColours(device.brandLabel, model)).find((c) => c.name === colour)?.image ??
-            (await lookupDeviceImage(device.brandLabel, model))
-          : await lookupDeviceImage(device.brandLabel, model);
+        const found = colour ? await lookupDeviceColours(device.brandLabel, model) : null;
+        const chosen = found?.colours.find((c) => c.name === colour)?.image;
+        // The chosen colour may be the picture that did not arrive: keep the card's own then.
+        const uri = chosen ?? (found?.complete === false ? null : await lookupDeviceImage(device.brandLabel, model));
         clearImageLookup(attempt);
         if (uri === undefined) continue;
         if (!uri) {

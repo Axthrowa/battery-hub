@@ -25,9 +25,6 @@ pub(crate) const RETENTION_MS: u64 = 30 * 24 * HOUR_MS;
 const HEARTBEAT_MS: u64 = 15 * 60 * 1000;
 /// Thirty days of a reading every quarter-hour is 2 880; changes add to that.
 const MAX_POINTS: usize = 6_000;
-/// The file is rewritten at most this often, and on exit: the history is a
-/// convenience, not worth an SSD write every poll.
-const SAVE_EVERY_MS: u64 = 15 * 60 * 1000;
 const STORE_FILE: &str = "battery-samples.json";
 const STORE_KEY: &str = "devices";
 /// The long-term record: one row per device per day, for years.
@@ -274,6 +271,7 @@ pub(crate) fn local_day_hour(secs: u64) -> (i64, u32) {
 const REMINDED_KEY: &str = "reminded";
 
 pub(crate) fn load(app: &AppHandle, shared: &Shared, now_ms: u64) {
+    shared.samples.locked().saved_ms = now_ms;
     if let Some(reminded) = crate::store::session_value(app, REMINDED_KEY).and_then(|v| serde_json::from_value(v).ok()) {
         *shared.reminded.locked() = reminded;
     }
@@ -305,18 +303,16 @@ pub(crate) fn load(app: &AppHandle, shared: &Shared, now_ms: u64) {
                 prune(list, now_ms);
             }
             devices.retain(|_, list| !list.is_empty());
-            let mut log = shared.samples.locked();
-            log.devices = devices;
-            log.saved_ms = now_ms;
+            shared.samples.locked().devices = devices;
         }
         Err(err) => crate::devices::diagnostics::emit_line(&format!("[history] unreadable: {err}")),
     }
 }
 
-/// Write the history if it changed, now or once `SAVE_EVERY_MS` has passed.
+/// Write the history if it changed, now or once it is due.
 pub(crate) fn save(app: &AppHandle, shared: &Shared, now_ms: u64, force: bool) {
     let mut log = shared.samples.locked();
-    if !log.dirty || (!force && crate::ms_since(log.saved_ms, now_ms) < SAVE_EVERY_MS) {
+    if !log.dirty || (!force && !crate::store::records_due(log.saved_ms, now_ms)) {
         return;
     }
     let Ok(value) = serde_json::to_value(&log.devices) else {

@@ -3,7 +3,7 @@ import { useId } from "react";
 import { HOURLY_GAP_MS, hourly, trendRuns, type HistorySample } from "../lib/history";
 import { intlLocale } from "../i18n/locales";
 import type { ChartStyle } from "../i18n/resources";
-import { levelColor } from "./BatteryRing";
+import { levelColor } from "../lib/batteryLevel";
 
 const DAY_MS = 86_400_000;
 /** Blue for time on the cable: apart from every level colour (green, amber, red). */

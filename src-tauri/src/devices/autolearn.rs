@@ -157,6 +157,11 @@ struct Learner {
     /// Asked on the previous call; one that is gone now earns a strike.
     #[serde(skip)]
     just_sampled: Vec<(u16, u16)>,
+    /// What was sampled since the last write, and when that was.
+    #[serde(skip)]
+    unsaved: bool,
+    #[serde(skip)]
+    saved_ms: u64,
 }
 
 impl Learner {
@@ -192,12 +197,22 @@ fn load() -> Learner {
         .unwrap_or_default()
 }
 
-fn save(learner: &Learner) {
+fn save(learner: &mut Learner) {
+    learner.unsaved = false;
+    learner.saved_ms = crate::now_ms();
     let Some(path) = store_path() else {
         return;
     };
-    if let Ok(json) = serde_json::to_vec(learner) {
+    if let Ok(json) = serde_json::to_vec(&*learner) {
         let _ = crate::store::write_whole(&path, &json);
+    }
+}
+
+/// Write what was sampled since the last write, at a clean quit.
+pub(crate) fn flush() {
+    let mut learner = lock();
+    if learner.unsaved {
+        save(&mut learner);
     }
 }
 
@@ -312,11 +327,14 @@ pub fn observe(snapshot: &DeviceSnapshot, now_ms: u64) {
     targets.dedup_by_key(|(vid, pid, _)| (*vid, *pid));
 
     let mut learner = lock();
+    // A strike and a learned device are written at once, samples now and then.
+    let mut save_now = false;
     // A device that dropped off right after it was asked may not like being
     // asked: two of those and it is left alone for good.
     for device in std::mem::take(&mut learner.just_sampled) {
         if !present.contains(&device) {
             learner.strike(device);
+            save_now = true;
             super::diagnostics::emit_line(&format!(
                 "[autolearn] {:04X}:{:04X} disconnected after a read ({} of {STRIKES_TO_STOP})",
                 device.0,
@@ -326,7 +344,6 @@ pub fn observe(snapshot: &DeviceSnapshot, now_ms: u64) {
         }
     }
 
-    let mut changed = false;
     for (vendor_id, product_id, name) in targets {
         let id = (vendor_id, product_id);
         if learner.strikes(id) >= STRIKES_TO_STOP {
@@ -348,7 +365,7 @@ pub fn observe(snapshot: &DeviceSnapshot, now_ms: u64) {
         if reports.is_empty() {
             continue;
         }
-        changed = true;
+        learner.unsaved = true;
         fold(&mut learner.series, reports, now_ms);
 
         let believed: Vec<(Location, &Series)> = learner
@@ -403,9 +420,10 @@ pub fn observe(snapshot: &DeviceSnapshot, now_ms: u64) {
         learner
             .series
             .retain(|(location, _)| (location.vendor_id, location.product_id) != id);
+        save_now = true;
     }
-    if changed {
-        save(&learner);
+    if save_now || (learner.unsaved && crate::store::records_due(learner.saved_ms, now_ms)) {
+        save(&mut learner);
     }
 }
 
@@ -432,7 +450,7 @@ pub fn retry(vendor_id: u16, product_id: u16) {
     let mut learner = lock();
     learner.strikes.retain(|(id, _)| *id != (vendor_id, product_id));
     learner.strike((vendor_id, product_id));
-    save(&learner);
+    save(&mut learner);
 }
 
 /// Progress per watched device.

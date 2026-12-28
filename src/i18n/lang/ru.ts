@@ -112,6 +112,7 @@ const ru: Record<keyof typeof tr, string> = {
   gameActive: "{{game}} · {{rate}} Гц",
   gameShort: "{{device}}: осталось {{minutes}} мин, матч ~{{match}} мин",
   gameExeInvalid: "Только имя файла .exe (без пути).",
+  gameListFull: "Список заполнен: не более {{max}} программ. Сначала удалите одну.",
   done: "Готово",
   assistant: "Помощник",
   assistantIntro: "Насколько можно верить каждому уровню заряда и что делается с устройствами, которые не удаётся прочитать.",

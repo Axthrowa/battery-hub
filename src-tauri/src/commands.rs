@@ -440,10 +440,17 @@ pub(crate) struct DeviceColour {
     image: String,
 }
 
+#[derive(serde::Serialize)]
+pub(crate) struct DeviceColours {
+    colours: Vec<DeviceColour>,
+    /// False when a picture did not arrive, so the window asks again.
+    complete: bool,
+}
+
 /// The colours a model comes in, each with its picture, so a card can show
 /// the user's own one. Empty when the database knows a single colour.
 #[tauri::command]
-pub(crate) async fn device_colours(app: AppHandle, brand: String, model: String) -> Vec<DeviceColour> {
+pub(crate) async fn device_colours(app: AppHandle, brand: String, model: String) -> DeviceColours {
     // Each colour may be a download: all of them at once, kept in order.
     let jobs: Vec<_> = image_db::bundled_colours(&brand, &model)
         .into_iter()
@@ -453,12 +460,14 @@ pub(crate) async fn device_colours(app: AppHandle, brand: String, model: String)
         })
         .collect();
     let mut colours = Vec::new();
+    let mut complete = true;
     for (name, job) in jobs {
-        if let Ok(Some(image)) = job.await {
-            colours.push(DeviceColour { name, image });
+        match job.await {
+            Ok(Some(image)) => colours.push(DeviceColour { name, image }),
+            _ => complete = false,
         }
     }
-    colours
+    DeviceColours { colours, complete }
 }
 
 #[tauri::command]

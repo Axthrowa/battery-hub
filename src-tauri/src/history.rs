@@ -364,6 +364,7 @@ const CHARGE_HISTORY_STORE_FILE: &str = "charge-history.json";
 const CHARGE_HISTORY_KEY: &str = "devices";
 
 pub(crate) fn load_charge_history(app: &AppHandle, shared: &Shared) {
+    LAST_SAVE_MS.store(crate::now_ms(), Ordering::Relaxed);
     let Ok(store) = app.store(CHARGE_HISTORY_STORE_FILE) else {
         return;
     };
@@ -631,19 +632,13 @@ pub(crate) fn apply_charge_history(
 
     // Every poll teaches the drain and time in use; without a periodic save a
     // restart (an update) lost everything learned since the last charge event.
-    if changed || save_due(LAST_SAVE_MS.load(Ordering::Relaxed), now) {
+    if changed || crate::store::records_due(LAST_SAVE_MS.load(Ordering::Relaxed), now) {
         save_charge_history(app, &history);
         LAST_SAVE_MS.store(now, Ordering::Relaxed);
     }
 }
 
-/// How often what the polls taught is written down between charge events.
-const SAVE_EVERY_MS: u64 = 15 * 60 * 1000;
 static LAST_SAVE_MS: AtomicU64 = AtomicU64::new(0);
-
-fn save_due(last_save_ms: u64, now: u64) -> bool {
-    crate::ms_since(last_save_ms, now) >= SAVE_EVERY_MS
-}
 
 /// Write the charge history now, at a clean quit.
 pub(crate) fn flush_charge_history(app: &AppHandle, shared: &Shared) {
@@ -655,14 +650,6 @@ pub(crate) fn flush_charge_history(app: &AppHandle, shared: &Shared) {
 mod tests {
     use super::*;
     use crate::devices;
-
-    #[test]
-    fn the_history_is_saved_every_quarter_hour_between_charge_events() {
-        assert!(save_due(0, SAVE_EVERY_MS), "never saved yet");
-        assert!(!save_due(1_000, 1_000 + SAVE_EVERY_MS - 1));
-        assert!(save_due(1_000, 1_000 + SAVE_EVERY_MS));
-        assert!(save_due(3_600_000, 1_000), "the clock was set back since");
-    }
 
     #[test]
     fn one_model_keeps_one_history_across_cable_and_dongle() {

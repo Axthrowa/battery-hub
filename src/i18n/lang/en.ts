@@ -112,6 +112,7 @@ const en: Record<keyof typeof tr, string> = {
   gameActive: "{{game}} · {{rate}} Hz",
   gameShort: "{{device}}: {{minutes}} min left, match ~{{match}} min",
   gameExeInvalid: "An .exe file name only (no path).",
+  gameListFull: "The list is full: {{max}} programs at most. Remove one first.",
   done: "Done",
   assistant: "Assistant",
   assistantIntro: "How far each level can be believed, and what is being done for the devices that cannot be read.",

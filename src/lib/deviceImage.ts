@@ -64,14 +64,14 @@ export interface DeviceColour {
   image: string;
 }
 
-/** The colours the bundled product database knows for this model. */
-export async function lookupDeviceColours(brand: string, model: string): Promise<DeviceColour[]> {
-  if (!isTauri) return import.meta.env.DEV ? previewColours(model) : [];
+/** The colours the bundled product database knows for this model; not `complete` when a picture did not arrive. */
+export async function lookupDeviceColours(brand: string, model: string): Promise<{ colours: DeviceColour[]; complete: boolean }> {
+  if (!isTauri) return { colours: import.meta.env.DEV ? await previewColours(model) : [], complete: true };
   try {
-    return await invoke<DeviceColour[]>("device_colours", { brand, model });
+    return await invoke("device_colours", { brand, model });
   } catch (err) {
     console.error("device_colours failed", err);
-    return [];
+    return { colours: [], complete: false };
   }
 }
 

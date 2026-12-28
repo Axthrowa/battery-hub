@@ -218,7 +218,9 @@ until the device's own measured use supports it.
 
 - **History.** Every device's level is kept for 30 days in
   `battery-samples.json`: a reading when the level or the cable changes, and
-  otherwise every 15 minutes at most. Cards show the last 7 days as a
+  otherwise every 15 minutes at most. The file is written every 6 hours and
+  when the app closes, so a crash or a power cut can cost the last few hours
+  of readings. Cards show the last 7 days as a
   sparkline; **Statistics** shows 7 or 30 days with the warning level marked.
   Time on the cable is drawn in blue, and a gap in the line is time nothing
   was read (asleep, off, the app not running).
