@@ -152,6 +152,9 @@ fn updater(app: &AppHandle) -> Result<Updater, String> {
         .endpoints(endpoints)
         .and_then(|builder| builder.header("Accept", "application/vnd.github.raw"))
         .map_err(|err| err.to_string())?
+        // The setup program hands this to the app it starts again, which then
+        // stays in the tray: the update began in the background.
+        .installer_arg(crate::ARG_MINIMIZED)
         .configure_client(|client| client.connect_timeout(CONNECT_TIMEOUT).read_timeout(READ_TIMEOUT))
         .build()
         .map_err(|err| err.to_string())
@@ -165,6 +168,14 @@ pub fn check_due(auto_check: bool, last_check_ms: u64, now: u64) -> bool {
 /// A version is announced once; the next one is announced again.
 pub fn should_notify(notified: Option<&str>, version: &str) -> bool {
     notified != Some(version)
+}
+
+/// Whether this start is the first one of a newer version. `seen` is the
+/// version that ran last; versions up to 0.7.3 did not note it, so a copy with
+/// settings but no note was updated, and one with neither is new.
+pub fn just_updated(seen: Option<&str>, used_before: bool, current: &str) -> bool {
+    let parts = |version: &str| version.split('.').map(|part| part.parse().unwrap_or(0)).collect::<Vec<u32>>();
+    seen.map_or(used_before, |seen| parts(current) > parts(seen))
 }
 
 /// The setup program leaves `uninstall.exe` beside the binary; a portable copy
@@ -373,6 +384,17 @@ pub fn spawn_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notes_show_after_an_update_only() {
+        assert!(just_updated(Some("0.7.9"), true, "0.7.10"));
+        assert!(!just_updated(Some("0.7.10"), true, "0.7.10"));
+        // Put back to an older version by hand.
+        assert!(!just_updated(Some("0.8.0"), true, "0.7.10"));
+        // From a version that kept no note, and a new installation.
+        assert!(just_updated(None, true, "0.7.4"));
+        assert!(!just_updated(None, false, "0.7.4"));
+    }
 
     #[test]
     fn a_check_is_due_once_a_day_and_only_when_switched_on() {

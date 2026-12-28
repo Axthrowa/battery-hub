@@ -568,6 +568,7 @@ pub fn run() {
             state.scanning.store(true, Ordering::Release);
             let handle = app.handle().clone();
             std::thread::spawn(move || poll_loop(handle, state));
+            update_card::greet_after_update(app.handle());
             updater::spawn_loop(
                 app.handle().clone(),
                 app.state::<Arc<updater::UpdateState>>().inner().clone(),

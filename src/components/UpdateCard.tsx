@@ -1,32 +1,32 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "../lib/bridge";
 import { useUpdates } from "../hooks/useUpdates";
-
-/** The release notes without the lines every release repeats. */
-function changes(notes: string | null | undefined): string[] {
-  return (notes ?? "")
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith("- "))
-    .map((line) => line.slice(2))
-    .filter((line) => !/^\d+\.\d+\.\d+$/.test(line))
-    .slice(0, 30);
-}
+import { useSettings } from "../context/SettingsContext";
+import { noteLines } from "../lib/releaseNotes";
 
 /**
  * The window that opens in the corner of the screen when a check at launch
- * finds a new version (`update_card.rs`): what changed, and one button.
+ * finds a new version (`update_card.rs`): what changed, and one button. It
+ * closes once the download runs, and opens again if the update fails.
  */
 export function UpdateCard() {
   const { t } = useTranslation();
+  const { settings } = useSettings();
+  const [asked, setAsked] = useState(false);
   const { status, phase, percent, error, busy, install } = useUpdates();
   const available = status?.available ?? null;
   const close = () => {
     if (isTauri) void getCurrentWindow().close();
   };
-  const lines = changes(available?.notes);
+  // Not on the click: the request must have reached the tray process first.
+  useEffect(() => {
+    if (asked && phase === "downloading") close();
+  }, [asked, phase]);
+  const lines = noteLines(available?.notes, settings.locale);
+  const problem = error ?? status?.error;
 
   return (
     <div className="update-card" role="dialog" aria-labelledby="update-card-title">
@@ -68,9 +68,9 @@ export function UpdateCard() {
         </div>
       ) : null}
       {available && status && !status.installable ? <p className="update-card-hint">{t("updatePortableHint")}</p> : null}
-      {error ? (
+      {problem ? (
         <p className="update-card-error" role="alert">
-          {error}
+          {problem}
         </p>
       ) : null}
 
@@ -78,7 +78,10 @@ export function UpdateCard() {
         <button type="button" className="update-card-later" onClick={close}>
           {t("updateCardLater")}
         </button>
-        <button type="button" className="update-card-install" disabled={busy || !available} onClick={() => void install()}>
+        <button type="button" className="update-card-install" disabled={busy || !available} onClick={() => {
+            setAsked(true);
+            void install();
+          }}>
           {phase === "downloading"
             ? t("updateDownloading", { percent: percent ?? 0 })
             : phase === "installing"
