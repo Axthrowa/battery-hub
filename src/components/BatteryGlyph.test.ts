@@ -23,6 +23,7 @@ it("climbs from the level while charging, but from no more than 60%", () => {
   expect(glyph(42, true).style.getPropertyValue("--from")).toBe("42");
   expect(glyph(90, true).style.getPropertyValue("--from")).toBe("60");
   expect(glyph(90, true).style.getPropertyValue("--level")).toBe("90");
+  expect(glyph(42, true).querySelector("i")).toBeNull(); // no white edge on the fill
 });
 
 it("stays empty and still without a level", () => {

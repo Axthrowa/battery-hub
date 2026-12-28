@@ -459,12 +459,6 @@ mod imp {
                             );
                             draw_art(plain, fill, &icon);
                             plain.PopAxisAlignedClip();
-                            // A bright edge makes the climb easy to see.
-                            if row.charging && shown_level < 100 {
-                                if let Ok(brush) = plain.CreateSolidColorBrush(&color(0xff_ff_ff, 0.9), None) {
-                                    plain.FillRectangle(&rect(icon.left + reach - 1.5, icon.top + 16.0, 1.5, 14.0), &brush);
-                                }
-                            }
                         }
                         if row.charging {
                             painter.charging = true;

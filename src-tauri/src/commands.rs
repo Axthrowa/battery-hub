@@ -317,6 +317,11 @@ pub(crate) async fn install_update(
         if flushed.load(Ordering::Relaxed) {
             state.shutting_down.store(false, Ordering::Release);
         }
+        // The card closed itself when the download began; without the
+        // dashboard nothing else would show the reason.
+        if app.get_webview_window("main").is_none() {
+            crate::update_card::show(&app);
+        }
     })
 }
 

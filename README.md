@@ -692,7 +692,10 @@ announced with a notification and nothing is installed without asking:
 **Settings → General → Updates** has the daily-check switch, a **Check now**
 button and, when an update exists, **Update and restart**. The update is the
 NSIS installer, and it is verified against the public key in
-`tauri.conf.json` before it runs. A portable copy, or one installed with
+`tauri.conf.json` before it runs. It runs without a window, and the app comes
+back in the tray. The first start of a new version shows once what it brought
+(after the game, if one is running); **What's new in this version** in the same
+section shows it again. A portable copy, or one installed with
 `scripts/install`, cannot replace itself in place. It shows a link to the
 download page instead.
 

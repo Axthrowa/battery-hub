@@ -233,15 +233,12 @@
 .battery-glyph[data-tone="poor"] .is-fill { filter: hue-rotate(-115deg) saturate(1.6); }
 .battery-glyph .is-bolt { clip-path: polygon(56.25% 29.7%, 51% 47.7%, 61.3% 47.7%, 43.5% 73.4%, 48.8% 55.5%, 38.3% 55.5%); }
 .battery-glyph .is-dark { filter: grayscale(1) brightness(0.4); opacity: 0; }
-.battery-glyph i { position: absolute; top: 13.9%; left: calc(12.74% + var(--shown) * 0.67%); width: 3.26%; height: 73.7%; background: #fff; opacity: 0; }
 /* Charging, in the HUD's quarter-second steps. Kept under reduced motion: it is
    the charging status itself, and the HUD keeps it too. */
 .battery-glyph[data-charging] { animation: battery-climb 2s steps(7, jump-none) infinite; }
 .battery-glyph[data-charging] .is-dark { animation: battery-blink 1s step-end infinite; }
-.battery-glyph[data-charging] i { animation: battery-edge 2s step-end infinite; }
 @keyframes battery-climb { 0% { --shown: var(--from); } 87.5%, 100% { --shown: 100; } }
 @keyframes battery-blink { 50% { opacity: 0.8; } }
-@keyframes battery-edge { 0% { opacity: 0.9; } 75% { opacity: 0; } }
 .device-level-caption {
   color: var(--ui-subtle);
   font-size: 10px;

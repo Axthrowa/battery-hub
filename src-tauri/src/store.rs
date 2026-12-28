@@ -168,6 +168,11 @@ fn store_write(app: &AppHandle, key: &str, value: serde_json::Value) {
     }
 }
 
+/// Whether the dashboard has ever saved its settings.
+pub(crate) fn has_settings(app: &AppHandle) -> bool {
+    app.store(SETTINGS_STORE_FILE).is_ok_and(|store| store.has(SETTINGS_KEY))
+}
+
 /// One string from the stored settings, as the WebView last saved them.
 pub(crate) fn stored_setting(app: &AppHandle, key: &str) -> Option<String> {
     app.store(SETTINGS_STORE_FILE)

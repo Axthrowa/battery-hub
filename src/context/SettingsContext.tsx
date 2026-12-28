@@ -512,7 +512,7 @@ function writeLocal(settings: Settings, images: boolean) {
  * localStorage (one origin, one copy) and is not allowed to call anything
  * else (capabilities/tray-card.json). The native HUD reads the store itself.
  */
-const OWNER = typeof window === "undefined" || (window.location.hash !== "#tray" && window.location.hash !== "#update");
+const OWNER = typeof window === "undefined" || !/^#(tray|update)/.test(window.location.hash);
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslation();

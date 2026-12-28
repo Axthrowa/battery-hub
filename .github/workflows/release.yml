@@ -47,9 +47,6 @@ jobs:
             arch: arm64
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          # The whole history and tags, for the release notes below.
-          fetch-depth: 0
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -81,21 +78,20 @@ jobs:
             "$(grep -A1 '^name = "battery-hub"' src-tauri/Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p' | tr -d '\r')"; do
             test "$found" = "$version" || { echo "version files disagree: $found != $version (run npm run version:set)"; exit 1; }
           done
+          # The app shows these notes after the update.
+          test "$(head -1 src/release-notes.md | tr -d '\r')" = "# $version" || { echo "src/release-notes.md is not about $version"; exit 1; }
 
-      # The subject of every commit since the previous tag, merges left out.
+      # The notes the app itself shows, without their version heading.
       - name: Release notes
         id: notes
         shell: bash
         run: |
-          previous=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
-          range=${previous:+$previous..}$GITHUB_REF_NAME
           {
             echo "body<<NOTES_END"
             echo "Setup installs and updates itself; portable runs from any folder without installing."
             echo "Each file is listed with its SHA-256 in SHA256SUMS-x64.txt / SHA256SUMS-arm64.txt."
             echo
-            echo "Changes${previous:+ since $previous}:"
-            git log --no-merges --pretty='- %s' "$range" | grep -v '^- Merge ' | head -60
+            tail -n +2 src/release-notes.md | tr -d '\r'
             echo NOTES_END
           } >> "$GITHUB_OUTPUT"
 

@@ -107,6 +107,10 @@ Each release:
    checks (with `main` protected to require them). A PR merged before CI
    finished let clippy errors and a missing Docker file reach a release tag
    twice in 0.5.7.
+   Write what changed in `src/release-notes.md`, under `# <version>`, in
+   English and Turkish, one line per item. It is the body of the release and
+   what the app shows after the update; the workflow refuses a tag whose
+   version it does not name.
 2. Tag the merged commit on `main` and push the tag:
    `git tag -s v0.3.44 -m v0.3.44 && git push origin v0.3.44`.
    The workflow refuses a tag that does not match all of those files.

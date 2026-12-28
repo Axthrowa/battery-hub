@@ -24,6 +24,7 @@ import type { RestoreState } from "../../lib/backupRestore";
 import { changesAnything, summaryLines } from "../../lib/backupSummary";
 import { DEFAULT_SHORTCUT, acceleratorFrom } from "../../lib/shortcut";
 import { useUpdates } from "../../hooks/useUpdates";
+import { OWN_NOTES, noteLines } from "../../lib/releaseNotes";
 
 import { Choice, Section, Toggle } from "./controls";
 
@@ -563,6 +564,14 @@ function UpdateSection() {
             </button>
           ) : null}
         </div>
+        <details className="mt-2.5 text-xs text-neutral-400">
+          <summary className="cursor-pointer text-neutral-300">{t("whatsNew")}</summary>
+          <ul className="mt-1.5 list-disc space-y-1 pl-4">
+            {noteLines(OWN_NOTES, settings.locale).map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </details>
       </div>
     </Section>
   );
