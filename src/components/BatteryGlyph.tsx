@@ -35,7 +35,6 @@ export function BatteryGlyph({ percent, online, charging, label }: BatteryGlyphP
         <>
           <img className="is-bolt" src={icon} alt="" />
           <img className="is-bolt is-dark" src={icon} alt="" />
-          <i />
         </>
       ) : null}
     </span>
