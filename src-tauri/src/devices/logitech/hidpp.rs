@@ -173,7 +173,8 @@ pub(super) fn read_battery_status(dev: &HidDevice, device_index: u8, feat_index:
         return None;
     }
     let status = body.get(5).copied().unwrap_or(0);
-    Some((discharge, matches!(status, 1..=3)))
+    // 4 is a slow recharge, here only: in 0x1004 it is a charging fault.
+    Some((discharge, matches!(status, 1..=4)))
 }
 
 /// HID++ 1.0 GetRegister(0x0D) — only accept real replies, never error frames.
@@ -219,7 +220,8 @@ pub(super) fn read_hidpp10_battery(dev: &HidDevice, device_index: u8) -> Option<
         }
         if (1..=100).contains(&level) {
             let status = body.get(5).copied().unwrap_or(0);
-            let charging = status != 0;
+            // The top two bits: 0 on battery, 1 charging, 2 full on the cable.
+            let charging = matches!(status >> 6, 1 | 2);
             return Some((level, charging));
         }
     }

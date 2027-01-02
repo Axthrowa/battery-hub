@@ -261,7 +261,8 @@ fn read_aj_series_battery(dev: &HidDevice, attempts: u32) -> Option<(u8, bool)> 
         let mut poll = [0u8; 65];
         poll[0] = 0x00;
         poll[1] = 0xF7;
-        let sent = dev.send_feature_report(&poll).is_ok()
+        // The report is read even if none was taken: it may be there already.
+        let _ = dev.send_feature_report(&poll).is_ok()
             || {
                 let mut short = [0u8; 9];
                 short[0] = 0x00;
@@ -275,10 +276,6 @@ fn read_aj_series_battery(dev: &HidDevice, attempts: u32) -> Option<(u8, bool)> 
                 out[1] = 0xF7;
                 matches!(dev.write(&out), Ok(n) if n > 0)
             };
-
-        if !sent && attempt == 0 {
-            // Still try a naked GET — sometimes telemetry is already up.
-        }
 
         thread::sleep(Duration::from_millis(50 + attempt as u64 * 30));
 

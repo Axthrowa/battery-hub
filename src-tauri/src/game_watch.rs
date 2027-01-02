@@ -17,7 +17,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, GetWindowThreadProcessId, EVENT_SYSTEM_FOREGROUND, MSG, OBJID_WINDOW,
+    DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, EVENT_SYSTEM_FOREGROUND, MSG, OBJID_WINDOW,
     WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
 
@@ -48,6 +48,8 @@ pub(crate) fn spawn(sink: Sender<Signal>) {
             crate::devices::diagnostics::emit_line("[game] foreground hook unavailable");
             return;
         }
+        // The hook only tells of changes: a game may be in front already.
+        on_foreground(hook, EVENT_SYSTEM_FOREGROUND, GetForegroundWindow(), OBJID_WINDOW.0, 0, 0, 0);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             DispatchMessageW(&msg);
@@ -73,7 +75,7 @@ unsafe extern "system" fn on_foreground(
     }
     let mut pid = 0;
     GetWindowThreadProcessId(hwnd, Some(&mut pid));
-    if pid == 0 {
+    if pid == 0 || pid == std::process::id() {
         return;
     }
     // No path for a guarded game: it can still match a listed rule by name,

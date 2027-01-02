@@ -148,6 +148,13 @@ fn a_game_is_told_by_its_library_folder_not_its_launcher() {
 }
 
 #[test]
+fn a_game_with_origin_in_its_name_is_a_game() {
+    assert!(looks_like_game(r"D:\SteamLibrary\steamapps\common\Assassin's Creed Origins\ACOrigins.exe"));
+    assert!(looks_like_game(r"C:\Program Files\EA Games\Dragon Age\bin_ship\DragonAgeOrigins.exe"));
+    assert!(!looks_like_game(r"C:\Program Files\EA Games\Origin\Origin.exe"));
+}
+
+#[test]
 fn nearest_dpi_snaps_to_what_the_mouse_accepts() {
     let ranges = [[50, 10_000, 50], [10_100, 42_000, 100]];
     assert_eq!(nearest_dpi(&ranges, 1600), Some(1600));

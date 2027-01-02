@@ -145,6 +145,12 @@ impl std::ops::Deref for HidDevice {
 impl HidDevice {
     #[cfg(test)]
     pub fn fake(answer: impl FnMut(&[u8]) -> Option<Vec<u8>> + Send + 'static) -> (HidDevice, Sent) {
+        Self::fake_at(c"fake", answer)
+    }
+
+    /// A fake on its own path, as a second receiver would be.
+    #[cfg(test)]
+    pub fn fake_at(path: &CStr, answer: impl FnMut(&[u8]) -> Option<Vec<u8>> + Send + 'static) -> (HidDevice, Sent) {
         let sent = Sent::default();
         let fake = Fake {
             answer: Mutex::new(Box::new(answer)),
@@ -153,7 +159,7 @@ impl HidDevice {
             feature: Mutex::default(),
             refuses: false,
         };
-        (HidDevice { inner: Io::Fake(fake), tag: "fake".into(), path: c"fake".into(), _lease: None }, sent)
+        (HidDevice { inner: Io::Fake(fake), tag: "fake".into(), path: path.to_owned(), _lease: None }, sent)
     }
 
     /// A device that takes no frame at all.

@@ -18,6 +18,7 @@
 
 use super::{Brand, DeviceKind, DeviceReading};
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::{AgileReference, GUID, HSTRING};
@@ -79,6 +80,10 @@ fn to_percent(level: u8, max: u8) -> u8 {
     ((u16::from(level.min(max)) * 100) / u16::from(max)) as u8
 }
 
+fn steps_file() -> Option<PathBuf> {
+    Some(crate::store::data_folder()?.join("soundcore-steps.json"))
+}
+
 /// Where a device's vendor service lives, found once per device.
 #[derive(Clone)]
 struct Endpoint {
@@ -89,11 +94,27 @@ struct Endpoint {
 #[derive(Default)]
 struct State {
     endpoints: HashMap<String, Endpoint>,
-    max_level: HashMap<String, u8>,
+    /// The devices that count to 10, once read from `steps_file`.
+    max_level: Option<HashMap<String, u8>>,
     readings: HashMap<String, (DeviceReading, Instant)>,
     failed: HashMap<String, Instant>,
     /// The estimate inside the reported step, per device.
     gauges: HashMap<String, super::stepped::Gauge>,
+}
+
+/// How many steps the device counts to, now that it said `level`. A level of 5
+/// is half or full, so a device that counts to 10 is written to `file`, once:
+/// after a restart it would read double until it is above half again.
+fn max_level(known: &mut Option<HashMap<String, u8>>, file: Option<&Path>, device_id: &str, level: u8) -> u8 {
+    let known = known.get_or_insert_with(|| {
+        file.and_then(|file| std::fs::read(file).ok()).and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default()
+    });
+    if (6..=10).contains(&level) && known.insert(device_id.to_string(), 10).is_none() {
+        if let (Some(file), Ok(json)) = (file, serde_json::to_vec(known)) {
+            let _ = crate::store::write_whole(file, &json);
+        }
+    }
+    if known.contains_key(device_id) { 10 } else { 5 }
 }
 
 fn state() -> &'static Mutex<State> {
@@ -191,11 +212,7 @@ fn read_device(device_id: &str, name: &str) -> Option<DeviceReading> {
         .is_some_and(|flags| flags.iter().take(2).any(|flag| *flag == 1));
     let estimate = {
         let mut state = state().lock().ok()?;
-        let max = state.max_level.entry(device_id.to_string()).or_insert(5);
-        if level > *max && level <= 10 {
-            *max = 10;
-        }
-        let max = *max;
+        let max = max_level(&mut state.max_level, steps_file().as_deref(), device_id, level);
         state.gauges.entry(device_id.to_string()).or_default().update(level, max, charging, crate::now_ms())
     };
     Some(
@@ -314,6 +331,21 @@ mod tests {
         assert_eq!(lowest_level(&[4, 0xFF]), Some(4));
         assert_eq!(lowest_level(&[3, 5]), Some(3));
         assert_eq!(lowest_level(&[0xFF, 0xFF]), None);
+    }
+
+    #[test]
+    fn a_ten_step_device_is_still_one_after_a_restart() {
+        let file = std::env::temp_dir().join(format!("battery-hub-steps-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let mut run = None;
+        assert_eq!(max_level(&mut run, Some(&file), "five", 5), 5);
+        assert!(!file.exists(), "nothing to write for the usual five steps");
+        assert_eq!(max_level(&mut run, Some(&file), "ten", 8), 10);
+        assert_eq!(max_level(&mut run, Some(&file), "odd", 11), 5, "no model counts to eleven");
+        let mut restarted = None;
+        assert_eq!(max_level(&mut restarted, Some(&file), "ten", 4), 10);
+        assert_eq!(max_level(&mut restarted, Some(&file), "five", 4), 5);
+        std::fs::remove_file(&file).unwrap();
     }
 
     #[test]
