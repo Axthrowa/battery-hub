@@ -276,11 +276,18 @@ fn open(broker: &Broker) -> Result<Box<dyn Stream>, String> {
     Ok(Box::new(tls))
 }
 
+/// A name of its own for each connection: a broker drops the older of two with
+/// the same one. At most 23 characters, which every broker takes.
+fn client_id() -> String {
+    use std::hash::{BuildHasher, RandomState};
+    format!("battery-hub-{:08x}", RandomState::new().hash_one(0) as u32)
+}
+
 fn send(broker: &Broker, messages: &[Message]) -> Result<(), String> {
     let mut stream = open(broker)?;
     let password = crate::push::read_secret(crate::push::Secret::MqttPassword);
     stream
-        .write_all(&connect_packet("battery-hub", &broker.user, password.as_deref()))
+        .write_all(&connect_packet(&client_id(), &broker.user, password.as_deref()))
         .map_err(|e| e.to_string())?;
     let mut ack = [0u8; 4];
     stream.read_exact(&mut ack).map_err(|e| e.to_string())?;
@@ -298,27 +305,27 @@ fn send(broker: &Broker, messages: &[Message]) -> Result<(), String> {
     Ok(())
 }
 
-/// What went out last, and the cleanup still to be sent.
+/// What went out last and to which broker, and the cleanup still to be sent.
 struct Outbox {
-    last: Option<(Vec<Message>, Instant)>,
+    last: Option<(Broker, Vec<Message>, Instant)>,
     cleanup: Option<Cleanup>,
 }
 
 impl Outbox {
-    /// Send `next` to `host` unless it was just sent, behind the cleanup when
+    /// Send `next` to `broker` unless it was just sent, behind the cleanup when
     /// that broker is still owed it. `cleaned` runs once the cleanup went out.
     fn offer(
         &mut self,
-        host: &str,
+        broker: &Broker,
         next: Vec<Message>,
         send: impl FnOnce(&[Message]) -> Result<(), String>,
         cleaned: impl FnOnce(),
     ) -> Result<(), String> {
-        let old = self.cleanup.as_ref().filter(|old| old.host == host);
+        let old = self.cleanup.as_ref().filter(|old| old.host == broker.host);
         let fresh = self
             .last
             .as_ref()
-            .is_some_and(|(sent, at)| *sent == next && at.elapsed() < REFRESH);
+            .is_some_and(|(to, sent, at)| to == broker && *sent == next && at.elapsed() < REFRESH);
         if fresh && old.is_none() {
             return Ok(());
         }
@@ -330,7 +337,7 @@ impl Outbox {
             self.cleanup = None;
             cleaned();
         }
-        self.last = Some((next, Instant::now()));
+        self.last = Some((broker.clone(), next, Instant::now()));
         Ok(())
     }
 }
@@ -343,7 +350,7 @@ fn worker(app: AppHandle, shared: Arc<Shared>) -> SyncSender<PublicState> {
         for state in rx {
             let Some(broker) = broker(&shared) else { continue };
             let cleaned = || crate::store::session_set(&app, CLEANUP_KEY, false.into());
-            if let Err(err) = outbox.offer(&broker.host, messages(&state), |messages| send(&broker, messages), cleaned) {
+            if let Err(err) = outbox.offer(&broker, messages(&state), |messages| send(&broker, messages), cleaned) {
                 crate::devices::diagnostics::emit_line(&format!("[mqtt] not sent: {err}"));
             }
         }
@@ -506,6 +513,32 @@ mod tests {
         }
     }
 
+    fn at(host: &str, port: u16) -> Broker {
+        Broker { host: host.into(), port, tls: false, user: String::new() }
+    }
+
+    #[test]
+    fn a_new_broker_gets_the_state_at_once() {
+        let mut outbox = Outbox { last: None, cleanup: None };
+        let state = || vec![("battery-hub/x/state".to_string(), vec![1])];
+        let sent = std::cell::Cell::new(0);
+        for (broker, expected) in [(at("a", 1883), 1), (at("a", 1883), 1), (at("b", 1883), 2), (at("b", 8883), 3)] {
+            let ok = |_: &[Message]| {
+                sent.set(sent.get() + 1);
+                Ok(())
+            };
+            assert_eq!(outbox.offer(&broker, state(), ok, || {}), Ok(()));
+            assert_eq!(sent.get(), expected, "{broker:?}");
+        }
+    }
+
+    #[test]
+    fn two_connections_do_not_share_a_client_id() {
+        let (one, two) = (client_id(), client_id());
+        assert_ne!(one, two);
+        assert!(one.len() <= 23 && one.starts_with("battery-hub-"));
+    }
+
     #[test]
     fn the_cleanup_is_sent_once_and_to_its_own_broker_only() {
         let cleanup = Cleanup { host: "ha.local".into(), objects: vec!["id_bluetooth_001122334455_mouse".into()] };
@@ -518,14 +551,15 @@ mod tests {
         };
         let cleared = std::cell::Cell::new(0);
         let clear = || cleared.set(cleared.get() + 1);
+        let (ha, other) = (at("ha.local", 1883), at("other.local", 1883));
 
-        assert_eq!(outbox.offer("other.local", state(1), ok, clear), Ok(()));
+        assert_eq!(outbox.offer(&other, state(1), ok, clear), Ok(()));
         assert_eq!(*sent.borrow(), state(1), "another broker gets the state only");
-        assert!(outbox.offer("ha.local", state(2), |_| Err("offline".into()), clear).is_err());
+        assert!(outbox.offer(&ha, state(2), |_| Err("offline".into()), clear).is_err());
         assert_eq!(cleared.get(), 0, "the marker stays until the cleanup went out");
 
         // Still owed, also when the state is not news.
-        assert_eq!(outbox.offer("ha.local", state(1), ok, clear), Ok(()));
+        assert_eq!(outbox.offer(&ha, state(1), ok, clear), Ok(()));
         assert_eq!(cleared.get(), 1);
         assert_eq!(sent.borrow().len(), 4);
         let gone = sent.borrow()[..3].to_vec();
@@ -534,9 +568,9 @@ mod tests {
         assert_eq!(gone[2].0, "battery-hub/id_bluetooth_001122334455_mouse/state");
         assert!(gone.iter().all(|(_, payload)| payload.is_empty()));
 
-        assert_eq!(outbox.offer("ha.local", state(3), ok, clear), Ok(()));
+        assert_eq!(outbox.offer(&ha, state(3), ok, clear), Ok(()));
         assert_eq!(*sent.borrow(), state(3), "once");
-        assert_eq!(outbox.offer("ha.local", state(3), |_| panic!("just sent"), clear), Ok(()));
+        assert_eq!(outbox.offer(&ha, state(3), |_| panic!("just sent"), clear), Ok(()));
         assert_eq!(cleared.get(), 1);
     }
 }

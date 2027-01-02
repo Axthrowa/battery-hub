@@ -65,20 +65,22 @@ pub(crate) struct Day(pub i64, pub u8, pub u8, pub u8);
 
 /// Fold a reading into its day; says whether anything changed.
 fn note_day(list: &mut Vec<Day>, day: i64, percent: u8, health: Option<u8>) -> bool {
-    match list.last_mut() {
-        Some(last) if last.0 == day => {
-            let before = *last;
-            last.1 = last.1.min(percent);
-            last.2 = last.2.max(percent);
+    // Not always the last one: a clock that was wrong once left a later day.
+    match list.binary_search_by_key(&day, |known| known.0) {
+        Ok(at) => {
+            let known = &mut list[at];
+            let before = *known;
+            known.1 = known.1.min(percent);
+            known.2 = known.2.max(percent);
             if let Some(health) = health {
-                last.3 = health;
+                known.3 = health;
             }
-            *last != before
+            *known != before
         }
-        // The clock went back; the day already written stands.
-        Some(last) if last.0 > day => false,
-        _ => {
-            list.push(Day(day, percent, percent, health.unwrap_or(0)));
+        // Older than all of a full record: it would be dropped again at once.
+        Err(0) if list.len() >= MAX_DAYS => false,
+        Err(at) => {
+            list.insert(at, Day(day, percent, percent, health.unwrap_or(0)));
             if list.len() > MAX_DAYS {
                 list.drain(..list.len() - MAX_DAYS);
             }
@@ -413,7 +415,6 @@ mod tests {
         assert!(note_day(&mut days, 739_000, 80, None));
         assert!(note_day(&mut days, 739_000, 40, Some(97)));
         assert!(!note_day(&mut days, 739_000, 60, None), "inside the day's range");
-        assert!(!note_day(&mut days, 738_999, 10, None), "the clock went back");
         assert_eq!(days, [Day(739_000, 40, 80, 97)]);
         assert!(note_day(&mut days, 739_001, 30, None));
         let by_month = months(&days);
@@ -427,6 +428,19 @@ mod tests {
         }
         assert_eq!(long.len(), MAX_DAYS);
         assert_eq!(long[0].0, 700_010);
+        assert!(!note_day(&mut long, 700_000, 50, None), "older than all of a full record: nothing to save");
+        assert_eq!((long.len(), long[0].0), (MAX_DAYS, 700_010));
+    }
+
+    #[test]
+    fn one_day_from_a_wrong_clock_does_not_stop_the_record() {
+        use super::{note_day, Day};
+        let mut days = vec![Day(739_000, 40, 80, 97)];
+        assert!(note_day(&mut days, 740_500, 60, None), "the clock was years ahead once");
+        assert!(note_day(&mut days, 739_001, 50, None));
+        assert!(note_day(&mut days, 739_001, 45, None));
+        assert!(!note_day(&mut days, 739_001, 47, None));
+        assert_eq!(days, [Day(739_000, 40, 80, 97), Day(739_001, 45, 50, 0), Day(740_500, 60, 60, 0)]);
     }
 
     use super::*;

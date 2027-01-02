@@ -301,13 +301,20 @@ fn in_game_low(alert: &mut LowBatteryAlert, percent: u8) -> bool {
     }
 }
 
+/// Points above the threshold that prove a battery recovered. A gauge that
+/// hovers at the threshold would otherwise warn again at every swing.
+const REARM_ABOVE: u8 = 5;
+
 /// Notes a reading; true while enough of them in a row were low. A failed read
-/// must not re-arm an already delivered warning. Only a valid reading above
-/// the threshold proves that the battery recovered.
+/// must not re-arm an already delivered warning, nor one just at the threshold.
 fn confirm_low(alert: &mut LowBatteryAlert, reading: Option<u8>, threshold: u8) -> bool {
     match reading {
-        Some(percent) if percent >= threshold => {
+        Some(percent) if percent >= threshold.saturating_add(REARM_ABOVE).min(100) => {
             *alert = LowBatteryAlert::default();
+            false
+        }
+        Some(percent) if percent >= threshold => {
+            alert.consecutive = 0;
             false
         }
         Some(_) => {
@@ -366,6 +373,12 @@ pub(crate) fn can_alert_for(device: &DeviceReading) -> bool {
 /// already given is not repeated when it is unplugged still low.
 fn alert_level(device: &DeviceReading) -> Option<u8> {
     device.percent.filter(|_| can_alert_for(device) && !device.charging)
+}
+
+/// On the cable and out of the low range: the next low is a new one, however
+/// little was charged.
+fn recharged(device: &DeviceReading, threshold: u8) -> bool {
+    device.charging && can_alert_for(device) && device.percent.is_some_and(|level| level >= threshold)
 }
 
 /// Tell Windows who `com.axthrowa.battery-hub` is.
@@ -667,6 +680,9 @@ pub(crate) fn notify_low_battery(app: &AppHandle, shared: &Shared, snapshot: &De
         seen.insert(key.clone());
         let percent = alert_level(device);
         let alert = alerts.entry(key.clone()).or_default();
+        if recharged(device, threshold) {
+            *alert = LowBatteryAlert::default();
+        }
         let steps = low_steps(alert, percent, threshold, is_muted(shared, device, &snapshot.devices), held);
         let Some(percent) = percent else {
             continue;
@@ -982,9 +998,28 @@ mod tests {
         assert!(!low_battery_due(&mut alert, None, 20)); // missing does not re-arm
         assert!(!low_battery_due(&mut alert, Some(18), 20));
         assert!(!low_battery_due(&mut alert, Some(18), 20));
-        assert!(!low_battery_due(&mut alert, Some(20), 20));
+        assert!(!low_battery_due(&mut alert, Some(25), 20));
         assert!(!low_battery_due(&mut alert, Some(19), 20));
         assert!(low_battery_due(&mut alert, Some(19), 20));
+    }
+
+    #[test]
+    fn a_level_hovering_at_the_threshold_warns_once() {
+        let mut alert = LowBatteryAlert::default();
+        let given: Vec<LowSteps> = [19, 19, 20, 19, 19, 24, 19, 19]
+            .map(|level| low_steps(&mut alert, Some(level), 20, false, false))
+            .into_iter()
+            .filter(|steps| *steps != LowSteps::default())
+            .collect();
+        assert_eq!(given, [LowSteps { warn: true, webhook: true, ..Default::default() }]);
+        // Two in a row are still needed after a reading at the threshold.
+        let mut alert = LowBatteryAlert::default();
+        for level in [19, 20, 19] {
+            assert!(!low_battery_due(&mut alert, Some(level), 20));
+        }
+        // A threshold near the top can still be recovered from.
+        let mut alert = LowBatteryAlert::default();
+        assert!([97, 97, 100, 97, 97].map(|level| low_battery_due(&mut alert, Some(level), 98))[4]);
     }
 
     #[test]
@@ -994,7 +1029,12 @@ mod tests {
         let mut alert = LowBatteryAlert::default();
         assert!(!low_battery_due(&mut alert, alert_level(&mouse), 20));
         assert!(!low_battery_due(&mut alert, alert_level(&mouse), 20));
+        assert!(!recharged(&mouse, 20), "still low on the cable: not told again when unplugged");
+        mouse.percent = Some(22);
+        assert!(recharged(&mouse, 20));
         mouse.charging = false;
+        assert!(!recharged(&mouse, 20));
+        mouse.percent = Some(12);
         assert_eq!(alert_level(&mouse), Some(12));
     }
 

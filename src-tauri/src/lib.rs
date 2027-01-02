@@ -425,13 +425,15 @@ pub fn run() {
                 }
                 return;
             }
+            // The update card and the notes come and go without the dashboard.
+            if window.label() != "main" {
+                return;
+            }
             match event {
             // Let close proceed so WebView2 is destroyed. Process stays via prevent_exit.
             WindowEvent::CloseRequested { .. } => {
                 WINDOW_READY.store(false, Ordering::Release);
-                if window.label() == "main" {
-                    firmware::withdraw_question();
-                }
+                firmware::withdraw_question();
             }
             WindowEvent::Destroyed => {
                 WINDOW_READY.store(false, Ordering::Release);

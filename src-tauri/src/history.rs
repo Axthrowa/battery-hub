@@ -38,6 +38,8 @@ pub(crate) struct ChargeHistoryEntry {
     /// once the time passes `DRAIN_WINDOW_MS`, so newer use counts more.
     drain_points: Option<u32>,
     drain_ms: Option<u64>,
+    /// The level the next drop is counted from, and when it was noted.
+    drain_from: Option<(u8, u64)>,
     /// The same drain split by the report rate the mouse ran at (Hz to
     /// points and time), so a game at 4 kHz is not judged by desktop use.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -184,8 +186,10 @@ pub(crate) fn health(cycles: &[CycleRecord]) -> Option<Health> {
 const ACTIVE_GAP_MS: u64 = 5 * 60 * 1000;
 /// How much use the learned drain rate remembers before older use fades.
 const DRAIN_WINDOW_MS: u64 = 48 * 3_600_000;
-/// A drop faster than this in one gap is an unplug sag or a reconnect, not use.
+/// A drop faster than this is an unplug sag or a reconnect, not use.
 const MAX_POINTS_PER_HOUR: u64 = 60;
+/// A gauge may swing this far up without having been charged.
+const FLICKER_POINTS: u8 = 2;
 
 /// Follow a physical endpoint when Windows exposes one. Legacy vendor readers
 /// without one fall back to their hardware and product identity.
@@ -429,6 +433,24 @@ fn update_charge_history_entry(
 /// Games remembered per device; the least played one gives way.
 const MAX_GAMES: usize = 30;
 
+/// Points used since the last counted drop. Its pace is judged over that whole
+/// time, not over the gap between two reads, which may be seconds.
+fn points_dropped(from: &mut Option<(u8, u64)>, level: u8, now: u64) -> u8 {
+    let Some((mark, since)) = *from else {
+        *from = Some((level, now));
+        return 0;
+    };
+    if level >= mark && level - mark <= FLICKER_POINTS {
+        return 0;
+    }
+    *from = Some((level, now));
+    let used = mark.saturating_sub(level);
+    if u64::from(used) * 3_600_000 > MAX_POINTS_PER_HOUR * now.saturating_sub(since) {
+        return 0;
+    }
+    used
+}
+
 /// Add one stretch of use to a (points, ms) record, halving both once it
 /// spans the drain window so newer use counts more.
 fn learn(slot: &mut (u32, u64), used: u8, gap: u64) {
@@ -458,17 +480,17 @@ fn update_charge_history_entry_at(
     if let Some(level) = percent {
         entry.last_percent = Some(level);
         // Time in use: awake, off the cable, read again within a few minutes.
-        let gap = entry.last_read_ms.map(|last| now.saturating_sub(last));
-        if let Some(gap) = gap.filter(|gap| *gap <= ACTIVE_GAP_MS) {
+        let gap = entry.last_read_ms.map(|last| now.saturating_sub(last)).filter(|gap| *gap <= ACTIVE_GAP_MS);
+        if charging || gap.is_none() {
+            entry.drain_from = None;
+        }
+        let used = if charging { 0 } else { points_dropped(&mut entry.drain_from, level, now) };
+        if let Some(gap) = gap {
             if !charging && entry.full_at_ms.is_some() && !entry.cycle_complete {
                 entry.active_ms = Some(entry.active_ms.unwrap_or(0) + gap);
             }
             if !charging {
                 // Any drop in use teaches the rate, full charge or not.
-                let mut used = prior.map_or(0, |before| before.saturating_sub(level));
-                if u64::from(used) * 3_600_000 > MAX_POINTS_PER_HOUR * gap {
-                    used = 0;
-                }
                 let mut points = entry.drain_points.unwrap_or(0) + u32::from(used);
                 let mut time = entry.drain_ms.unwrap_or(0) + gap;
                 if time > DRAIN_WINDOW_MS {
@@ -831,6 +853,45 @@ mod tests {
         assert_eq!(history.last_runtime_ms, Some(3_600_000));
         assert_eq!(history.full_percent, Some(100));
         assert_eq!(history.consumed_percent, Some(20));
+    }
+
+    #[test]
+    fn use_is_learned_however_often_the_device_is_read() {
+        // The dashboard reads every 5 s, the tray just under a minute apart.
+        for step in [5_000u64, 10_000, 30_000, 59_990, 60_000] {
+            let mut history = ChargeHistoryEntry::default();
+            for i in 0..=(40 * 60_000 / step) {
+                let now = i * step;
+                let level = 80 - (now / (9 * 60_000)) as u8;
+                update_charge_history_entry(&mut history, false, false, Some(level), false, false, now);
+            }
+            assert_eq!(history.drain_points, Some(4), "read every {step} ms");
+        }
+    }
+
+    #[test]
+    fn a_gauge_that_flickers_is_not_use() {
+        let mut history = ChargeHistoryEntry::default();
+        let mut at = 0;
+        let mut read = |charging, level| {
+            at += 2 * 60_000;
+            update_charge_history_entry(&mut history, charging, false, Some(level), false, false, at);
+            history.drain_points.unwrap_or(0)
+        };
+        read(false, 50);
+        for _ in 0..5 {
+            assert_eq!(read(false, 49), 1);
+            assert_eq!(read(false, 50), 1);
+        }
+        assert_eq!(read(false, 48), 2);
+        // A wrong low level does not stop the learning once the real one is back.
+        assert_eq!(read(false, 20), 2);
+        read(false, 48);
+        assert_eq!(read(false, 47), 3);
+        // After a charge the count starts at the new level.
+        read(true, 90);
+        read(false, 90);
+        assert_eq!(read(false, 89), 4);
     }
 
     #[test]

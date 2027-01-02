@@ -332,9 +332,14 @@ async fn download(app: &AppHandle, state: &UpdateState, update: &Update) -> Resu
     Err(last)
 }
 
+/// Announce the version that waits, if any; its number once it was told.
+fn announce_waiting(waiting: &mut Option<UpdateInfo>, announce: impl FnOnce(&UpdateInfo) -> bool) -> Option<String> {
+    waiting.take_if(|found| announce(found)).map(|found| found.version)
+}
+
 /// The background check. `announce` is handed each newly found version and
 /// says whether it reached the user; a version it could not announce (a game
-/// was running) is announced at the next check instead.
+/// was running) is offered again every `WAKE_EVERY`.
 /// Failures are logged and retried at the next due time, never fatal.
 pub fn spawn_loop(
     app: AppHandle,
@@ -347,6 +352,8 @@ pub fn spawn_loop(
         std::thread::sleep(FIRST_CHECK_DELAY);
         // Every launch checks once, then once a day.
         let mut launch = true;
+        // Found, but not told yet.
+        let mut waiting = None;
         loop {
             let now = now_ms();
             let last = state.last_check_ms.load(Ordering::Relaxed);
@@ -357,17 +364,15 @@ pub fn spawn_loop(
             if !crate::net::offline() && due {
                 match tauri::async_runtime::block_on(check(&app, &state, now)) {
                     Ok(Some(found)) => {
-                        let mut notified = state.notified_version.locked();
-                        if should_notify(notified.as_deref(), &found.version) {
-                            *notified = Some(found.version.clone());
-                            drop(notified);
+                        if should_notify(state.notified_version.locked().as_deref(), &found.version) {
                             log(&format!("[update] {} available", found.version));
-                            if !announce(&app, &found) {
-                                *state.notified_version.locked() = None;
-                            }
+                            waiting = Some(found);
                         }
                     }
-                    Ok(None) => log("[update] up to date"),
+                    Ok(None) => {
+                        waiting = None;
+                        log("[update] up to date");
+                    }
                     Err(err) => {
                         // Count the attempt so a dead network is not asked
                         // every hour; the next try is a day away either way.
@@ -375,6 +380,9 @@ pub fn spawn_loop(
                         log(&format!("[update] check failed: {err}"));
                     }
                 }
+            }
+            if let Some(version) = announce_waiting(&mut waiting, |found| announce(&app, found)) {
+                *state.notified_version.locked() = Some(version);
             }
             std::thread::sleep(WAKE_EVERY);
         }
@@ -394,6 +402,15 @@ mod tests {
         // From a version that kept no note, and a new installation.
         assert!(just_updated(None, true, "0.7.4"));
         assert!(!just_updated(None, false, "0.7.4"));
+    }
+
+    #[test]
+    fn news_held_back_by_a_game_is_offered_again() {
+        let found = UpdateInfo { version: "9.9.9".into(), current_version: "1.0.0".into(), notes: None, date_ms: None };
+        let mut waiting = Some(found);
+        assert_eq!(announce_waiting(&mut waiting, |_| false), None, "a game runs");
+        assert_eq!(announce_waiting(&mut waiting, |found| found.version == "9.9.9").as_deref(), Some("9.9.9"));
+        assert_eq!(announce_waiting(&mut waiting, |_| panic!("told once")), None);
     }
 
     #[test]
