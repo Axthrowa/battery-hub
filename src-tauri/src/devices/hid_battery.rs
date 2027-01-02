@@ -30,11 +30,17 @@ const INPUT_BUDGET_MS: u64 = 120;
 const HEURISTIC_REPORT_IDS: [u8; 9] = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x00];
 
 /// Report descriptors are static per interface, so each path is parsed once:
-/// after the first poll only devices that actually declare a battery field
-/// (or sit on a battery page) are opened again.
-fn layout_cache() -> &'static Mutex<HashMap<String, Option<BatteryLayout>>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Option<BatteryLayout>>>> = OnceLock::new();
+/// after the first poll only the devices in `worth_opening` are opened again.
+/// A failed read is not kept: the device may just have been busy.
+fn layout_cache() -> &'static Mutex<HashMap<String, BatteryLayout>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, BatteryLayout>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Whether an interface can have a level to read. `known` is its parsed
+/// descriptor, once that was read.
+fn worth_opening(known: Option<&BatteryLayout>, scannable: bool, sony_pad: bool) -> bool {
+    scannable || sony_pad || known.is_none_or(BatteryLayout::has_battery)
 }
 
 fn layout_of(dev: &HidDevice) -> Option<BatteryLayout> {
@@ -307,9 +313,8 @@ pub fn read_all() -> Vec<DeviceReading> {
             .ok()
             .and_then(|cache| cache.get(&path_key).cloned());
         let scannable = battery_collection(info.usage_page());
-        // Already known to declare no battery field, and no reason to scan
-        // it either — skip the open entirely.
-        if matches!(cached, Some(None)) && !scannable {
+        let sony_pad = info.vendor_id() == 0x054C && sony_gamepad(info.product_id());
+        if !worth_opening(cached.as_ref(), scannable, sony_pad) {
             continue;
         }
 
@@ -318,10 +323,10 @@ pub fn read_all() -> Vec<DeviceReading> {
         };
 
         let layout = match cached {
-            Some(known) => known,
+            Some(known) => Some(known),
             None => {
                 let parsed = layout_of(&dev);
-                if let Ok(mut cache) = layout_cache().lock() {
+                if let (Some(parsed), Ok(mut cache)) = (&parsed, layout_cache().lock()) {
                     cache.insert(path_key, parsed.clone());
                 }
                 parsed
@@ -338,7 +343,7 @@ pub fn read_all() -> Vec<DeviceReading> {
             _ => None,
         };
         let mut evidence = if reading.is_some() { 3 } else { 0 };
-        if reading.is_none() && info.vendor_id() == 0x054C && sony_gamepad(info.product_id()) {
+        if reading.is_none() && sony_pad {
             reading = read_sony_gamepad(&dev, info.product_id());
             if reading.is_some() {
                 evidence = 2;
@@ -427,6 +432,21 @@ mod tests {
         );
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].percent, Some(80));
+    }
+
+    #[test]
+    fn an_interface_without_a_battery_is_not_opened_again() {
+        use super::{desc, worth_opening};
+        let battery = desc::parse(&[
+            0x05, 0x06, 0x09, 0x20, 0x15, 0x00, 0x26, 0x64, 0x00, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02,
+        ]);
+        let none = desc::parse(&[0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0xC0]);
+        assert!(battery.has_battery() && !none.has_battery());
+        assert!(worth_opening(None, false, false), "not read yet, or the read failed");
+        assert!(worth_opening(Some(&battery), false, false));
+        assert!(!worth_opening(Some(&none), false, false));
+        assert!(worth_opening(Some(&none), true, false), "a battery page is scanned");
+        assert!(worth_opening(Some(&none), false, true), "a pad has its level in the input report");
     }
 
     #[test]

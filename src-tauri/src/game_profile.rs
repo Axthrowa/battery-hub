@@ -166,7 +166,7 @@ const NOT_GAMES: &[&str] = &[
     "launcher", "crashreport", "crashhandler", "bugreport", "easyanticheat", "beservice", "battleye",
     "unins", "setup", "install", "redist", "vc_redist", "dxsetup", "steamerrorreporter", "updater",
     "cefprocess", "webhelper", "socialclub", "battle.net", "riotclient", "epicgames", "ubisoftconnect",
-    "eadesktop", "origin", "galaxyclient", "steam.exe", "agent.exe", "overlay",
+    "eadesktop", "origin.exe", "galaxyclient", "steam.exe", "agent.exe", "overlay",
     // BattlEye's own starters (TslGame_BE.exe) and PUBG's bootstrapper.
     "_be.exe", "beclient", "execpubg",
 ];

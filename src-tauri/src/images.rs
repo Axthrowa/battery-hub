@@ -109,8 +109,16 @@ impl Web {
 
     fn json(&self, request: RequestBuilder) -> Option<serde_json::Value> {
         let response = self.send(request)?;
+        serde_json::from_slice(&self.body(response, MAX_JSON_BYTES)?).ok()
+    }
+
+    /// The whole body. One that breaks off or stalls is no answer; one that is
+    /// too large is.
+    fn body(&self, response: Response, max: usize) -> Option<Vec<u8>> {
         let declared = response.content_length();
-        serde_json::from_slice(&read_capped(response, declared, MAX_JSON_BYTES, IMAGE_TOTAL).ok()?).ok()
+        read_capped(response, declared, max, IMAGE_TOTAL)
+            .map_err(|err| if err != TOO_LARGE { self.unreached.set(true) })
+            .ok()
     }
 
     /// What a lookup found. Nothing found counts only if every site answered.
@@ -254,6 +262,8 @@ fn summary_thumbnail(client: &Web, title: &str) -> Vec<String> {
     .collect()
 }
 
+const TOO_LARGE: &str = "file too large";
+
 /// Reads `source` up to `max` bytes within `total`. The count is of the bytes
 /// read, not of what the server says: `declared` (Content-Length) only refuses
 /// early, and a missing or wrong one does not lift the cap. The request
@@ -261,7 +271,7 @@ fn summary_thumbnail(client: &Web, title: &str) -> Vec<String> {
 /// read can still last a whole timeout.
 pub(crate) fn read_capped(mut source: impl std::io::Read, declared: Option<u64>, max: usize, total: std::time::Duration) -> Result<Vec<u8>, String> {
     if declared.is_some_and(|len| len > max as u64) {
-        return Err("file too large".into());
+        return Err(TOO_LARGE.into());
     }
     let started = std::time::Instant::now();
     let mut bytes = Vec::new();
@@ -276,7 +286,7 @@ pub(crate) fn read_capped(mut source: impl std::io::Read, declared: Option<u64>,
             return Ok(bytes);
         }
         if bytes.len() + read > max {
-            return Err("file too large".into());
+            return Err(TOO_LARGE.into());
         }
         bytes.extend_from_slice(chunk.get(..read).unwrap_or_default());
         if started.elapsed() > total {
@@ -287,8 +297,7 @@ pub(crate) fn read_capped(mut source: impl std::io::Read, declared: Option<u64>,
 
 fn download_image(client: &Web, url: &str) -> Option<String> {
     let response = client.send(client.get(url))?;
-    let declared = response.content_length();
-    data_uri(&read_capped(response, declared, MAX_BYTES, IMAGE_TOTAL).ok()?)
+    data_uri(&client.body(response, MAX_BYTES)?)
 }
 
 fn client_builder() -> reqwest::blocking::ClientBuilder {
@@ -390,13 +399,13 @@ fn host_allowed(url: &str, suffixes: &[&str]) -> bool {
     suffixes.iter().any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
 }
 
-fn read_text(response: Response) -> Option<String> {
+fn read_text(client: &Web, response: Response) -> Option<String> {
     use std::io::Read;
     let mut bytes = Vec::new();
     let mut chunk = [0_u8; 8192];
     let mut response = response;
     loop {
-        let read = response.read(&mut chunk).ok()?;
+        let read = response.read(&mut chunk).map_err(|_| client.unreached.set(true)).ok()?;
         if read == 0 {
             break;
         }
@@ -413,7 +422,7 @@ fn get_text(client: &Web, url: &str, referer: Option<&str>) -> Option<String> {
     if let Some(referer) = referer {
         request = request.header(reqwest::header::REFERER, referer);
     }
-    read_text(client.send(request)?)
+    read_text(client, client.send(request)?)
 }
 
 fn razer_image(client: &Web, model: &str) -> Option<String> {
@@ -996,6 +1005,32 @@ mod tests {
         assert!(ask(&answers("429 Too Many Requests")).is_err());
         let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         assert!(ask(&format!("http://{closed}/")).is_err());
+    }
+
+    #[test]
+    fn an_answer_that_breaks_off_is_not_a_missing_picture() {
+        use std::io::{Read, Write};
+        let site = |length: usize| {
+            let site = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/", site.local_addr().unwrap());
+            std::thread::spawn(move || {
+                let (mut stream, _) = site.accept().unwrap();
+                let _ = stream.read(&mut [0; 1024]);
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\nabc");
+            });
+            url
+        };
+        let web = || Web { client: client_builder().no_proxy().build().unwrap(), unreached: Cell::new(false) };
+        let image = web();
+        assert!(image.outcome(download_image(&image, &site(1000))).is_err());
+        let json = web();
+        assert!(json.json(json.get(site(1000))).is_none() && json.unreached.get());
+        let page = web();
+        assert!(get_text(&page, &site(1000), None).is_none() && page.unreached.get());
+        // Whole but no picture, or too large: the site did answer.
+        let other = web();
+        assert!(matches!(other.outcome(download_image(&other, &site(3))), Ok(None)));
+        assert!(matches!(other.outcome(download_image(&other, &site(MAX_BYTES + 1))), Ok(None)));
     }
 
     #[test]

@@ -706,6 +706,10 @@ export function NotificationsTab() {
           type="file"
           accept="audio/wav,.wav"
           className="hidden"
+          // With a file still in it, choosing the same one again fires no change.
+          onClick={(event) => {
+            event.currentTarget.value = "";
+          }}
           onChange={(event) => void takeSound(event.target.files?.[0] ?? null)}
         />
       </Section>

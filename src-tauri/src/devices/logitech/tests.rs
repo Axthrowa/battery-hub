@@ -466,3 +466,99 @@ fn an_unknown_0x1000_level_is_not_five_percent() {
     assert_eq!(hidpp::read_battery_status(&answer(3), 1, 6), Some((3, false)), "3 is 3 %, not a band");
     assert_eq!(hidpp::read_battery_status(&answer(101), 1, 6), None);
 }
+
+#[test]
+fn a_slow_recharge_on_0x1000_is_charging() {
+    let charging = |status: u8| {
+        let (dev, _) = HidDevice::fake(move |frame| {
+            let mut reply = frame.to_vec();
+            reply[4..7].copy_from_slice(&[40, 30, status]);
+            Some(reply)
+        });
+        hidpp::read_battery_status(&dev, 1, 6).map(|(_, charging)| charging)
+    };
+    // 0 on battery, 1 to 4 on the cable (4 slowly), 5 and up a charging fault.
+    assert_eq!([0, 1, 2, 3, 4, 5].map(charging), [false, true, true, true, true, false].map(Some));
+}
+
+#[test]
+fn a_hidpp10_device_on_battery_is_not_charging() {
+    let read = |status: u8| {
+        let (dev, _) = HidDevice::fake(move |frame| Some(vec![0x10, frame[1], 0x81, 0x0D, 70, 0, status]));
+        hidpp::read_hidpp10_battery(&dev, 1)
+    };
+    assert_eq!(read(0x30), Some((70, false)), "on battery");
+    assert_eq!(read(0x50), Some((70, true)), "charging");
+    assert_eq!(read(0x90), Some((70, true)), "full on the cable");
+}
+
+/// A receiver at `path` with one device in slot 1 that carries a name, a
+/// firmware version and 0x1004 but no sensor, and does not answer while `silent`.
+fn receiver_with(
+    path: &CStr,
+    name: &'static str,
+    level: u8,
+    silent: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> HidDevice {
+    const FEATURES: [(u16, u8); 4] = [(0x0001, 1), (0x0003, 2), (0x0005, 3), (0x1004, 6)];
+    HidDevice::fake_at(path, move |frame| {
+        if silent.load(std::sync::atomic::Ordering::SeqCst) {
+            return None;
+        }
+        let mut reply = frame.to_vec();
+        match (frame[2], frame[3] >> 4) {
+            (0, 0) => {
+                let id = u16::from_be_bytes([frame[4], frame[5]]);
+                reply[4] = FEATURES.iter().find(|(known, _)| *known == id).map_or(0, |(_, at)| *at);
+            }
+            (1, 1) => {
+                let id = FEATURES.iter().find(|(_, at)| *at == frame[4]).map_or(0, |(id, _)| *id);
+                reply[4..6].copy_from_slice(&id.to_be_bytes());
+            }
+            (2, 0) => reply[4] = 1,
+            // The build tells the two models apart.
+            (2, 1) => reply[4..12].copy_from_slice(&[0, b'R', b'Q', b'M', 1, 1, 0, level]),
+            (3, 0) => reply[4] = name.len() as u8,
+            (3, 1) => reply[4..4 + name.len()].copy_from_slice(name.as_bytes()),
+            (6, 1) => reply[4..7].copy_from_slice(&[level, 0, 0]),
+            _ => {}
+        }
+        Some(reply)
+    })
+    .0
+}
+
+fn cards(dev: &HidDevice) -> Vec<(String, Option<u8>)> {
+    probe_devices(dev, "USB Receiver", 0x046D, 0xC54D, &[1]).0.into_iter().map(|r| (r.product, r.percent)).collect()
+}
+
+#[test]
+fn two_receivers_do_not_share_a_slots_level_and_name() {
+    let (awake, asleep) = (std::sync::Arc::default(), std::sync::Arc::new(true.into()));
+    let a = receiver_with(c"two-receivers-a", "Mouse A", 80, awake);
+    assert_eq!(cards(&a), [("Mouse A".to_string(), Some(80))]);
+    let b = receiver_with(c"two-receivers-b", "Mouse B", 30, asleep);
+    assert_eq!(cards(&b), [], "the mouse on the first receiver is not shown for the silent second");
+    let b = receiver_with(c"two-receivers-b", "Mouse B", 30, Default::default());
+    assert_eq!(cards(&b), [("Mouse B".to_string(), Some(30))]);
+}
+
+#[test]
+fn a_sleeping_mouse_keeps_its_name_and_recent_level() {
+    let silent = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let dev = receiver_with(c"sleeper", "Sleeper", 55, silent.clone());
+    assert_eq!(cards(&dev), [("Sleeper".to_string(), Some(55))]);
+    silent.store(true, std::sync::atomic::Ordering::SeqCst);
+    feature_cache().lock().unwrap().remove(&slot(&dev, 1));
+    assert_eq!(cards(&dev), [("Sleeper".to_string(), Some(55))]);
+}
+
+#[test]
+fn another_model_in_a_slot_does_not_keep_the_old_name() {
+    let old = receiver_with(c"slot-replaced", "Old Keys", 60, Default::default());
+    assert_eq!(cards(&old), [("Old Keys".to_string(), Some(60))]);
+    let new = receiver_with(c"slot-replaced", "New Keys", 90, Default::default());
+    // The next look at the features, a minute later or after a replug.
+    feature_cache().lock().unwrap().remove(&slot(&new, 1));
+    assert_eq!(cards(&new), [("New Keys".to_string(), Some(90))]);
+}

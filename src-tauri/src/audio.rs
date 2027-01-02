@@ -162,6 +162,10 @@ impl AudioSwitch {
             }
         }
         let left: Vec<String> = gone.iter().filter_map(|key| output_of(self, key)).collect();
+        // The sound of a headset that went goes to one that is still on.
+        if found.is_none() && self.was_playing(&gone, &left, &current, &outputs) {
+            found = keys.iter().find_map(|key| Some((key.clone(), output_of(self, key)?)));
+        }
         self.decide(found, &gone, &left, &current, &outputs)
     }
 
@@ -190,6 +194,16 @@ impl AudioSwitch {
         (arrived, gone)
     }
 
+    /// Whether the sound is still on a headset in `gone`, or its output vanished
+    /// with it and Windows picked one. Anything else is the user's own choice.
+    fn was_playing(&self, gone: &[String], left: &[String], current_default: &str, outputs: &[Output]) -> bool {
+        left.iter().any(|id| id == current_default)
+            || self.active.as_ref().is_some_and(|active| {
+                gone.contains(&active.key)
+                    && (active.output == current_default || !outputs.iter().any(|o| o.id == active.output))
+            })
+    }
+
     /// Decide, given the outputs and the current default, after `observe`.
     /// `left` is the output of each headset in `gone`, where one is known.
     pub(crate) fn decide(
@@ -200,32 +214,32 @@ impl AudioSwitch {
         current_default: &str,
         outputs: &[Output],
     ) -> Option<Action> {
-        if !gone.is_empty() {
-            let switched = self.active.take_if(|active| gone.contains(&active.key));
-            let exists = |id: &str| outputs.iter().any(|o| o.id == id);
-            // Only while the sound is still on the headset that went (or its
-            // output vanished with it and Windows picked one): anything else
-            // is the user's own choice and is left alone.
-            let ours = left.iter().any(|id| id == current_default)
-                || switched.as_ref().is_some_and(|a| a.output == current_default || !exists(&a.output));
+        let ours = self.was_playing(gone, left, current_default, outputs);
+        let exists = |id: &str| outputs.iter().any(|o| o.id == id);
+        // What played before the headset that went.
+        let before = self
+            .active
+            .take_if(|active| gone.contains(&active.key))
+            .map(|active| active.previous)
+            .filter(|id| ours && exists(id));
+        let Some((key, output)) = arrived else {
             if !ours {
                 return None;
             }
             let fallback = self.settings.fallback.clone().filter(|id| exists(id));
-            let previous = switched.map(|a| a.previous).filter(|id| exists(id));
-            let output = fallback.or(previous)?;
+            let output = fallback.or(before)?;
             return (output != current_default).then_some(Action::Restore { output });
-        }
-        let (key, output) = arrived?;
-        if self.active.is_some() || output == current_default {
+        };
+        // Windows may have moved the sound there itself: what played before is kept.
+        if self.active.is_some() || (output == current_default && before.is_none()) {
             return None;
         }
         self.active = Some(Active {
             key: key.clone(),
             output: output.clone(),
-            previous: current_default.to_string(),
+            previous: before.unwrap_or_else(|| current_default.to_string()),
         });
-        Some(Action::SwitchTo { key, output })
+        (output != current_default).then_some(Action::SwitchTo { key, output })
     }
 }
 
@@ -451,6 +465,37 @@ mod tests {
         assert_eq!(poll(&[], playing()), None);
         assert_eq!(poll(&[], Err("busy".into())), None);
         assert_eq!(poll(&[], playing()), Some(Action::Restore { output: "spk".into() }));
+    }
+
+    #[test]
+    fn the_sound_follows_a_swap_to_another_headset() {
+        let headset = |key: &str, name: &str| (key.to_string(), name.to_string(), String::new());
+        let (a, b) = (headset("a", "Alpha"), headset("b", "Bravo"));
+        let outputs = |playing: &str| {
+            let list = ["spk", "alpha", "bravo"].map(|id| output(id, id, id == playing)).to_vec();
+            move || Ok(list)
+        };
+        let to_b = Some(Action::SwitchTo { key: "b".into(), output: "bravo".into() });
+        let to_speakers = Some(Action::Restore { output: "spk".into() });
+
+        // B comes on before A counts as off, in the same poll, or was on all along.
+        for before in [vec![vec![b.clone()]], vec![vec![]], vec![vec![a.clone(), b.clone()], vec![b.clone()]]] {
+            let mut audio = AudioSwitch::default();
+            assert!(audio.step(std::slice::from_ref(&a), outputs("spk")).is_some());
+            for poll in &before {
+                assert_eq!(audio.step(poll, outputs("alpha")), None, "{before:?}");
+            }
+            assert_eq!(audio.step(std::slice::from_ref(&b), outputs("alpha")), to_b, "{before:?}");
+            // B goes off: back to what played before A.
+            assert_eq!(audio.step(&[], outputs("bravo")), None);
+            assert_eq!(audio.step(&[], outputs("bravo")), to_speakers, "{before:?}");
+        }
+
+        // The user had moved the sound: a headset that stays on does not take it.
+        let mut audio = AudioSwitch::default();
+        audio.step(std::slice::from_ref(&a), outputs("spk"));
+        audio.step(std::slice::from_ref(&b), outputs("spk"));
+        assert_eq!(audio.step(std::slice::from_ref(&b), outputs("spk")), None);
     }
 
     #[test]

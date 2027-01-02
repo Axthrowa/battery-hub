@@ -1,13 +1,15 @@
 // Copyright (c) 2026 AxthrowA. All rights reserved.
 //! Soundcore — battery from the vendor RFCOMM service (`soundcore_rfcomm`),
-//! with Windows' own Bluetooth battery property as the fallback and as the
-//! presence report for a device that is connected but not answering.
+//! and the Bluetooth listing of the diagnostics. A device that does not answer
+//! there is left to the readers of every Bluetooth device: `windows_battery`
+//! has the level Windows knows, `wireless_inventory` that it is connected.
 
-use super::{Brand, DeviceReading};
+#[cfg(not(windows))]
+use super::Brand;
+use super::DeviceReading;
 
 #[cfg(windows)]
 mod winbt {
-    use super::{Brand, DeviceReading};
     use std::ffi::OsString;
     use std::mem::{size_of, zeroed};
     use std::os::windows::ffi::OsStringExt;
@@ -29,7 +31,6 @@ mod winbt {
 
     const DEVPROP_TYPE_BYTE: u32 = 0x0000_0003;
     const DEVPROP_TYPE_UINT32: u32 = 0x0000_0007;
-    const DEVPROP_TYPE_BOOLEAN: u32 = 0x0000_0011;
     const DEVPROP_TYPE_BYTE_MASK: u32 = 0x0000_0FFF;
 
     #[repr(C)]
@@ -70,18 +71,6 @@ mod winbt {
             data4: [0xBD, 0x47, 0x8D, 0xDB, 0xF4, 0x25, 0xBB, 0xE5],
         },
         pid: 2,
-    };
-
-    /// `DEVPKEY_Device_IsConnected`: a paired device is listed whether or not
-    /// it is switched on, and only this says which.
-    const DEVPKEY_IS_CONNECTED: Devpropkey = Devpropkey {
-        fmtid: Guid {
-            data1: 0x83DA_6326,
-            data2: 0x97A6,
-            data3: 0x4088,
-            data4: [0x94, 0x53, 0xA1, 0x92, 0x3F, 0x57, 0x3B, 0x29],
-        },
-        pid: 15,
     };
 
     const DEVPKEY_AEP_BATTERY: Devpropkey = Devpropkey {
@@ -180,25 +169,6 @@ mod winbt {
         }
     }
 
-    fn read_connected(set: DevInfo, data: &SpDevinfoData) -> Option<bool> {
-        let mut prop_type = 0u32;
-        let mut value = 0u8;
-        // SAFETY: `set`/`data` are valid; `value` is a 1-byte buffer passed with size 1.
-        let ok = unsafe {
-            SetupDiGetDevicePropertyW(
-                set,
-                data,
-                &DEVPKEY_IS_CONNECTED,
-                &mut prop_type,
-                &mut value,
-                1,
-                ptr::null_mut(),
-                0,
-            )
-        };
-        (ok != 0 && prop_type & DEVPROP_TYPE_BYTE_MASK == DEVPROP_TYPE_BOOLEAN).then_some(value != 0)
-    }
-
     fn read_battery_prop(set: DevInfo, data: &SpDevinfoData, key: &Devpropkey) -> Option<u8> {
         let mut prop_type = 0u32;
         let mut needed = 0u32;
@@ -262,124 +232,6 @@ mod winbt {
                     SetupDiDestroyDeviceInfoList(self.0);
                 }
             }
-        }
-    }
-
-    pub fn read() -> Vec<DeviceReading> {
-        // The vendor RFCOMM service answers for speakers, headphones and
-        // earbuds alike; Windows' own battery property is the fallback, and
-        // also what reports a device that is present but not answering.
-        let answered = crate::devices::soundcore_rfcomm::read_all();
-        if !answered.is_empty() {
-            return answered;
-        }
-        vec![read_via_setupapi().unwrap_or_else(|| {
-            DeviceReading::failed(
-                Brand::soundcore(),
-                "Soundcore",
-                "Bluetooth",
-                "No connected Soundcore Bluetooth device found.",
-                false,
-            )
-        })]
-    }
-
-    fn read_via_setupapi() -> Option<DeviceReading> {
-        // SAFETY: each set is checked with `invalid` before use and owned by a guard that destroys it; every buffer is passed with its real length.
-        unsafe {
-            let set = SetupDiGetClassDevsW(
-                &GUID_DEVCLASS_BLUETOOTH,
-                ptr::null(),
-                ptr::null_mut(),
-                DIGCF_PRESENT,
-            );
-            let set = if invalid(set) {
-                SetupDiGetClassDevsW(
-                    ptr::null(),
-                    ptr::null(),
-                    ptr::null_mut(),
-                    DIGCF_PRESENT | DIGCF_ALLCLASSES,
-                )
-            } else {
-                set
-            };
-            if invalid(set) {
-                return None;
-            }
-            Some(scan(DeviceSet(set)))
-        }
-    }
-
-    fn scan(set: DeviceSet) -> DeviceReading {
-        let mut index = 0u32;
-        let mut saw_named = false;
-        let mut connected = false;
-        let mut last_name = String::from("Soundcore");
-
-        loop {
-            // SAFETY: SP_DEVINFO_DATA is plain data, all zeroes is a valid value; cbSize is set before use.
-            let mut data: SpDevinfoData = unsafe { zeroed() };
-            data.cb_size = size_of::<SpDevinfoData>() as u32;
-            // SAFETY: `set` is valid and `data.cbSize` is set as the API requires.
-            let ok = unsafe { SetupDiEnumDeviceInfo(set.0, index, &mut data) };
-            if ok == 0 {
-                // SAFETY: no preconditions.
-                let err = unsafe { GetLastError() };
-                if err == ERROR_NO_MORE_ITEMS {
-                    break;
-                }
-                index += 1;
-                continue;
-            }
-            index += 1;
-
-            let friendly = registry_string(set.0, &data, SPDRP_FRIENDLYNAME)
-                .or_else(|| registry_string(set.0, &data, SPDRP_DEVICEDESC))
-                .unwrap_or_default();
-            let hwid = registry_string(set.0, &data, SPDRP_HARDWAREID).unwrap_or_default();
-            let enumerator =
-                registry_string(set.0, &data, SPDRP_ENUMERATOR_NAME).unwrap_or_default();
-            let blob = format!("{friendly} {hwid} {enumerator}").to_ascii_lowercase();
-
-            let name_ok = (!friendly.is_empty() && is_soundcore_name(&friendly))
-                || blob.contains("soundcore");
-            if !name_ok {
-                continue;
-            }
-
-            saw_named = true;
-            connected |= read_connected(set.0, &data).unwrap_or(false);
-            if !friendly.is_empty() && !friendly.to_ascii_lowercase().contains("avrcp") {
-                last_name = friendly.trim().to_string();
-            }
-
-            if let Some(pct) = read_battery_prop(set.0, &data, &DEVPKEY_BLUETOOTH_BATTERY)
-                .or_else(|| read_battery_prop(set.0, &data, &DEVPKEY_AEP_BATTERY))
-            {
-                return DeviceReading::ok(Brand::soundcore(), &last_name, "Bluetooth", pct, false);
-            }
-        }
-
-        if saw_named && connected {
-            DeviceReading::failed(
-                Brand::soundcore(),
-                &last_name,
-                "Bluetooth",
-                "Connected, but it did not answer the battery query.",
-                true,
-            )
-        } else if saw_named {
-            // Paired but switched off (a speaker that powered itself down):
-            // not present, so the card reads as offline rather than detected.
-            DeviceReading::failed(Brand::soundcore(), &last_name, "Bluetooth", "Paired but not connected.", false)
-        } else {
-            DeviceReading::failed(
-                Brand::soundcore(),
-                "Soundcore",
-                "Bluetooth",
-                "No connected Soundcore Bluetooth device found.",
-                false,
-            )
         }
     }
 
@@ -483,7 +335,7 @@ mod winbt {
 
 #[cfg(windows)]
 pub fn read() -> Vec<DeviceReading> {
-    winbt::read()
+    super::soundcore_rfcomm::read_all()
 }
 
 #[cfg(windows)]

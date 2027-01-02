@@ -6,6 +6,8 @@ use super::{Brand, DeviceReading};
 #[cfg(windows)]
 mod win {
     use super::{Brand, DeviceReading};
+    use crate::devices::wireless_inventory::bluetooth_id_in_path;
+    use std::collections::HashMap;
     use std::ffi::OsString;
     use std::mem::{size_of, zeroed};
     use std::os::windows::ffi::OsStringExt;
@@ -25,6 +27,7 @@ mod win {
 
     const DEVPROP_TYPE_BYTE: u32 = 0x0000_0003;
     const DEVPROP_TYPE_UINT32: u32 = 0x0000_0007;
+    const DEVPROP_TYPE_BOOLEAN: u32 = 0x0000_0011;
     const DEVPROP_TYPE_BYTE_MASK: u32 = 0x0000_0FFF;
 
     #[repr(C)]
@@ -80,6 +83,17 @@ mod win {
             data4: [0xA4, 0xE8, 0x18, 0xB4, 0xAA, 0x1A, 0x22, 0x13],
         },
         pid: 10,
+    };
+
+    /// `DEVPKEY_Device_IsConnected`.
+    const DEVPKEY_IS_CONNECTED: Devpropkey = Devpropkey {
+        fmtid: Guid {
+            data1: 0x83DA_6326,
+            data2: 0x97A6,
+            data3: 0x4088,
+            data4: [0x94, 0x53, 0xA1, 0x92, 0x3F, 0x57, 0x3B, 0x29],
+        },
+        pid: 15,
     };
 
     #[link(name = "setupapi")]
@@ -289,9 +303,53 @@ mod win {
             || n.contains("radio")
     }
 
+    fn read_connected(set: DevInfo, data: &SpDevinfoData) -> Option<bool> {
+        let mut prop_type = 0u32;
+        let mut value = 0u8;
+        // SAFETY: `set`/`data` are valid; `value` is a 1-byte buffer passed with size 1.
+        let ok = unsafe {
+            SetupDiGetDevicePropertyW(
+                set,
+                data,
+                &DEVPKEY_IS_CONNECTED,
+                &mut prop_type,
+                &mut value,
+                1,
+                ptr::null_mut(),
+                0,
+            )
+        };
+        (ok != 0 && prop_type & DEVPROP_TYPE_BYTE_MASK == DEVPROP_TYPE_BOOLEAN).then_some(value != 0)
+    }
+
+    /// The id of a classic Bluetooth device, if this is its own entry
+    /// (`BTHENUM\DEV_<address>`). Only that one says whether the device is
+    /// connected: its service entries say "no" at all times.
+    pub(super) fn device_entry(instance_id: &str) -> Option<String> {
+        bluetooth_id_in_path(instance_id).filter(|_| enumerator_of(instance_id) == "bthenum")
+    }
+
+    /// The same id from a service entry, `BTHENUM\{service}...&<address>_C00000000`.
+    fn service_entry(instance_id: &str) -> Option<String> {
+        let id = instance_id.to_ascii_lowercase();
+        let (_, address) = id.strip_prefix(r"bthenum\{")?.strip_suffix("_c00000000")?.rsplit_once('&')?;
+        (address.len() == 12 && address.bytes().all(|b| b.is_ascii_hexdigit())).then(|| format!("bluetooth:{address}"))
+    }
+
+    /// Whether the level on this entry is from before the device was switched
+    /// off: Windows keeps the entry and the level. `connected` is what the
+    /// devices' own entries say. Classic Bluetooth only: a Bluetooth LE mouse is
+    /// not connected while it sleeps, and would lose its card.
+    pub(super) fn holds_an_old_level(instance_id: &str, connected: &HashMap<String, bool>) -> bool {
+        device_entry(instance_id)
+            .or_else(|| service_entry(instance_id))
+            .is_some_and(|device| connected.get(&device) == Some(&false))
+    }
+
     /// Every Bluetooth-class device that exposes a Windows battery percentage.
     pub fn read_all() -> Vec<DeviceReading> {
-        let mut out = Vec::new();
+        let mut found: Vec<(String, DeviceReading)> = Vec::new();
+        let mut connected: HashMap<String, bool> = HashMap::new();
         // SAFETY: each set is checked before use and owned by a guard that destroys it; every buffer is passed with its real length.
         unsafe {
             // The battery property is often attached to an AEP/System child
@@ -305,7 +363,7 @@ mod win {
                 DIGCF_PRESENT | DIGCF_ALLCLASSES,
             );
             if set.is_null() || set as isize == INVALID_HANDLE_VALUE {
-                return out;
+                return Vec::new();
             }
             let set = DeviceSet(set);
             let mut index = 0u32;
@@ -322,8 +380,14 @@ mod win {
                 // out most, and only one with a level is asked for its name.
                 let instance_id = read_instance_id(set.0, &data).unwrap_or_default();
                 let enumerator = enumerator_of(&instance_id);
-                let bluetooth_id =
-                    crate::devices::wireless_inventory::bluetooth_id_in_path(&instance_id);
+                // A device's own entry may have no level, so this comes first.
+                if let Some(device) = device_entry(&instance_id) {
+                    if let Some(on) = read_connected(set.0, &data) {
+                        // A device paired on two adapters is on if either says so.
+                        *connected.entry(device).or_default() |= on;
+                    }
+                }
+                let bluetooth_id = bluetooth_id_in_path(&instance_id);
                 let btish = enumerator.contains("bth")
                     || enumerator.contains("bluetooth")
                     || enumerator.contains("aep")
@@ -358,21 +422,21 @@ mod win {
                 let (vid, pid) = usb_ids(&instance_id).unwrap_or((0, 0));
                 let brand = Brand::identify(vid, &manufacturer, &name);
                 let kind = crate::devices::DeviceKind::from_name(&name);
-                out.push(
-                    DeviceReading::ok(
-                        brand,
-                        name.clone(),
-                        if btish { "Bluetooth" } else { "USB HID" },
-                        percent,
-                        false,
-                    )
-                    .identified_as(bluetooth_id.unwrap_or_default(), manufacturer, name.clone())
-                    .measured_on(vid, pid)
-                    .of_kind(kind),
-                );
+                let reading = DeviceReading::ok(
+                    brand,
+                    name.clone(),
+                    if btish { "Bluetooth" } else { "USB HID" },
+                    percent,
+                    false,
+                )
+                .identified_as(bluetooth_id.unwrap_or_default(), manufacturer, name.clone())
+                .measured_on(vid, pid)
+                .of_kind(kind);
+                found.push((instance_id, reading));
             }
         }
-        out
+        found.retain(|(instance_id, _)| !holds_an_old_level(instance_id, &connected));
+        found.into_iter().map(|(_, reading)| reading).collect()
     }
 }
 
@@ -449,6 +513,46 @@ mod tests {
         assert_eq!((laptop.percent, laptop.charging), (Some(64), true));
         assert_eq!(laptop.device_id, super::SYSTEM_BATTERY_ID);
         assert!(!super::system_reading(0, 90).unwrap().charging);
+    }
+
+    /// Whether the level on the entry `on` is kept, given the entries Windows
+    /// lists with what each says about being connected.
+    #[cfg(windows)]
+    fn kept(entries: &[(&str, Option<bool>)], on: &str) -> bool {
+        use super::win::{device_entry, holds_an_old_level};
+        let connected = entries.iter().filter_map(|(id, flag)| Some((device_entry(id)?, (*flag)?))).collect();
+        !holds_an_old_level(on, &connected)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_a_classic_bluetooth_device_that_is_off_has_an_old_level() {
+        const ON: Option<bool> = Some(true);
+        const OFF: Option<bool> = Some(false);
+        let device = |address: &str| format!(r"BTHENUM\DEV_{address}\8&1A2B3C4D&0&BLUETOOTHDEVICE_{address}");
+        let service = |address: &str| {
+            format!(r"BTHENUM\{{0000111E-0000-1000-8000-00805F9B34FB}}_LOCALMFG&0000\8&1A2B3C4D&0&{address}_C00000000")
+        };
+        let [first, second] = ["001122AABBCC", "001122AABBDD"].map(device);
+        let [first_level, second_level] = ["001122AABBCC", "001122AABBDD"].map(service);
+
+        // A service entry says "not connected" whether the device is on or off.
+        assert!(kept(&[(&first_level, OFF), (&first, ON)], &first_level), "on");
+        assert!(!kept(&[(&first_level, OFF), (&first, OFF)], &first_level), "off");
+        assert!(!kept(&[(&first, OFF)], &first), "off, with the level on its own entry");
+        // Windows does not say.
+        assert!(kept(&[(&first_level, OFF)], &first_level), "no device entry");
+        assert!(kept(&[(&first_level, OFF), (&first, None)], &first_level), "no property");
+        assert!(kept(&[(&first, OFF)], r"BTHENUM\{0000111E-0000-1000-8000-00805F9B34FB}\8&1&0&1"), "no address");
+        // Each device for itself.
+        let both = [(&*first_level, OFF), (&*second_level, OFF), (&*first, OFF), (&*second, ON)];
+        assert!(!kept(&both, &first_level) && kept(&both, &second_level));
+
+        // A Bluetooth LE mouse that sleeps is not connected either, and says
+        // nothing about a classic device.
+        let le = r"BTHLE\DEV_001122AABBCC\8&1A2B3C4D&0&001122AABBCC";
+        assert!(kept(&[(le, OFF)], le));
+        assert!(kept(&[(&first_level, OFF), (le, OFF)], &first_level));
     }
 
     #[cfg(windows)]

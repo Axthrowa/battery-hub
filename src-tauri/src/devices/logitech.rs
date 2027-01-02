@@ -163,7 +163,7 @@ mod hidpp;
 pub(super) use hidpp::{read_answer_as, unified_battery_direct, write_msg};
 use hidpp::*;
 
-/// Last real level per receiver slot.
+/// Last real level per device slot.
 ///
 /// The 2.4 GHz link drops the odd exchange, and reporting "no answer" on those
 /// polls takes the card off the panel and puts it back a poll later. Holding
@@ -182,8 +182,8 @@ struct LastReading {
     at: Instant,
 }
 
-fn reading_cache() -> &'static Mutex<HashMap<u8, LastReading>> {
-    static CACHE: OnceLock<Mutex<HashMap<u8, LastReading>>> = OnceLock::new();
+fn reading_cache() -> &'static Mutex<HashMap<Slot, LastReading>> {
+    static CACHE: OnceLock<Mutex<HashMap<Slot, LastReading>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -192,49 +192,60 @@ fn reading_cache() -> &'static Mutex<HashMap<u8, LastReading>> {
 /// Which feature a device answers on is a property of the device, not of the
 /// poll, so it is worth remembering — and it is the only way to tell a mouse
 /// that has gone off the link from one whose feature lookup merely stumbled.
-fn unified_slots() -> &'static Mutex<HashSet<u8>> {
-    static SLOTS: OnceLock<Mutex<HashSet<u8>>> = OnceLock::new();
+fn unified_slots() -> &'static Mutex<HashSet<Slot>> {
+    static SLOTS: OnceLock<Mutex<HashSet<Slot>>> = OnceLock::new();
     SLOTS.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-fn note_unified(device_index: u8) {
+fn note_unified(key: &Slot) {
     if let Ok(mut slots) = unified_slots().lock() {
-        slots.insert(device_index);
+        slots.insert(key.clone());
     }
 }
 
-/// Resolved model name per receiver slot.
+type NameCache = HashMap<Slot, (String, Option<Features>)>;
+
+/// Resolved model name per device slot, with the features it was given along with.
 ///
 /// Asking costs three HID++ round trips and the answer does not change while
 /// the mouse stays paired, so it is asked once. That also means a mouse that
 /// has fallen asleep keeps the name it gave when it was awake, instead of
 /// whatever its silence spells out.
-fn name_cache() -> &'static Mutex<HashMap<u8, String>> {
-    static CACHE: OnceLock<Mutex<HashMap<u8, String>>> = OnceLock::new();
+fn name_cache() -> &'static Mutex<NameCache> {
+    static CACHE: OnceLock<Mutex<NameCache>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn cached_name(device_index: u8) -> Option<String> {
-    name_cache().lock().ok()?.get(&device_index).cloned()
+/// The features the slot's device answered with last; `None` while it is silent.
+fn answered_features(key: &Slot) -> Option<Features> {
+    feature_cache().lock().unwrap_or_else(|e| e.into_inner()).get(key)?.0.clone().ok()
 }
 
-fn remember_name(device_index: u8, name: &str) {
+/// The name kept for this slot, unless another device answers there by now.
+fn cached_name(key: &Slot) -> Option<String> {
+    let (name, had) = name_cache().lock().ok()?.get(key).cloned()?;
+    let replaced = had.zip(answered_features(key)).is_some_and(|(had, has)| had.is_other_mouse(&has));
+    (!replaced).then_some(name)
+}
+
+fn remember_name(key: &Slot, name: &str) {
+    let features = answered_features(key);
     if let Ok(mut cache) = name_cache().lock() {
-        cache.insert(device_index, name.to_string());
+        cache.insert(key.clone(), (name.to_string(), features));
     }
 }
 
-fn carries_unified(device_index: u8) -> bool {
+fn carries_unified(key: &Slot) -> bool {
     unified_slots()
         .lock()
-        .map(|slots| slots.contains(&device_index))
+        .map(|slots| slots.contains(key))
         .unwrap_or(false)
 }
 
-fn remember(device_index: u8, value: (u8, bool)) -> (u8, bool) {
+fn remember(key: &Slot, value: (u8, bool)) -> (u8, bool) {
     if let Ok(mut cache) = reading_cache().lock() {
         cache.insert(
-            device_index,
+            key.clone(),
             LastReading {
                 percent: value.0,
                 at: Instant::now(),
@@ -251,16 +262,17 @@ fn remember(device_index: u8, value: (u8, bool)) -> (u8, bool) {
 /// at exactly the moment it gets served, and the panel goes on showing a bolt
 /// and a finished charge for the whole five minutes. A level survives a nap
 /// unchanged; a charging flag does not, so only the level is handed on.
-fn recent(device_index: u8) -> Option<(u8, bool)> {
+fn recent(key: &Slot) -> Option<(u8, bool)> {
     reading_cache().lock().ok().and_then(|cache| {
         cache
-            .get(&device_index)
+            .get(key)
             .filter(|last| last.at.elapsed() < READING_TTL)
             .map(|last| (last.percent, false))
     })
 }
 
 fn try_device_index(dev: &HidDevice, device_index: u8) -> Option<(u8, bool)> {
+    let key = slot(dev, device_index);
     // Which of the three answered is worth recording: they disagree, and when
     // one of them starts returning nonsense the log is the only way to tell
     // them apart afterwards.
@@ -279,16 +291,16 @@ fn try_device_index(dev: &HidDevice, device_index: u8) -> Option<(u8, bool)> {
     // that into a reading, and into a low-battery toast for a full mouse.
     let unified = lookup_feature(dev, device_index, FEAT_UNIFIED_BATTERY);
     if let Ok(Some(idx)) = unified {
-        note_unified(device_index);
+        note_unified(&key);
         return read_unified_battery(dev, device_index, idx)
-            .map(|v| remember(device_index, note("unified(0x1004)", v)))
-            .or_else(|| recent(device_index));
+            .map(|v| remember(&key, note("unified(0x1004)", v)))
+            .or_else(|| recent(&key));
     }
     // Only a device that says it lacks 0x1004 is asked the older features. An
     // unanswered lookup — the first poll after launch, before `carries_unified`
     // has learned anything, or the mouse moving onto its cable — gave the same
     // "15%, charging" from 0x1000 on a full PRO X2 SUPERSTRIKE.
-    if unified.is_err() || carries_unified(device_index) {
+    if unified.is_err() || carries_unified(&key) {
         // This slot has answered on 0x1004 before and cannot now, which means
         // the mouse is off the link — switched off, or asleep. The receiver
         // will still answer for it on 0x1000, and what it says there describes
@@ -298,17 +310,17 @@ fn try_device_index(dev: &HidDevice, device_index: u8) -> Option<(u8, bool)> {
         super::diagnostics::emit_line(&format!(
             "[hidpp] dev{device_index} 0x1004 silent — mouse off the link, not falling back"
         ));
-        return recent(device_index);
+        return recent(&key);
     }
     if let Some(idx) = get_feature_index(dev, device_index, FEAT_BATTERY_STATUS) {
         if let Some(v) = read_battery_status(dev, device_index, idx) {
-            return Some(remember(device_index, note("status(0x1000)", v)));
+            return Some(remember(&key, note("status(0x1000)", v)));
         }
     }
     // 0x1001 is BatteryVoltage: millivolts, not a percentage, so no use here.
     read_hidpp10_battery(dev, device_index)
-        .map(|v| remember(device_index, note("hid++1.0(0x0D)", v)))
-        .or_else(|| recent(device_index))
+        .map(|v| remember(&key, note("hid++1.0(0x0D)", v)))
+        .or_else(|| recent(&key))
 }
 
 /// 0x0005 DeviceNameAndType — the peripheral's own model name. A mouse paired
@@ -394,13 +406,17 @@ fn probe_devices(
     let mut out = Vec::new();
     let mut answered = Vec::new();
     for &index in indices {
+        let key = slot(dev, index);
         if let Some((percent, charging)) = try_device_index(dev, index) {
             answered.push(index);
-            let name = cached_name(index)
+            // Before the name: they tell whether it is still the same device.
+            let mouse_config = mouse_config(dev, product_id, index);
+            let firmware = features_for(dev, index).firmware;
+            let name = cached_name(&key)
                 .or_else(|| {
                     read_device_name(dev, index)
                         .filter(|found| !is_receiver_name(found))
-                        .inspect(|found| remember_name(index, found))
+                        .inspect(|found| remember_name(&key, found))
                 })
                 .unwrap_or_else(|| fallback_label(product));
             let brand = Brand::classify("Logitech", &name);
@@ -409,8 +425,8 @@ fn probe_devices(
                 .ranked(crate::devices::RANK_VENDOR)
                 .measured_on(vendor_id, product_id)
                 .of_kind(kind);
-            reading.mouse_config = mouse_config(dev, product_id, index);
-            reading.firmware = features_for(dev, index).firmware;
+            reading.mouse_config = mouse_config;
+            reading.firmware = firmware;
             out.push(reading);
         } else if index == DIRECT_INDEX && !is_receiver_name(product) {
             // A wired mouse with no battery still has settings worth a card.
@@ -418,8 +434,8 @@ fn probe_devices(
             // would cost a timeout per feature lookup on every poll.
             if let Some(config) = mouse_config(dev, product_id, index) {
                 answered.push(index);
-                let name = cached_name(index)
-                    .or_else(|| read_device_name(dev, index).inspect(|found| remember_name(index, found)))
+                let name = cached_name(&key)
+                    .or_else(|| read_device_name(dev, index).inspect(|found| remember_name(&key, found)))
                     .unwrap_or_else(|| fallback_label(product));
                 let kind = match crate::devices::DeviceKind::from_name(&name) {
                     crate::devices::DeviceKind::Device if config.dpi.is_some() => crate::devices::DeviceKind::Mouse,
