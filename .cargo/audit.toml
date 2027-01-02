@@ -1,9 +1,0 @@
-# cargo audit, run by ci.yml and audit.yml, reads all of Cargo.lock, also the
-# crates that no Windows build contains. `cargo deny` checks the Windows ones.
-[advisories]
-ignore = [
-  # zbus 5: Linux only, through tauri-plugin-single-instance and
-  # tauri-plugin-notification, which do not accept the patched 6.9 yet
-  # (reviewed 2026-12-27). Remove once both do.
-  "RUSTSEC-2026-0724",
-]
